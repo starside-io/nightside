@@ -1,6 +1,9 @@
 # Test vectors
 
-Deterministic CBOR (RFC 8949) test vectors for the Nightside wire format, as defined in `spec/schema.md`. Every implementation must match them byte for byte.
+Test vectors for Nightside wire version 1, in two sets:
+
+- Encoding vectors (`v1/valid/`, `v1/invalid/`): deterministic CBOR (RFC 8949) for the wire format of `spec/schema.md`. Every implementation must match them byte for byte.
+- Sealed vectors (`v1/sealed/`): whole messages sealed and opened as `spec/sealing.md` defines. Every implementation must open them; see below.
 
 ## Layout
 
@@ -11,6 +14,7 @@ v1/
   valid/NAME.cbor    raw binary CBOR, one object per file
   valid/NAME.diag    the same value in CBOR diagnostic notation, for humans
   invalid/NAME.cbor  raw bytes that must be rejected
+  sealed/            sealed messages, see "Sealed vectors"
 ```
 
 `object` in `index.json` is one of `descriptor`, `unsigned-descriptor`, `descriptor-to-sign`, `header`, `manifest` or `envelope`. Entries are sorted by name.
@@ -30,4 +34,54 @@ The generator uses the Python 3 standard library only and encodes CBOR by hand, 
 
 ## Scope
 
-These vectors cover encoding only. No cryptographic vectors exist yet. Every key, signature, encapsulated key, wrapped key, hash and ciphertext byte in them is a placeholder, not real key material.
+The encoding vectors cover encoding only. Every key, signature, encapsulated key, wrapped key, hash and ciphertext byte in them is a placeholder, not real key material. The sealed vectors below are real cryptography.
+
+## Sealed vectors
+
+### Layout
+
+```
+v1/sealed/
+  index.json            every sealed vector: name, file, suite, and a description (valid)
+                        or a base and reason (invalid). Sorted by name.
+  NAME.cbor             a compact envelope (spec/schema.md, "Compact envelope")
+  NAME.json             what is needed to open it and to check every step
+  invalid/NAME.cbor     an envelope that must fail to open with the keys given
+  invalid/NAME.json     its keys, the valid vector it was made from, and the reason
+```
+
+`NAME.json` of a valid vector holds, as lowercase hex unless noted:
+
+- `suite` and `profile` (names), `recipients` (each `kid`, `public_key`, `private_key`; any one of them opens the message). The private key is the 32-byte KEM private key seed defined by the HPKE KEM (`SerializePrivateKey` of draft-ietf-hpke-pq-05): the X-Wing seed for `xwing`, the MLKEM1024-P384 seed for `mlkem1024-p384`.
+- `seed`: informative only (see below).
+- `cek`, `envelope_id`, `prk`, `part_keys` (part 0 to N): the intermediate values of spec/sealing.md S1, S3 and S4.
+- `header` (the header CBOR bytes, as hashed for the envelope id) and `manifest` (the manifest CBOR bytes, the plaintext of part 0).
+- `parts`: for each part 1 to N, its `size`, `padded` size, `sha256`, and either its `plaintext` (parts up to 4 KiB) or a `plaintext_rule` for larger parts (byte i is i mod 251).
+
+`invalid/NAME.json` holds the `recipients` of its `base` vector, the `base` name, the `row` of the spec/sealing.md S8 reject table it breaks, and a one-sentence `reason`. Each invalid vector differs from its base by exactly one defect.
+
+Every row of the S8 reject table has at least one invalid vector, except:
+
+- "The final chunk of a part is empty and the part has more than one chunk": the smallest such envelope needs a full 1,048,592-byte chunk before the empty one, which would take `sealed/` past its size budget of about 1.5 MiB. The row is tested in nightside-core (`row_16_empty_final_chunk_after_full` in `tests/seal_open.rs`, and a unit test in `src/opening.rs`).
+
+### What an implementation must do
+
+- Valid: open the envelope with each listed recipient key; the envelope id, the manifest and every part's plaintext must equal the JSON.
+- Invalid: opening the envelope with the listed keys, including every part, must fail.
+- Sealing does **not** have to reproduce these bytes. Randomness is supplied by the caller and spec/sealing.md S10 specifies no generator, so a sealer's output is implementation specific. The `seed` field records the 32 bytes of entropy nightside-core seeded its generator with (the HMAC-DRBG of hpke-rs-libcrux; the content key is its first 32 bytes, then each wrap's encapsulation randomness in header order). It is information about this implementation, not part of the protocol, and spec/sealing.md S10 stays as written.
+
+The intermediate values let a reviewer check the symmetric steps with any SHA-256, HMAC-SHA256 and ChaCha20-Poly1305: the envelope id from `header`, the PRK and every part key from `cek` and `envelope_id`, and every chunk of the envelope. The HPKE wrap is the one step that needs an HPKE implementation of the suite.
+
+### Provenance
+
+There is no second implementation yet. These vectors are produced by nightside-core with fixed seeds, and nightside-core's cryptography is checked against published known-answer tests: SHA-256 (FIPS 180-4), HKDF-SHA256 (RFC 5869), ChaCha20-Poly1305 (RFC 8439), and HPKE with draft-ietf-hpke-pq-05 vectors A.5 and A.6. The `xwing` suite matches A.5 exactly. `mlkem1024-p384` with ChaCha20-Poly1305 has no published HPKE vector (A.6 uses AES-256-GCM), so these are the first vectors for that combination. Treat them as one implementation's output, checked as above, until a second implementation opens them.
+
+### Regenerating
+
+```
+cargo run -p nightside-core --example sealed-vectors --features seal,open,hazmat
+```
+
+The `hazmat` feature is needed because the JSON carries the content key, the PRK and the part keys.
+
+The inputs, keys and seeds are defined in `crates/nightside-core/tests/support/sealed.rs`. Running the example twice writes identical files, and `cargo test -p nightside-core --all-features` regenerates every file in memory and compares it byte for byte with the one on disk.

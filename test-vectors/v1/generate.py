@@ -156,6 +156,16 @@ def wrap(kid, enc_, key):
     return {1: kid, 2: enc_, 3: key}
 
 
+def padme(n):
+    """Padme from spec/sealing.md S6, with Padme(0) = 0 and Padme(1) = 1 (S11)."""
+    if n < 2:
+        return n
+    e = n.bit_length() - 1
+    s = e.bit_length()
+    mask = (1 << (e - s)) - 1
+    return (n + mask) & ~mask
+
+
 def header_schema():
     return {
         1: 1,
@@ -163,7 +173,7 @@ def header_schema():
         3: h("2a2b2c2d"),
         4: 1,
         5: [wrap(h("01"), h("c1c2c3c4"), h("d1d2d3d4")), wrap(h("02"), h("c5c6c7c8"), h("d5d6d7d8"))],
-        6: [4096, 4194304, 4096],
+        6: [2048, 3604480, 40],
         7: [1, h("0f0e0d0c")],
     }
 
@@ -307,6 +317,9 @@ VALID = [
     ("header-no-receipt", "header", with_(header_schema(), [3], DELETE), "The sender keeps no receipt."),
     ("header-size-boundaries", "header", with_(header_min(), [6], BOUNDARY_INTS),
      "Sizes at every integer head boundary: 23, 24, 255, 256, 65535, 65536, 2^32, 2^64-1."),
+    ("header-kids-shared-prefix", "header",
+     with_(header_min(), [5], [wrap(h("01"), h("c1"), h("d1")), wrap(h("0102"), h("c2"), h("d2"))]),
+     "Two wraps whose kids share a prefix (01 and 0102) but differ: kids are compared whole."),
     ("header-kid-lengths", "header",
      with_(header_min(), [5], [wrap(h("01"), h("c1"), h("d1")), wrap(bytes(range(16)), h("c2"), h("d2"))]),
      "Wraps with key ids of 1 byte and of 16 bytes."),
@@ -448,6 +461,11 @@ INVALID = [
     ("unsigned-descriptor-owner-missing-mldsa87", "unsigned-descriptor", enc(with_(UMIN, [2, -50], DELETE)), "owner lacks algorithm -50 (ML-DSA-87)."),
     ("descriptor-sig-missing-mldsa87", "descriptor", enc(with_(DMIN, [10, -50], DELETE)), "sig lacks algorithm -50, which owner has."),
     ("descriptor-sig-extra-alg", "descriptor", enc(with_(DMIN, [10, -7], h("09"))), "sig holds algorithm -7, which owner does not."),
+    # Unique kids (spec/sealing.md, S13)
+    ("header-duplicate-kid", "header", enc(with_(HMAX, [5, 1, 1], h("01"))), "Two wraps share kid 01."),
+    ("descriptor-duplicate-kid", "descriptor", enc(with_(descriptor_schema(), [4, 1, 1], h("01"))), "Two recipients share kid 01."),
+    ("unsigned-descriptor-duplicate-kid", "unsigned-descriptor",
+     enc(with_(with_(descriptor_max(), [10], DELETE), [4, 1, 1], h("01"))), "Two recipients share kid 01."),
     # Flags
     ("descriptor-archive-false", "descriptor", enc(with_(DMIN, [8, 1, 2], False)), "archive is false; it must be absent or true."),
 ]
@@ -459,6 +477,8 @@ def write(path, data):
 
 
 def main():
+    # The header example's sizes are Padme of the manifest example's part sizes.
+    assert header_schema()[6] == [padme(p[4]) for p in manifest_schema()[5]]
     names = [v[0] for v in VALID] + [v[0] for v in INVALID]
     assert len(names) == len(set(names)), "duplicate vector name"
     entries = {"valid": [], "invalid": []}
