@@ -1,0 +1,457 @@
+# Wire schema
+
+Draft for review, not yet normative. Nothing here changes the other spec files until the open decisions below are answered.
+
+## Scope
+
+This draft gives the five Nightside objects a field-level shape in CDDL (RFC 8610): the descriptor, the header, the manifest, parts and their chunks, and the compact envelope that carries them together. The receipt only gets its reserved field.
+
+Out of scope, and listed under [Deferred](#deferred): every piece of cryptographic behavior (key derivation, nonces, AAD, the final-chunk marker, HPKE parameters), the proof of work algorithm, invite tokens, the size bucket ladder, receipts, and the text forms used by DNS and armor.
+
+The goal is the fewest fields that work. A field that is not needed for a step on the roadmap is left out.
+
+## Encoding rules
+
+Every object is CBOR (RFC 8949) in core deterministic encoding, section 4.2.1:
+
+- Integers, lengths and tags in their shortest form.
+- Definite lengths only. No indefinite-length strings, arrays or maps.
+- Map keys sorted bytewise on their encoded form. For the small unsigned keys used here that is plain ascending order. For COSE algorithm keys, -19 (`0x32`) sorts before -50 (`0x38 0x31`).
+- No duplicate keys. No floats. No tags. No `null`: an optional field is absent, and an optional flag is absent or `true`, never `false`.
+
+A decoder rejects any input that is not in this form. What it does with an unknown map key is decision 35.
+
+Field keys, the keys that name a field of an object, are small unsigned integers (one byte on the wire, 1 to 23). `nightside inspect` prints their names. Maps keyed by a registry value are the exception: `owner-key` and `owner-sig` are keyed by COSE algorithm ids (negative integers), a recipient's `keys` by suite id (0x0051, 0x647a), and `profiles` by profile id.
+
+Keys, hashes, signatures and ciphertext are raw byte strings. Algorithms are named by a separate id field, never by a text prefix. Sizes are unsigned integers in bytes, durations are unsigned integers in seconds. Text such as `256KiB`, `90d` or `mlkem1024-p384:9aLm` is display only.
+
+The CDDL blocks below form one file when read in order.
+
+## Shared types and registries
+
+```cddl
+version = 1
+
+suite-id = &(
+  mlkem1024-p384: 0x0051,   ; HPKE KEM MLKEM1024-P384
+  xwing: 0x647a,            ; HPKE KEM X-Wing
+)
+
+sig-alg = &(
+  ed25519: -19,             ; COSE Ed25519
+  mldsa87: -50,             ; COSE ML-DSA-87
+)
+
+profile-id = &(
+  tip: 1, secret: 2, contact: 3, file: 4, report: 5, hook: 6, agent: 7,
+)
+
+part-kind = &(text: 1, json: 2, file: 3, secret: 4, ref: 5)
+
+carrier-kind = &(http: 1, onion: 2, dns: 3, relay: 4)
+
+gate-kind = &(pow: 1, invite: 2)
+
+sealing-mode = &(edge: 1)
+
+msg-type = tstr             ; "tip/v1"
+kid = bstr .size (1..16)    ; recipient key id, opaque, chosen by the owner
+sha256 = bstr .size 32
+seconds = uint
+receipt-id = bstr           ; derivation and size deferred to 0.4
+
+hpke-public = {
+  1 => suite-id,            ; suite
+  2 => bstr,                ; key
+}
+```
+
+| Registry | On the wire | Why |
+|---|---|---|
+| Suite id | HPKE KEM id, uint | A real registry exists (IANA HPKE KEM Identifiers). `frodokem976` and `hqc` are reserved names with no number until that registry assigns one. |
+| Signature algorithm | COSE algorithm value, int | A real registry exists (IANA COSE Algorithms). Ed25519 is -19, ML-DSA-87 is -50. |
+| Profile id | uint 1 to 7 | Fixed set from the profile table. One byte, and no spelling variants. |
+| Part kind | uint 1 to 5 | Fixed set. One byte. |
+| Carrier kind | uint 1 to 4 | Fixed set. I2P and the 0.5 carriers get numbers when they ship. |
+| Gate kind | uint 1 to 2 | Fixed set. |
+| Sealing mode | uint, 1 is edge | Absent means sealed by the sender (browser, CLI, or the owner's own onion service). |
+| Message type | text, `name/vN` | Open namespace with no registry. Owners and profiles add their own. |
+
+Suite codepoints verified against the IANA HPKE registry: 0x0051 is MLKEM1024-P384 (draft-ietf-hpke-pq), 0x647A is X-Wing (draft-connolly-cfrg-xwing-kem). Signature codepoints verified against the IANA COSE registry: -19 Ed25519 (RFC 9864), -50 ML-DSA-87 (RFC 9964).
+
+## Descriptor
+
+Public, served at `GET /.well-known/nightside`, signed by the owner.
+
+```cddl
+descriptor = {
+  descriptor-body,
+  10 => owner-sig,          ; sig
+}
+
+unsigned-descriptor = { descriptor-body }
+
+descriptor-body = (
+  1 => version,             ; v
+  2 => owner-key,           ; owner
+  3 => [+ suite-id],        ; suites
+  4 => [+ recipient],       ; recipients
+  5 => [+ carrier],         ; carriers
+  6 => limits,              ; limits
+  7 => [+ msg-type],        ; accepts
+  8 => profiles,            ; profiles
+  ? 9 => sha256,            ; form
+)
+
+recipient = {
+  1 => kid,                 ; kid
+  2 => { + suite-id => bstr },  ; keys, one public key per suite
+}
+
+carrier = {
+  1 => carrier-kind,        ; kind
+  2 => [+ tstr],            ; addrs: URLs, or the zone for dns
+  ? 3 => uint,              ; max: largest message this carrier takes, bytes
+}
+
+limits = {
+  1 => uint,                ; compact: largest compact envelope, bytes
+  2 => uint,                ; message: largest message, bytes
+}
+
+profiles = { + profile-id => profile-rules }
+
+profile-rules = {
+  ? 1 => seconds,           ; ttl, overrides the profile table
+  ? 2 => true,              ; archive, only where the profile allows it
+}
+```
+
+| Key | Name | Type | Req | Meaning |
+|---|---|---|---|---|
+| 1 | v | uint | yes | Wire version, 1. |
+| 2 | owner | owner-key | yes | Owner signing keys, see [Owner key](#owner-key-signature-and-fingerprint). |
+| 3 | suites | [+ suite-id] | yes | Suites the drop accepts, in the owner's order of preference. |
+| 4 | recipients | [+ recipient] | yes | Device keys. Each has a kid and one public key per suite. |
+| 5 | carriers | [+ carrier] | yes | Where to send. |
+| 6 | limits | limits | yes | Size limits in bytes. |
+| 7 | accepts | [+ msg-type] | yes | Message types the owner takes. |
+| 8 | profiles | profiles | yes | Profiles the drop offers, with optional ttl and archive overrides. |
+| 9 | form | sha256 | no | Hash of the form bundle the drop serves. |
+| 10 | sig | owner-sig | yes | Owner signatures. |
+
+Recipient: 1 `kid`, 2 `keys`. Carrier: 1 `kind`, 2 `addrs`, 3 `max`. Limits: 1 `compact`, 2 `message`. Profile rules: 1 `ttl`, 2 `archive`.
+
+```cbor-diag
+{
+  1: 1,
+  2: {-19: h'01020304', -50: h'05060708'},
+  3: [81, 25722],                     / mlkem1024-p384, xwing /
+  4: [
+    {1: h'01', 2: {81: h'0a0b0c0d', 25722: h'1a1b1c1d'}},
+    {1: h'02', 2: {81: h'0e0f1011'}}
+  ],
+  5: [
+    {1: 1, 2: ["https://drop.example.com/v1"]},
+    {1: 2, 2: ["http://exampleabcxyz.onion/v1"]},
+    {1: 3, 2: ["in.drop.example.com"], 3: 2048},
+    {1: 4, 2: ["wss://relay-one.example", "wss://relay-two.example"]}
+  ],
+  6: {1: 262144, 2: 2147483648},      / 256 KiB, 2 GiB /
+  7: ["contact/v1", "tip/v1", "secret/v1"],
+  8: {1: {1: 7776000, 2: true}, 2: {}, 3: {}},   / tip 90 days, archive; secret; contact /
+  9: h'b51eb51eb51eb51eb51eb51eb51eb51eb51eb51eb51eb51eb51eb51eb51eb51e',
+  10: {-19: h'51525354', -50: h'55565758'}
+}
+```
+
+## Header
+
+Readable by the carrier and the owner. Sent alone to `POST /v1/uploads`, or as the first element of a compact envelope.
+
+```cddl
+header = {
+  1 => version,             ; v
+  2 => suite-id,            ; suite
+  ? 3 => receipt-id,        ; receipt
+  4 => profile-id,          ; profile
+  5 => [+ wrap],            ; wraps
+  6 => [* uint],            ; sizes: padded size of parts 1..N, bytes
+  ? 7 => gate,              ; gate
+  ? 8 => sealing-mode,      ; sealed
+}
+
+wrap = {
+  1 => kid,                 ; kid
+  2 => bstr,                ; enc: HPKE encapsulated key
+  3 => bstr,                ; key: content key sealed with HPKE
+}
+
+gate = [gate-kind, bstr]    ; proof of work or invite token, bytes opaque for now
+```
+
+| Key | Name | Type | Req | Meaning |
+|---|---|---|---|---|
+| 1 | v | uint | yes | Wire version, 1. |
+| 2 | suite | suite-id | yes | The one suite every wrap uses. |
+| 3 | receipt | bstr | no | Receipt id, set by the sender. Absent when the sender keeps no receipt. |
+| 4 | profile | profile-id | yes | Profile whose rules apply. |
+| 5 | wraps | [+ wrap] | yes | The content key wrapped once per recipient. |
+| 6 | sizes | [* uint] | yes | Padded size of each part, in part order. Entry 0 is part 1. |
+| 7 | gate | gate | no | Proof of work or invite token. |
+| 8 | sealed | uint | no | Present and 1 when the drop sealed the message on arrival. |
+
+Wrap: 1 `kid`, 2 `enc`, 3 `key`.
+
+**Envelope id.** The envelope id is never carried. It is SHA-256 over the deterministic CBOR bytes of the header. It commits to everything in the header: version, suite, receipt id, profile, every wrap, the padded sizes, the gate and the sealing marker. It does not commit to the manifest or any chunk, because `POST /v1/uploads` returns the id before either exists. Two envelopes with the same header and different chunks share an id. Chunk integrity comes from the AEAD on each chunk and the part hashes in the manifest, which only the owner can check. A relay cannot alter a chunk without the owner noticing, but it can serve a bad chunk under a good id.
+
+```cbor-diag
+{
+  1: 1,
+  2: 81,                              / mlkem1024-p384 /
+  3: h'2a2b2c2d',
+  4: 1,                               / tip /
+  5: [
+    {1: h'01', 2: h'c1c2c3c4', 3: h'd1d2d3d4'},
+    {1: h'02', 2: h'c5c6c7c8', 3: h'd5d6d7d8'}
+  ],
+  6: [4096, 4194304, 4096],
+  7: [1, h'0f0e0d0c']                 / proof of work /
+}
+```
+
+## Manifest
+
+Readable by the owner only. Sealed as part 0 of the message.
+
+```cddl
+manifest = {
+  1 => msg-type,            ; type
+  ? 2 => tstr,              ; from: sender details, only if typed
+  ? 3 => part-no,           ; body: the part shown as the message body
+  ? 4 => hpke-public,       ; reply: one-time reply key
+  5 => [* part-entry],      ; parts, in part order
+}
+
+part-no = uint .ge 1
+
+part-entry = {
+  1 => part-kind,           ; kind
+  ? 2 => tstr,              ; name: file name, or label for a secret
+  ? 3 => tstr,              ; media: media type
+  4 => uint,                ; size: plaintext size before padding, bytes
+  5 => sha256,              ; sha256: of the plaintext before padding
+}
+```
+
+| Key | Name | Type | Req | Meaning |
+|---|---|---|---|---|
+| 1 | type | msg-type | yes | Message type, such as `tip/v1`. |
+| 2 | from | tstr | no | Sender details, free text, only if the sender typed them. |
+| 3 | body | uint | no | Part number of the body. |
+| 4 | reply | hpke-public | no | One-time public key the owner seals a reply to. |
+| 5 | parts | [* part-entry] | yes | One entry per part. Entry 0 is part 1. |
+
+Part entry: 1 `kind`, 2 `name`, 3 `media`, 4 `size`, 5 `sha256`. Reply key: 1 `suite`, 2 `key`.
+
+```cbor-diag
+{
+  1: "tip/v1",
+  3: 1,
+  4: {1: 81, 2: h'e1e2e3e4'},
+  5: [
+    {1: 1, 3: "text/markdown", 4: 2048,
+     5: h'a91fa91fa91fa91fa91fa91fa91fa91fa91fa91fa91fa91fa91fa91fa91fa91f'},
+    {1: 3, 2: "invoices-q3.pdf", 3: "application/pdf", 4: 3565158,
+     5: h'07cc07cc07cc07cc07cc07cc07cc07cc07cc07cc07cc07cc07cc07cc07cc07cc'},
+    {1: 4, 2: "Staging API key", 4: 40,
+     5: h'5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e'}
+  ]
+}
+```
+
+## Part and chunks
+
+A part has no CBOR form of its own. On the wire it is a sequence of chunks, and its description lives in the manifest entry.
+
+- Parts are numbered by position. Part 0 is the sealed manifest. Parts 1 to N follow the manifest's `parts` list and the header's `sizes` list.
+- Each part is padded to its size in the header, then split into chunks of one fixed size. The last chunk may be shorter. Chunks are numbered from 0.
+- A chunk is the bare AEAD output, ciphertext followed by its 16-byte tag, with no CBOR wrapper. It is addressed by envelope id, part number and chunk index, as in `PUT /v1/uploads/{id}/{part}/{n}`.
+- The chunk count of a part is its padded size divided by the chunk size, rounded up, so the manifest does not carry it.
+- The manifest is chunked and sealed the same way. Its size is not in the header, and this draft does not pad it. A carrier sees its ciphertext length (the chunks of part 0) when the upload is sealed or in the compact envelope, which hints at the number of parts and the length of names, media types and sender details. Manifest padding is deferred with the padding scheme.
+
+How the part key, nonce, AAD and final-chunk marker are derived is cryptographic behavior and is deferred.
+
+```cddl
+chunk = bstr                ; AEAD ciphertext and tag, nothing else
+part-chunks = [+ chunk]     ; one part, chunks in index order
+```
+
+```cbor-diag
+h'f0f1f2f3f4f5f6f7'                   / one chunk /
+```
+
+## Compact envelope
+
+The whole message in one value: the body of `POST /v1/messages`, and the exact contents of a `.nightside` file.
+
+```cddl
+envelope = [
+  header,
+  + part-chunks,            ; element 1 is part 0 (manifest), element 2 is part 1, and so on
+]
+```
+
+The header inside the envelope is encoded exactly as it is hashed, so the envelope id can be computed from the envelope.
+
+```cbor-diag
+[
+  {1: 1, 2: 25722, 4: 3, 5: [{1: h'01', 2: h'c1c2', 3: h'd1d2'}], 6: [1024],
+   7: [1, h'0f0e']},
+  [h'a0a1a2a3'],                      / part 0, the manifest /
+  [h'b0b1b2b3']                       / part 1 /
+]
+```
+
+## Receipt (deferred)
+
+Receipts ship at 0.4. This draft reserves only the header's `receipt` field (key 3), an opaque byte string set by the sender and used as the id in `GET /v1/receipts/{id}`. The passphrase, wordlist, how the receipt id and reply key are derived, and the receipt id's size are all deferred.
+
+## Owner key, signature and fingerprint
+
+### What the standards define
+
+- RFC 10073 (composite ML-DSA for X.509, Proposed Standard, November 2026) defines six ML-DSA-87 composites, paired with ECDSA P-384, ECDSA brainpoolP384r1, Ed448, RSA-PSS 3072, RSA-PSS 4096 and ECDSA P-521. It pairs Ed25519 only with ML-DSA-44 and ML-DSA-65. [RFC 10073](https://www.rfc-editor.org/info/rfc10073), [datatracker](https://datatracker.ietf.org/doc/draft-ietf-lamps-pq-composite-sigs/)
+- The JOSE and COSE composite draft, draft-ietf-jose-pq-composite-sigs-07 (an Internet-Draft, not an RFC), defines one ML-DSA-87 composite, ML-DSA-87-ES384 (ECDSA P-384), with its COSE value still TBD (requested -57). Its only Ed25519 composite is ML-DSA-44-Ed25519. [draft-ietf-jose-pq-composite-sigs](https://datatracker.ietf.org/doc/html/draft-ietf-jose-pq-composite-sigs)
+- COSE registers the single algorithms: Ed25519 is -19 (RFC 9864) and ML-DSA-87 is -50 (RFC 9964). No composite has a COSE value yet. [IANA COSE registry](https://www.iana.org/assignments/cose/cose.xhtml)
+- COSE_Sign (RFC 9052, section 4.1) carries several independent signatures from different algorithms over one payload. [RFC 9052](https://www.rfc-editor.org/rfc/rfc9052.html)
+
+**No standard defines ML-DSA-87 with Ed25519.** The spec's `ed25519+mldsa87` names a pair no composite covers.
+
+### Options
+
+| Option | Standard | libcrux today | Trade-off |
+|---|---|---|---|
+| A. Two independent signatures, Ed25519 and ML-DSA-87, over the same bytes. Both must verify. | Each algorithm is standard and has a COSE id. The pairing is the COSE_Sign multi-signer pattern, not a composite. | Yes: `libcrux-ed25519`, `libcrux-ml-dsa` (44, 65, 87) | Keeps ML-DSA-87 and the spec's pair. No combiner. Without a composite's binding, each half is a valid signature on its own, so "both required" must be enforced by the verifier and the owner keys must be used for Nightside only. |
+| B. Composite ML-DSA-87 with ECDSA P-384 | RFC 10073, and the only ML-DSA-87 composite in the JOSE/COSE draft | No: `libcrux-ecdsa` supports P-256 only | The most standard answer and the same curve as the default KEM suite. Needs a second crypto library and a COSE value that does not exist yet. |
+| C. Composite ML-DSA-87 with Ed448 | RFC 10073 only | No Ed448 | Same problem as B, and not in the JOSE/COSE draft. |
+| D. Composite ML-DSA-65 or ML-DSA-44 with Ed25519 | RFC 10073 (65 and 44), JOSE/COSE draft (44) | Both halves yes; the composite glue would be ours | Drops below ML-DSA-87, against the CIRG answer in suites.md. |
+
+Sources for the libcrux column: [libcrux README](https://github.com/cryspen/libcrux), [libcrux-ml-dsa](https://docs.rs/crate/libcrux-ml-dsa/latest), [libcrux-ecdsa](https://docs.rs/libcrux-ecdsa/latest/libcrux_ecdsa/) ("For now only P-256 is supported").
+
+**Recommendation: A.** It is the only option that keeps ML-DSA-87, stays inside libcrux and invents nothing. Revisit B when libcrux ships ECDSA P-384 and COSE assigns ML-DSA-87-ES384 a value: the shape below takes a composite as one more algorithm id with no schema change.
+
+### Shape
+
+```cddl
+owner-key = { + sig-alg => bstr }   ; public key per algorithm
+owner-sig = { + sig-alg => bstr }   ; signature per algorithm
+
+descriptor-to-sign = [
+  "nightside descriptor",           ; context
+  unsigned-descriptor,
+]
+```
+
+- At launch `owner-key` holds exactly -19 (32-byte Ed25519 key) and -50 (2,592-byte ML-DSA-87 key).
+- `sig` must have exactly the same algorithm ids as `owner`, and every signature must verify. A missing or extra entry fails.
+- Signed bytes: the deterministic CBOR of `descriptor-to-sign`, which is the descriptor without key 10 behind a fixed context string, the same idea as COSE's `Sig_structure`. Ed25519 signs it as pure Ed25519. ML-DSA-87 signs it as pure ML-DSA with an empty context.
+
+```cbor-diag
+["nightside descriptor", {1: 1, 2: {-19: h'01020304', -50: h'05060708'}, 3: [81], 4: [{1: h'01', 2: {81: h'0a0b0c0d'}}], 5: [{1: 1, 2: ["https://drop.example.com/v1"]}], 6: {1: 262144, 2: 2147483648}, 7: ["tip/v1"], 8: {1: {}}}]
+```
+
+### Fingerprint and DNS
+
+An ML-DSA-87 public key is 2,592 bytes, too big to pin in a TXT record. DNS key pinning already solves this with a hash of the key structure:
+
+- DANE/TLSA can pin a SHA-256 of the SubjectPublicKeyInfo, the key together with its algorithm (selector 1, matching type 1). [RFC 6698](https://www.rfc-editor.org/rfc/rfc6698.html)
+- SSHFP stores a SHA-256 of the SSH public key blob (fingerprint type 2). [RFC 4255](https://www.rfc-editor.org/rfc/rfc4255.html), [RFC 6594](https://www.rfc-editor.org/rfc/rfc6594.html)
+- DKIM puts the whole key in `p=` as base64, which works for a 32-byte Ed25519 key and needs split TXT strings for large keys. [RFC 6376](https://www.rfc-editor.org/rfc/rfc6376.html), [RFC 8463](https://www.rfc-editor.org/rfc/rfc8463.html)
+
+Proposal, in the TLSA and SSHFP style: the owner fingerprint is SHA-256 over the deterministic CBOR of `owner-key`. It covers both keys and their algorithm ids, so neither can be swapped or dropped. `k=` in the TXT record and the part after `ns1:` in a key address both hold this fingerprint as lowercase base32 without padding (52 characters). `v=ns1` fixes SHA-256 as the hash.
+
+```
+_nightside.tips.example.com.  TXT  "v=ns1; k=abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst; d=https://drop.example.com/v1"
+```
+
+The rest of the record grammar and the six words ship with discovery at 0.4.
+
+## Open decisions
+
+The owner answers by number.
+
+| # | Decision | Draft proposes | Alternatives | Why |
+|---|---|---|---|---|
+| 1 | Key numbering | Field keys start at 1 in every object and stay at or below 23 | Start at 0 | One byte per key either way. 1 matches COSE habit. |
+| 2 | Suite id on the wire | HPKE KEM id as uint | Own small enum (1, 2); text names | Reuses a real registry; X-Wing costs 3 bytes, once per header. |
+| 3 | Reserved suites | `frodokem976` and `hqc` get no number | Assign private numbers now | A number we invent may collide with the one the HPKE registry later assigns. |
+| 4 | Signature algorithm id | COSE algorithm value | Own enum | Reuses a real registry; a future composite gets its COSE value. |
+| 5 | Profile, part kind, carrier kind, gate kind, sealing mode | Small uint enums | Short text | One byte, no spelling variants, and `inspect` prints names. |
+| 6 | Message type | Text, `name/vN` | Registry of ints | Open namespace that owners extend. |
+| 7 | Owner signature scheme | Option A: Ed25519 and ML-DSA-87, both required | B, C, D in the table above | Only option that keeps ML-DSA-87 within libcrux and adds no combiner. |
+| 8 | Owner key and sig shape | Maps keyed by algorithm id | Array of `[alg, key]` pairs; one composite blob | No duplicates by construction, sorted by the encoding rules, fits a later composite. |
+| 9 | Signed bytes | Deterministic CBOR of `["nightside descriptor", descriptor without key 10]`; pure Ed25519, pure ML-DSA-87 with empty context | Full COSE_Sign wrapper; context in the ML-DSA context string instead | Same idea as COSE's Sig_structure with no extra headers, and both algorithms sign identical bytes. |
+| 10 | Fingerprint | SHA-256 of deterministic CBOR of `owner-key` | Hash of the ML-DSA key alone; full keys in DNS | TLSA and SSHFP pin hashes; hashing the structure binds both keys and their algorithms. |
+| 11 | Fingerprint text form | Lowercase base32, no padding, 52 chars | base64url (43 chars); base58 | Case-insensitive like DNS names and onion addresses, safer to read aloud and type. |
+| 12 | Recipient key id | Opaque bstr, 1 to 16 bytes, owner chosen | Text label; hash of the key | Text such as "desk" shows device names to every carrier; a key hash is longer and changes on rotation. |
+| 13 | Keys per recipient | `keys` map from suite id to public key | One key per recipient entry | suites.md says several keys per recipient; the header's single suite picks one. |
+| 14 | Descriptor `suites` | Kept, as preference order | Drop it and derive from recipient keys | It is in the spec as the CIRG answer, but it may be redundant: owner may drop it. |
+| 15 | Carrier shape | One shape: `kind`, `addrs` list, optional `max` | Per-kind maps (`url`, `zone`, `urls`) | One shape is simpler to decode; dns puts its zone in `addrs`. |
+| 16 | Chunk size | Fixed by wire version 1 at 1,048,576 bytes; `limits.chunk` dropped | Keep it in the descriptor; carry it in the header | A per-drop value would have to travel with every message for relays and archives. |
+| 17 | Per-profile overrides | Only `ttl` and `archive` | Full override set; none | `thirdParty` is fixed by the profile table and loosening it in a descriptor weakens a privacy rule. |
+| 18 | Form pin | Kept as one SHA-256; `noscript` dropped | Drop `form` until the form ships | THREAT_MODEL relies on the pinned form hash; which no-JS path a page offers is not a wire concern. Which bytes it covers is set with the form build. |
+| 19 | Descriptor freshness | No serial or expiry | Add a serial number or an expiry | Left out for size. A hostile host can replay an older signed descriptor with a revoked key until one is added. |
+| 20 | Envelope id | Computed: SHA-256 of the header | Hash of the whole ciphertext | `POST /v1/uploads` returns the id before any chunk exists, so only the header can be hashed. Resolves the conflict between nightside.md (Receipt row) and archive.md (item 1); those files are not edited yet. |
+| 21 | Receipt id presence | Optional in the header | Required | Profiles without receipts (hook, secret) have nothing to put there. |
+| 22 | Part numbering | Manifest is part 0; parts 1 to N by position; no text part id | Keep text ids such as `p1` | The API already addresses parts by number; ids would be a second name for the same thing. |
+| 23 | Header sizes | Padded part sizes only; manifest size not listed and manifest not padded | Also list the manifest size; pad the manifest to a bucket | The manifest is added at seal time and needs no slot in advance. Trade-off: its unpadded length is visible to the carrier at seal time; padding it is deferred with the padding scheme. |
+| 24 | Gate | `[kind, bytes]` array | Two separate optional fields | One field instead of two; a header has one gate at most. |
+| 25 | Sealing marker | `sealed: 1` only for edge sealed | `true` flag | A uint leaves room for another mode without a new key. Service sealed counts as sealed by the owner, so no marker. |
+| 26 | Wrap shape | Map `{kid, enc, key}` | Three-element array | Same integer-keyed map form as every other object, so `inspect` names each field; costs 3 bytes per recipient. |
+| 27 | Sender details | One optional text field | Structured map (name, contact) | Smallest thing that carries what a sender types. |
+| 28 | Part entry fields | `kind`, `name`, `media`, `size`, `sha256`; `size` and `sha256` required on every part | Keep `label`, `chunks`, `readOnce` | `label` merges into `name`; `chunks` is derived; the `secret` kind already means shown once on the owner's screen. Read once as a message rule (the carrier deletes after the first fetch) is decision 36. |
+| 29 | Part hash input | SHA-256 of the plaintext before padding | Hash of the padded plaintext; hash of the ciphertext | Checks what the owner actually reads, after padding is removed. |
+| 30 | Manifest sealing | Part 0, chunked and sealed like any part | A separate single sealed blob | One code path for every part and for `GET /v1/messages/{id}/0/{n}`. |
+| 31 | Chunk form | Bare AEAD ciphertext and tag, no CBOR | CBOR bstr or map with index | Address (id, part, index) already says where it belongs; a wrapper adds bytes and nothing to check. |
+| 32 | Compact envelope | `[header, + part-chunks]` | Map; one concatenated bstr per part | Smallest structure that keeps chunk boundaries explicit. |
+| 33 | `.nightside` file | Same bytes as the compact envelope, no tag | Self-described CBOR tag 55799 as file magic | No tags rule; the file extension already names the type. |
+| 34 | Header fields | The header fields listed above, nothing more | Drop `v` (implied by suite) | `v` lets a decoder reject a future header before reading anything else. |
+| 35 | Unknown map keys | Reject in every object for wire version 1; a new field means a new `v` | Ignore unknown keys everywhere; ignore them in the manifest only; a COSE-style list of critical keys | The descriptor is signed and the header is hashed for the envelope id: a decoder that drops a key it does not know re-encodes different bytes, so the signature or id no longer matches, and a carrier could miss a field that changes meaning (a new gate kind). The manifest is neither signed nor hashed and is read only by the owner's client, so ignoring there would be safe for bytes, but it could silently drop a field the sender relied on, and that client updates with the protocol anyway. One rule for all three is simplest. |
+| 36 | Read once | No field. `secret` is read once and every other profile is not, as the profile table says; the `file` profile's "Optional" is deferred | A descriptor profile rule (`? 3 => true` in `profile-rules`), set by the owner per drop; a header flag set by the sender per message | Read once is enforced by the carrier, so it cannot live in the sealed manifest. Who chooses it for `file` (owner or sender) is open. |
+
+## Deferred
+
+| What | Needed by |
+|---|---|
+| Part key derivation, chunk nonces, AAD, final-chunk marker | 0.1 (compact messages) |
+| HPKE mode, KDF, AEAD, `info` and `aad` for each suite, and how the content key is wrapped | 0.1 |
+| Padding scheme and size bucket ladder, including whether and how the manifest (part 0) is padded | 0.1 for compact, 0.3 for multi-part |
+| Read once for the `file` profile, and who sets it (decision 36) | When the `file` profile ships |
+| Proof of work algorithm and gate bytes, and the descriptor's `abuse` field (difficulty) | 0.1 (contact profile), 0.2 (paste path checks it) |
+| Invite token format | Before the `secret` profile ships |
+| Owner request signatures for inbox, ack and reply calls | 0.1 (HTTP carrier) |
+| Bytes covered by the form hash | 0.1 (form) |
+| Armor text block and its header lines | 0.2 |
+| Upload API request and response bodies | 0.3 |
+| `ref` part target format | 0.3 or later |
+| Receipt passphrase, wordlist, receipt id derivation and size, reply key derivation, reply format | 0.4 |
+| DNS TXT grammar beyond `k=`, key address grammar, six words | 0.4 |
+| I2P, file, QR and folder carrier kinds | 0.5 |
+| Relay retention promises, erasure coding, witness logs, Nostr wrapping | 0.6 |
+| SLH-DSA for witness logs and release signatures | 0.6 and the release process |
+| Descriptor serial or expiry (decision 19) | Before 1.0 |
+| Test vectors | From code, in `test-vectors/` |
+
+## Conflicts with existing spec text
+
+| File | Heading | Current text | This draft |
+|---|---|---|---|
+| spec/nightside.md | Roles and objects (Header row) | Header carries a message id | The id is computed from the header, never carried |
+| spec/nightside.md | Roles and objects (Receipt row) | The passphrase derives the message id | The receipt id is its own header field; the envelope id is the header hash |
+| spec/archive.md | How it works, item 1 | Id is the hash of the ciphertext | Id is the hash of the header and does not cover chunks |
+| spec/nightside.md | Descriptor | Text keys, `alg:` prefixes, `256KiB`, `90d`; `limits.chunk`, `abuse`, `form.noscript`, `thirdParty` | Integer keys, raw bytes, separate ids; those fields dropped or deferred |
+| spec/nightside.md | Descriptor | `ed25519+mldsa87` reads as one composite | Two independent signatures (decision 7) |
+| spec/nightside.md | A manifest, decrypted | Text part ids, `chunks`, `label`, `readOnce`, `"from": null`; the secret part has no size or hash | Numbered parts, `name` only, absent instead of null, size and hash on every part |
+| spec/nightside.md | Profiles | `file` has "Read once: Optional" | No way to express it yet; deferred (decision 36) |
+| spec/discovery.md | Setting it up: one record | `k=ed25519:4fQk…` pins the Ed25519 key alone | `k=` is the SHA-256 fingerprint of both owner keys |
