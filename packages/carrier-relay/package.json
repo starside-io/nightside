@@ -1,0 +1,23 @@
+{
+  "name": "@nightside/carrier-relay",
+  "version": "0.0.0",
+  "description": "Relay carrier for Nightside.",
+  "license": "Apache-2.0 OR MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "lint": "biome check .",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test"
+  }
+}

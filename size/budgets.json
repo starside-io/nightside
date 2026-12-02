@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "budgets": [
+    { "id": "@nightside/js", "kind": "js", "gzipBytes": null },
+    { "id": "@nightside/js/seal", "kind": "js", "gzipBytes": null },
+    { "id": "@nightside/js/open", "kind": "js", "gzipBytes": null },
+    { "id": "@nightside/js/discovery", "kind": "js", "gzipBytes": null },
+    { "id": "@nightside/js/armor", "kind": "js", "gzipBytes": null },
+    { "id": "nightside-wasm/sender", "kind": "wasm", "gzipBytes": null },
+    { "id": "nightside-wasm/owner", "kind": "wasm", "gzipBytes": null }
+  ]
+}

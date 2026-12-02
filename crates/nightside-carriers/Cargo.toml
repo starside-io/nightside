@@ -1,0 +1,8 @@
+[package]
+name = "nightside-carriers"
+description = "http, onion via Arti, dns, relay, folder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true

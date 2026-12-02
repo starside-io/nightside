@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# Measures the gzip size of each WebAssembly build and each @nightside/js
+# entry point. Budgets live in size/budgets.json and are all null until 0.1,
+# so this workflow only reports sizes for now and enforces nothing.
+
+name: size
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  size:
+    name: size
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # rustup is preinstalled on the runner and honors rust-toolchain.toml.
+      - name: Show toolchain
+        run: rustup show
+
+      # Both builds write the same output file, so each one is copied aside
+      # before the next build overwrites it.
+      - name: Build nightside-wasm (sender)
+        run: |
+          cargo build -p nightside-wasm --release --target wasm32-unknown-unknown --features sender
+          mkdir -p size-out
+          cp target/wasm32-unknown-unknown/release/nightside_wasm.wasm size-out/nightside-wasm-sender.wasm
+
+      - name: Build nightside-wasm (owner)
+        run: |
+          cargo build -p nightside-wasm --release --target wasm32-unknown-unknown --features owner
+          mkdir -p size-out
+          cp target/wasm32-unknown-unknown/release/nightside_wasm.wasm size-out/nightside-wasm-owner.wasm
+
+      # Placeholder: shrink each build with `wasm-opt -Oz` before measuring
+      # (docs/design/repo-layout.md, "WebAssembly"). The tool is not wired in yet.
+      # - name: wasm-opt
+      #   run: |
+      #     wasm-opt -Oz size-out/nightside-wasm-sender.wasm -o size-out/nightside-wasm-sender.wasm
+      #     wasm-opt -Oz size-out/nightside-wasm-owner.wasm -o size-out/nightside-wasm-owner.wasm
+
+      # No version input: the action reads "packageManager" (pnpm@10.32.1)
+      # from package.json, so the version lives in one place.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build JS packages
+        run: pnpm build
+
+      - name: Print gzip sizes
+        run: |
+          set -eu
+          gz() { gzip -9 -c "$1" | wc -c | tr -d ' '; }
+          printf '%-28s %10s %10s\n' id raw gzip
+          for build in sender owner; do
+            f="size-out/nightside-wasm-$build.wasm"
+            printf '%-28s %10s %10s\n' "nightside-wasm/$build" "$(wc -c < "$f" | tr -d ' ')" "$(gz "$f")"
+          done
+          for entry in index seal open discovery armor; do
+            f="packages/js/dist/$entry.js"
+            if [ "$entry" = index ]; then id="@nightside/js"; else id="@nightside/js/$entry"; fi
+            printf '%-28s %10s %10s\n' "$id" "$(wc -c < "$f" | tr -d ' ')" "$(gz "$f")"
+          done
+
+      # Placeholder: compare each gzip size with its budget in size/budgets.json
+      # and fail when one is over. Every budget is null until 0.1, so nothing
+      # is enforced yet.

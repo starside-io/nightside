@@ -1,0 +1,27 @@
+# Rust build output, anywhere in the tree (including research/)
+target/
+
+# JavaScript
+node_modules/
+dist/
+*.tsbuildinfo
+
+# WebAssembly build output (wasm-pack and wasm-bindgen)
+pkg/
+
+# Environment files
+.env
+.env.*
+
+# OS noise
+.DS_Store
+._*
+Thumbs.db
+desktop.ini
+
+# Editor noise
+.idea/
+.vscode/
+*.swp
+*.swo
+*~

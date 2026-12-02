@@ -1,0 +1,12 @@
+[package]
+name = "nightside-cli"
+description = "The nightside binary"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "nightside"
+path = "src/main.rs"

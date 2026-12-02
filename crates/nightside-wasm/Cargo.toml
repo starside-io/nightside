@@ -1,0 +1,19 @@
+[package]
+name = "nightside-wasm"
+description = "Sender and owner WebAssembly builds"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+nightside-core.workspace = true
+
+[features]
+default = []
+sender = ["nightside-core/seal"]
+owner = ["sender", "nightside-core/open"]

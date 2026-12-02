@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# Will run every binding against the vectors in test-vectors/ and check that
+# each binding opens what every other binding sealed (RELEASING.md, step 4).
+
+name: conformance
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  conformance:
+    name: conformance
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Placeholder: replace with the conformance suite once test vectors and
+      # bindings exist.
+      - name: Conformance (placeholder)
+        run: |
+          echo "No test vectors or bindings exist yet, so there is nothing to check."
+          echo "See test-vectors/README.md and conformance/README.md."

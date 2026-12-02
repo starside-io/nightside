@@ -1,0 +1,39 @@
+{
+  "name": "@nightside/js",
+  "version": "0.0.0",
+  "description": "Seal, open, discovery and armor entry points for Nightside.",
+  "license": "Apache-2.0 OR MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./seal": {
+      "types": "./dist/seal.d.ts",
+      "default": "./dist/seal.js"
+    },
+    "./open": {
+      "types": "./dist/open.d.ts",
+      "default": "./dist/open.js"
+    },
+    "./discovery": {
+      "types": "./dist/discovery.d.ts",
+      "default": "./dist/discovery.js"
+    },
+    "./armor": {
+      "types": "./dist/armor.d.ts",
+      "default": "./dist/armor.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "lint": "biome check .",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test test/*.test.js"
+  }
+}

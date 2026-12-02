@@ -1,0 +1,28 @@
+[workspace]
+members = ["crates/*"]
+exclude = ["research"]
+resolver = "3"
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.89"
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/starside-io/nightside"
+
+[workspace.dependencies]
+nightside-protocol = { path = "crates/nightside-protocol", default-features = false }
+nightside-core = { path = "crates/nightside-core", default-features = false }
+nightside-armor = { path = "crates/nightside-armor", default-features = false }
+nightside-discovery = { path = "crates/nightside-discovery", default-features = false }
+nightside-carriers = { path = "crates/nightside-carriers", default-features = false }
+nightside-drop = { path = "crates/nightside-drop", default-features = false }
+nightside-wasm = { path = "crates/nightside-wasm", default-features = false }
+nightside-ffi = { path = "crates/nightside-ffi", default-features = false }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

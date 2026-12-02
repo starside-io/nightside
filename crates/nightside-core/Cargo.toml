@@ -1,0 +1,16 @@
+[package]
+name = "nightside-core"
+description = "Seal, open, chunks, descriptor. No I/O"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+seal = []
+open = []
+# Reserved for the reserved suites (FrodoKEM, HQC). Currently enables no code.
+archive-suites = []
+std = []
