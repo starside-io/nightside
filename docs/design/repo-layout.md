@@ -1,0 +1,145 @@
+# Repository layout
+
+Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design/nightside-protocol.html`).
+
+## Repository layout
+
+One repository holds the spec, the reference implementation and every binding, so a change to the envelope, its test vectors and every target land in one pull request. Emissary, the app built on top, lives in its own repository on plugin-seed.
+
+### Rust underneath, JavaScript on top
+
+All the cryptography and the envelope format are written once, in Rust, and audited once. Every other language gets a thin wrapper around that same core, with no crypto of its own. Someone building a UI in JavaScript installs an npm package and never sees Rust.
+
+> Diagram: The Rust core is built three ways: to WebAssembly for browsers and serverless JavaScript, to a native module for Node, and linked directly into Rust apps such as the CLI, the drop server and Tauri apps. Swift, Kotlin and Python use generated bindings to the same core.
+
+```
+// A UI in any framework. No Rust toolchain, no build config.
+import { resolve, seal, send } from "@nightside/js";
+
+const drop = await resolve("tips@example.com");
+const sealed = await seal(drop, { message: text, files: [file] });
+const { receipt } = await send(drop, sealed);
+```
+
+#### Tauri apps skip the wrapper
+
+Fellowship and Reverie style desktop apps call the Rust crate straight from their Rust side. No WebAssembly, smallest build, and Tor through Arti is available.
+
+#### Browsers can seal, not route
+
+A browser can seal and send, but it cannot run Tor itself. Senders who need Tor use Tor Browser, the CLI or a desktop app.
+
+#### Large files stream
+
+The JS API takes a `File` or a stream and seals chunk by chunk, so a 2 GB upload never sits in memory.
+
+### Only what you use
+
+Every package is split by job, and every job is opt-in. A contact form that only seals never downloads the code that opens, archives or speaks DNS.
+
+| Where | How it stays small |
+|---|---|
+| **JavaScript entry points** | `@nightside/js/seal`, `/open`, `/discovery`, `/armor` as separate exports. ESM only, `"sideEffects": false`, so bundlers drop what isn't imported. The bare `@nightside/js` import is a convenience that re-exports them. |
+| **WebAssembly** | Two builds: a sender build with sealing only, and an owner build that also opens. Each is loaded lazily on the first call, compiled with size settings (`opt-level = "z"`, LTO, one codegen unit, `panic = "abort"`, stripped) and shrunk again with `wasm-opt -Oz`. |
+| **JS dependencies** | None at runtime. The glue code is generated, the rest is ours, minified in the published build with source maps alongside. |
+| **Carriers** | Their own packages: `@nightside/carrier-http`, `-dns`, `-relay`. HTTP is the default inside `send`; the others are installed only by apps that need them. |
+| **Rust features** | `nightside-core` builds with `default-features = false` to the bare envelope. Features add `seal`, `open`, `archive-suites` and `std`. Tor (Arti), the HTTP server and DNS live in other crates, so a library user never compiles them by accident. |
+| **Suites** | Both launch suites are built in. Reserved suites like FrodoKEM become features and separate lazy WASM modules, fetched only when a descriptor asks for them. |
+| **Size budgets** | Each entry point and WASM build has a gzip budget checked on every pull request. Going over fails CI and needs a written reason. A first measurement: the sealing code is about 15 KB gzipped. Final budgets are set at 0.1. |
+| **Dependency review** | `cargo deny` and a lockfile diff on every change. A new dependency in the core needs two approvals. |
+
+### Simple to use
+
+| You are building | You install | You write |
+|---|---|---|
+| A form on a website | `@nightside/form` | `<nightside-form to="tips@example.com">`, a web component that works in any framework, with the no-script paste page built in |
+| Your own sending UI | `@nightside/js` | `resolve`, `seal`, `send` |
+| An owner inbox in JS | `@nightside/js` | `inbox`, `open`, `ack`, `reply` |
+| A drop on serverless | `@nightside/drop` | One handler and a store adapter, such as R2 or S3 |
+| A Rust or Tauri app | `nightside-protocol` crate | `nightside::seal(&drop, msg)`, imported under the short name |
+| Scripts or a terminal | The CLI | `nightside send`, `nightside inbox` |
+
+### Decided
+
+| Item | Decision |
+|---|---|
+| Home | `github.com/starside-io/nightside`, Homebrew tap in `starside-io/homebrew-tap` (both free, checked 2 December 2026) |
+| Rust crates | `nightside-protocol` plus `nightside-core`, `-cli`, `-wasm` and the rest (free). The plain `nightside` name is held by an abandoned 2022 placeholder whose owner offers to hand it over; if it transfers, it becomes an alias. |
+| npm | `@nightside` scope (no packages or user found; confirmed only once the org is created) |
+| PyPI | `nightside` (free) |
+| License | Code under Apache-2.0 OR MIT, the Rust convention, so GPLv2 projects can use it too. Spec under CC BY 4.0. |
+| Encoding | Deterministic CBOR on the wire, readable text through `nightside inspect` |
+| Crypto | libcrux and hpke-rs, suites `mlkem1024-p384` and `xwing` |
+| Signing | One offline minisign key plus Sigstore at launch, two of three maintainers later |
+
+### The tree
+
+```
+nightside/
+├── spec/                      the protocol, in plain prose
+│   ├── nightside.md           objects, sealing, profiles
+│   ├── suites.md              suite ids and their status
+│   ├── armor.md               text block and .nightside file
+│   ├── discovery.md           key address, DNS, well-known
+│   ├── carriers/              http, onion, dns, relay, file, folder
+│   ├── archive.md             relays, erasure coding, witness logs
+│   └── LICENSE                spec: CC BY 4.0
+├── test-vectors/              CBOR vectors every implementation must match byte for byte
+├── crates/
+│   ├── nightside-protocol/    the public Rust crate, features pick the parts
+│   ├── nightside-core/        seal, open, chunks, descriptor. No I/O
+│   ├── nightside-armor/       text block and file format
+│   ├── nightside-discovery/   DNS TXT, well-known, key addresses
+│   ├── nightside-carriers/    http, onion via Arti, dns, relay, folder
+│   ├── nightside-drop/        the drop server and its stores
+│   ├── nightside-cli/         the nightside binary
+│   ├── nightside-wasm/        sender and owner WebAssembly builds
+│   └── nightside-ffi/         UniFFI for Swift and Kotlin, C ABI
+├── packages/                  pnpm workspace, ESM, no runtime dependencies
+│   ├── js/                    @nightside/js: seal, open, discovery, armor entry points
+│   ├── carrier-http/          @nightside/carrier-http
+│   ├── carrier-dns/           @nightside/carrier-dns
+│   ├── carrier-relay/         @nightside/carrier-relay
+│   ├── form/                  @nightside/form: web component + no-script paste page
+│   ├── drop/                  @nightside/drop: serverless handler and store adapters
+│   ├── owner-web/             @nightside/owner-web: owner in a browser tab
+│   ├── cli/                   @nightside/cli: npm wrapper for the native binary
+│   └── mcp/                   @nightside/mcp: tools for Emissary and agents
+├── bindings/
+│   └── python/                PyO3 wheel
+├── packaging/                 cargo-dist config, Homebrew formula template, mirror sync
+├── deploy/
+│   ├── docker/                drop + Arti + SQLite, one image
+│   ├── workers/               Cloudflare Worker + R2
+│   ├── lambda/                AWS Lambda + S3
+│   └── static/                a paste-only page any static host can serve
+├── conformance/               runs every binding against the vectors
+├── size/                      size budgets per entry point and WASM build
+├── fuzz/                      cargo-fuzz targets for every parser
+├── examples/                  tip line, secret request, webhook inbox, file transfer
+├── docs/                      guides for owners, senders and relay operators
+├── THREAT_MODEL.md
+├── SECURITY.md                disclosure policy and advisory process
+├── RELEASING.md
+├── LICENSE-APACHE             code: Apache-2.0 OR MIT
+├── LICENSE-MIT
+├── Cargo.toml                 Rust workspace, release profile tuned for size
+├── pnpm-workspace.yaml
+└── .github/workflows/         ci, size, conformance, release, reproduce
+```
+
+#### The core does no I/O
+
+`nightside-core` takes bytes and returns bytes. No network, no files, no clock it doesn't receive. That keeps it small to audit and lets it run anywhere WebAssembly does.
+
+#### Carriers are separate
+
+Adding Nostr or IPFS means a new carrier crate and package, never a change to the core. Third-party carriers pass the same conformance suite.
+
+#### The paste page is static
+
+`deploy/static` is a single HTML file with a textarea and a file input, so anyone can host a no-script entry point on any static host, onion included. The drop behind it does the checking.
+
+#### Emissary sits outside
+
+Emissary is a plugin-seed app that uses the Rust crate through Tauri and `@nightside/mcp`. The protocol never depends on it, so anyone can build their own owner app.

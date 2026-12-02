@@ -1,0 +1,23 @@
+[package]
+name = "wasmsize"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+libcrux-ml-kem = { version = "0.0.12", default-features = false, features = ["mlkem1024", "mlkem768"] }
+x25519-dalek = { version = "3.0.0", features = ["static_secrets"] }
+frodo-kem-rs = { version = "0.10.0", default-features = false, features = ["frodo976shake"], optional = true }
+
+[features]
+frodo = ["dep:frodo-kem-rs"]
+xwing = []
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

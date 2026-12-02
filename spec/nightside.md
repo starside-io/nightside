@@ -1,0 +1,194 @@
+# Nightside protocol
+
+Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design/nightside-protocol.html`).
+
+## Principles, in order of priority
+
+When two of these conflict, the higher one wins.
+
+1. **Privacy and anonymity come first**: No accounts, no IP logs, no third-party requests, no sender identity unless the sender chooses to give one. Metadata is treated as content.
+2. **Every carrier is untrusted**: Hosts, relays, DNS servers and networks only ever touch sealed bytes. Losing or seizing one reveals nothing readable.
+3. **Works where people are**: Onion services, Tor Browser with JavaScript off, restricted networks, offline handoffs. The safest path must also be a working path.
+4. **Any medium that can hold bytes**: A function and a bucket, a folder, a browser, DNS records, relays, a file, a QR code. The envelope is the protocol, not the server.
+5. **Nothing gets lost when it matters**: Optional relays and witness logs keep messages alive even if a host is taken down.
+6. **No new cryptography**: Standard, audited building blocks only.
+
+## The idea in one picture
+
+> Diagram: A sender seals a message to the owner's keys. Any carrier moves the sealed bytes: HTTP drop, onion service, DNS, relays, or a file. The owner collects from the carrier, decrypts locally, and acknowledges.
+
+#### Sealed at the source
+
+The sender encrypts to the owner's public keys before anything leaves the device: in the browser, or with the CLI when scripts are off. Relay sites only ever see sealed bytes.
+
+#### Carrier agnostic
+
+The same sealed envelope travels over HTTP, Tor, DNS, relays or as a file. Pick the carrier that fits the risk and the size.
+
+#### Multi-part by design
+
+A message is a manifest plus parts: text, JSON, files of any size, secrets. Parts move in chunks and download on demand.
+
+#### Typed payloads and profiles
+
+Every message names its type, like `tip/v1`, and a profile that sets its rules. One protocol for many jobs.
+
+#### Replies without accounts
+
+A receipt passphrase lets an anonymous sender come back and read a sealed reply. No logins on either side.
+
+#### Nothing to steal on a host
+
+The owner proves itself with signatures. Carriers store public keys and ciphertext only.
+
+## Roles and objects
+
+### Sender
+
+Anyone or anything that can read a descriptor and encrypt: a browser, the CLI, an app or an agent. Without scripts, the sender pastes a block the CLI sealed.
+
+### Carrier
+
+Moves or holds sealed bytes: a drop, a relay, a DNS server, a file. Can be one or many at once.
+
+### Owner
+
+Holds device keys and a signing key. Collects, decrypts, acknowledges, replies.
+
+| Object | Who can read it | What it carries |
+|---|---|---|
+| **Descriptor** | Public | Version, owner signing key, recipient keys, carriers with addresses, limits, accepted types, profiles, abuse rules. Signed by the owner. |
+| **Header** | Carrier and owner | Message id, suite id, profile, padded part sizes, content key wrapped per recipient, proof of work or invite token. |
+| **Manifest** | Owner only | Type, optional sender details, body, reply key, and the list of parts with name, media type, size and hash. |
+| **Part** | Owner only | One piece of the message: text, JSON, file, secret or a reference. Split into fixed-size chunks. |
+| **Receipt** | Sender only | A short passphrase that derives the message id and the reply key. Lets the sender check delivery and read a reply. |
+
+### Encoding: CBOR
+
+Every object travels as deterministic CBOR (RFC 8949): the same maps, lists, strings and numbers as JSON, but binary, with raw bytes kept raw instead of base64. Deterministic means one value has exactly one encoding, which signatures and test vectors need. `nightside inspect` prints any object as readable text. The examples on this page are shown that way.
+
+| A real header, 3 recipients, 10 parts | Size | Decode | Verdict |
+|---|---|---|---|
+| Raw fields alone | 4,960 B |  | The floor |
+| JSON with base64 | 6,902 B (+39%) | 3.6 µs | Too big |
+| YAML with base64 | 6,889 B (+39%) | 58 µs | Slow, and many spellings of one value break signatures |
+| **CBOR** | **5,166 B (+4%)** | 1.6 µs | **Chosen:** a standard with libraries in every language, used by WebAuthn, COSE and C2PA |
+| MessagePack | 5,079 B | 0.6 µs | No deterministic form |
+| postcard | 5,050 B | 0.6 µs | Rust only |
+
+Measured on an Apple Silicon Mac, Rust release build, December 2026. The DNS TXT record stays plain `key=value` text.
+
+### Descriptor
+
+```
+{
+  "nightside": "1",
+  "owner": { "sign": "ed25519+mldsa87:4fQk…" },
+  "suites": ["mlkem1024-p384", "xwing"],
+  "recipients": [
+    { "kid": "desk",   "hpke": "mlkem1024-p384:9aLm…" },
+    { "kid": "backup", "hpke": "mlkem1024-p384:Qe7v…" }
+  ],
+  "carriers": [
+    { "kind": "http",  "url": "https://drop.example.com/v1" },
+    { "kind": "onion", "url": "http://exampleabc…xyz.onion/v1" },
+    { "kind": "dns",   "zone": "in.drop.example.com", "max": "2KiB" },
+    { "kind": "relay", "urls": ["wss://relay-one.example", "wss://relay-two.example"] }
+  ],
+  "limits": { "compact": "256KiB", "message": "2GiB", "chunk": "1MiB" },
+  "accepts": ["contact/v1", "tip/v1", "secret/v1"],
+  "profiles": { "tip": { "ttl": "90d", "archive": true, "thirdParty": false } },
+  "abuse": { "pow": 18 },
+  "form": { "sha256": "b51e…", "noscript": "paste" },
+  "sig": "ed25519+mldsa87:Hk2c…"
+}
+```
+
+### API over HTTP-like carriers
+
+HTTP, onion and I2P carriers share this API. DNS, relays and files map the same operations onto their own medium.
+
+| Call | Who | Does |
+|---|---|---|
+| `GET /.well-known/nightside` | Anyone | The signed descriptor. |
+| `POST /v1/messages` | Sender | Compact mode: the whole sealed message in one request. |
+| `POST /v1/paste` | Sender | No-JavaScript path: a plain textarea that takes a sealed text block from the CLI. The drop checks the format and proof of work, never the content. |
+| `POST /v1/file` | Sender | No-JavaScript path: a plain file input that takes a `.nightside` file. |
+| `POST /v1/form` | Sender | Service sealed form. Only allowed on an onion service running on the owner's own machine. |
+| `POST /v1/uploads` | Sender | Opens a multi-part upload with the header. Returns chunk slots. |
+| `PUT /v1/uploads/{id}/{part}/{n}` | Sender | One sealed chunk. Safe to retry. |
+| `POST /v1/uploads/{id}/seal` | Sender | Adds the sealed manifest and commits. Only now is the message visible. |
+| `GET /v1/inbox?after=cursor` | Owner, signed | Lists committed messages. |
+| `GET /v1/messages/{id}/{part}/{n}` | Owner, signed | Manifest (part 0) or any chunk, on demand. |
+| `POST /v1/inbox/ack` | Owner, signed | Confirms receipt. Deletes, unless the profile archives. |
+| `POST /v1/messages/{id}/reply` | Owner, signed | Leaves a reply sealed to the sender's one-time reply key. |
+| `GET /v1/receipts/{id}` | Sender, receipt | Delivery status and any sealed reply. |
+
+### Profiles
+
+| Profile | Sender | Keeps for | Read once | Replies | Archive | Third parties |
+|---|---|---|---|---|---|---|
+| `tip` | Anyone, onion first, scripts or CLI | 90 days | No | Yes | Optional | Forbidden |
+| `secret` | Invite token only | 24 hours | Yes | No | Never | Forbidden |
+| `contact` | Anyone, proof of work | 30 days | No | Yes | No | Allowed |
+| `file` | Invite or anyone | 7 days | Optional | No | No | Allowed |
+| `report` | Signed app key | 14 days | No | No | No | Allowed |
+| `hook` | Known service, edge sealed | 7 days | No | No | No | Allowed |
+| `agent` | Signed agent key | 7 days | No | Yes | No | Allowed |
+
+## Multi-part messages
+
+Every message has the same shape, whether it is one line or a tip with forty documents. Small messages travel whole. Large ones move in chunks, resume after a dropped connection, and can be split across several carriers.
+
+> Diagram: Anatomy of a message: a header with the content key wrapped per recipient, a sealed manifest, and parts split into chunks, each sealed with a key derived from the content key.
+
+*One random content key (CEK) per message, wrapped once per recipient. The manifest and every part use keys derived from it.*
+
+### How sealing works
+
+- The sender makes a random 32-byte content key for the message.
+- It wraps that key once for each recipient key with HPKE. Two editors, two devices and an offline backup all work the same way.
+- Each part gets a key derived from the content key and its part id. Each chunk is sealed with that key and its index, and the final chunk is marked, so chunks can't be reordered, swapped or truncated.
+- The manifest is sealed last and lists the SHA-256 of every part, so the whole message is checked after reassembly.
+
+### Part kinds
+
+| Kind | Used for |
+|---|---|
+| `text` | Message bodies, notes, Markdown |
+| `json` | Form fields, reports, webhook bodies |
+| `file` | Documents, images, logs, video, any size |
+| `secret` | Keys, passwords, tokens. Shown once, never written to disk in the clear |
+| `ref` | A part from an earlier message, for follow-ups |
+
+### A manifest, decrypted
+
+```
+{
+  "type": "tip/v1",
+  "from": null,
+  "body": { "part": "p1" },
+  "reply": { "hpke": "mlkem1024-p384:one-time…" },
+  "parts": [
+    { "id": "p1", "kind": "text", "media": "text/markdown", "size": 2048, "chunks": 1, "sha256": "a91f…" },
+    { "id": "p2", "kind": "file", "name": "invoices-q3.pdf", "media": "application/pdf", "size": 3565158, "chunks": 4, "sha256": "07cc…" },
+    { "id": "p3", "kind": "secret", "label": "Staging API key", "chunks": 1, "readOnce": true }
+  ]
+}
+```
+
+#### Lazy download
+
+The owner reads the manifest first and pulls only what it wants. A suspected spam message never downloads its 400 MB attachment.
+
+#### Resumable
+
+Chunks are idempotent by message, part and index. A source on a bad connection picks up where it stopped. Nothing is visible until sealed.
+
+#### Split across carriers
+
+The manifest can go by DNS or a relay while big chunks go by HTTP or onion. Each chunk is self-contained ciphertext.
+
+#### Fixed sizes
+
+Chunks are one fixed size, and part sizes in the header are rounded up to buckets, so size reveals as little as possible.

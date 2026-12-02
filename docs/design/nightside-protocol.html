@@ -1,0 +1,1372 @@
+<title>Nightside Protocol</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+/* Layout: a protocol notebook. Sticky tab strip, one reading column, wide figures and tables in their own scroll boxes. */
+:root {
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --sunk: #eceef2;
+  --fg: #171a21;
+  --muted: #5a6070;
+  --line: #d6dae2;
+  --wax: #a3263b;
+  --wax-soft: #f6e3e6;
+  --ink: #1f5f7a;
+  --ink-soft: #e1eef3;
+  --ok: #2f6f45;
+  --font-display: "Space Grotesk", "Helvetica Neue", Arial, sans-serif;
+  --font-body: "IBM Plex Sans", -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12141a; --surface: #1a1d25; --sunk: #222631; --fg: #e8eaf0; --muted: #9aa1b2; --line: #313645;
+    --wax: #e0637a; --wax-soft: #3a1d25; --ink: #6cb6d3; --ink-soft: #17303b; --ok: #79c08f; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12141a; --surface: #1a1d25; --sunk: #222631; --fg: #e8eaf0; --muted: #9aa1b2; --line: #313645;
+  --wax: #e0637a; --wax-soft: #3a1d25; --ink: #6cb6d3; --ink-soft: #17303b; --ok: #79c08f; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15.5px; line-height: 1.6; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1060px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+header.top { background: var(--surface); border-bottom: 1px solid var(--line); }
+header.top .wrap { padding-block: 32px 20px; display: grid; gap: 10px; }
+.mark { display: flex; align-items: center; gap: 12px; }
+.mark svg { flex: none; }
+h1 { font-family: var(--font-display); font-size: clamp(30px, 5vw, 44px); line-height: 1.05; margin: 0; letter-spacing: -0.02em; text-wrap: balance; }
+.lede { color: var(--muted); max-width: 68ch; margin: 0; font-size: 16.5px; }
+.meta { font-family: var(--font-mono); font-size: 12px; color: var(--muted); letter-spacing: 0.04em; }
+nav.tabs { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--surface); border-bottom: 1px solid var(--line); }
+nav.tabs .wrap { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+nav.tabs .wrap::-webkit-scrollbar { display: none; }
+nav.tabs button { font: 500 14px/1 var(--font-body); color: var(--muted); background: none; border: 0; padding: 14px 11px 12px; border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; }
+nav.tabs button:hover { color: var(--fg); }
+nav.tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--wax); }
+nav.tabs button:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+main .wrap { padding-block: 28px 64px; }
+section.panel { display: grid; gap: 22px; }
+h2 { font-family: var(--font-display); font-size: 26px; line-height: 1.15; margin: 8px 0 0; letter-spacing: -0.01em; text-wrap: balance; }
+h3 { font-family: var(--font-display); font-size: 18.5px; margin: 6px 0 0; text-wrap: balance; }
+h4 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); margin: 0; }
+p { margin: 0; max-width: 72ch; }
+.muted { color: var(--muted); }
+ul.plain, ol.plain { margin: 0; padding-left: 20px; display: grid; gap: 6px; max-width: 74ch; }
+code, .mono { font-family: var(--font-mono); font-size: 0.88em; }
+:not(pre) > code { background: var(--sunk); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+pre { margin: 0; background: var(--sunk); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13px; line-height: 1.55; }
+pre .k { color: var(--ink); }
+pre .s { color: var(--wax); }
+pre .c { color: var(--muted); }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
+.grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; }
+.grid2 > *, .grid3 > * { min-width: 0; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px; display: grid; gap: 10px; align-content: start; min-width: 0; }
+.card h3 { margin: 0; }
+.tablebox { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+th { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; background: var(--sunk); white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+td.num { font-variant-numeric: tabular-nums; text-align: right; font-family: var(--font-mono); font-size: 13px; }
+td code { white-space: nowrap; }
+table.matrix th, table.matrix td { text-align: center; white-space: nowrap; padding: 9px 10px; font-size: 13.5px; }
+table.matrix th:first-child, table.matrix td:first-child { text-align: left; position: sticky; left: 0; background: var(--surface); z-index: 1; }
+table.matrix thead th:first-child { background: var(--sunk); }
+tr.us td { background: var(--wax-soft); }
+table.matrix tr.us td { background: var(--wax-soft); font-weight: 600; }
+table.matrix tr.us td:first-child { background: var(--wax-soft); }
+.y { color: var(--ok); } .n { color: var(--muted); } .p { color: var(--ink); }
+.fig { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+.fig svg { display: block; min-width: 680px; width: 100%; height: auto; }
+figure { margin: 0; }
+figcaption { font-size: 13px; color: var(--muted); margin-top: 10px; }
+.callout { border-left: 3px solid var(--wax); background: var(--wax-soft); padding: 14px 16px; border-radius: 0 8px 8px 0; display: grid; gap: 6px; }
+.callout.ink { border-left-color: var(--ink); background: var(--ink-soft); }
+.tag { font-family: var(--font-mono); font-size: 12px; color: var(--ink); }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 760px) { .split { grid-template-columns: 1fr; } }
+.usecase { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px; display: grid; gap: 12px; min-width: 0; }
+.usecase header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; }
+.usecase header h3 { margin: 0; }
+.uc-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px 18px; font-size: 13.5px; }
+.uc-meta div { min-width: 0; }
+.uc-meta b { display: block; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); font-weight: 600; }
+.pick { border-color: var(--wax); }
+.stack { display: grid; gap: 14px; }
+.principles { display: grid; gap: 10px; counter-reset: pr; }
+.principles li { list-style: none; display: grid; grid-template-columns: 34px 1fr; gap: 12px; align-items: start; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.principles li::before { counter-increment: pr; content: counter(pr); font-family: var(--font-display); font-weight: 700; font-size: 20px; color: var(--wax); line-height: 1.2; }
+.principles li:first-child { border-color: var(--wax); }
+.principles b { display: block; font-family: var(--font-display); font-size: 16.5px; }
+.principles { padding: 0; margin: 0; }
+.namegroup { display: grid; gap: 10px; }
+.names { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.name { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: grid; gap: 4px; min-width: 0; }
+.name .nm { font-family: var(--font-display); font-weight: 700; font-size: 19px; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.name .ct { font-family: var(--font-mono); font-size: 12px; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.name p { font-size: 14px; color: var(--muted); }
+.name.pick .nm { color: var(--wax); }
+/* SVG diagram palette */
+.d-box { fill: var(--surface); stroke: var(--line); stroke-width: 1.5; }
+.d-sunk { fill: var(--sunk); stroke: var(--line); stroke-width: 1.2; }
+.d-wax { fill: var(--wax-soft); stroke: var(--wax); stroke-width: 1.5; }
+.d-ink { fill: var(--ink-soft); stroke: var(--ink); stroke-width: 1.5; }
+.d-t { fill: var(--fg); font-family: var(--font-body); font-size: 13px; }
+.d-b { fill: var(--fg); font-family: var(--font-display); font-size: 15px; font-weight: 600; }
+.d-m { fill: var(--muted); font-family: var(--font-mono); font-size: 11.5px; }
+.d-w { fill: var(--wax); font-family: var(--font-mono); font-size: 11.5px; }
+.d-i { fill: var(--ink); font-family: var(--font-mono); font-size: 11.5px; }
+.d-line { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.d-line-w { stroke: var(--wax); stroke-width: 1.6; fill: none; }
+.d-line-i { stroke: var(--ink); stroke-width: 1.6; fill: none; }
+.d-dash { stroke-dasharray: 5 4; }
+.d-head { fill: var(--muted); }
+.d-head-w { fill: var(--wax); }
+.d-head-i { fill: var(--ink); }
+@media (prefers-reduced-motion: no-preference) { section.panel { animation: rise .25s ease-out; } }
+@keyframes rise { from { transform: translateY(4px); } to { transform: none; } }
+footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
+</style>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-head"></path></marker>
+    <marker id="ahw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-head-w"></path></marker>
+    <marker id="ahi" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-head-i"></path></marker>
+  </defs>
+</svg>
+
+<header class="top">
+  <div class="wrap">
+    <div class="mark">
+      <svg width="42" height="42" viewBox="0 0 42 42" aria-hidden="true">
+        <circle cx="21" cy="21" r="18" style="fill: var(--wax)"></circle>
+        <circle cx="21" cy="21" r="12.5" style="fill: none; stroke: var(--surface); stroke-width: 1.6; opacity: .7"></circle>
+        <path d="M15 17.5 L21 22 L27 17.5 M15 17.5 H27 V26 H15 Z" style="fill: none; stroke: var(--surface); stroke-width: 1.8; stroke-linejoin: round"></path>
+      </svg>
+      <span class="meta">PROTOCOL DRAFT 2 · DECEMBER 2026</span>
+    </div>
+    <h1>Nightside Protocol</h1>
+    <p class="lede">A private, anonymous mailbox for sealed messages that runs over anything that can carry bytes: a serverless function, an onion service, DNS, a relay network, a file on a USB stick. Anyone can drop a message, multi-part and of any size. No one in between can read it, and the sender never has to say who they are.</p>
+  </div>
+</header>
+
+<nav class="tabs" aria-label="Sections">
+  <div class="wrap" role="tablist">
+    <button role="tab" id="t-overview" data-tab="overview" aria-controls="overview">Overview</button>
+    <button role="tab" id="t-privacy" data-tab="privacy" aria-controls="privacy">Privacy</button>
+    <button role="tab" id="t-structure" data-tab="structure" aria-controls="structure">Structure</button>
+    <button role="tab" id="t-multipart" data-tab="multipart" aria-controls="multipart">Multi-part</button>
+    <button role="tab" id="t-carriers" data-tab="carriers" aria-controls="carriers">Carriers</button>
+    <button role="tab" id="t-onion" data-tab="onion" aria-controls="onion">Onion and overlays</button>
+    <button role="tab" id="t-discovery" data-tab="discovery" aria-controls="discovery">Discovery</button>
+    <button role="tab" id="t-archive" data-tab="archive" aria-controls="archive">Relays and archive</button>
+    <button role="tab" id="t-compare" data-tab="compare" aria-controls="compare">Compared</button>
+    <button role="tab" id="t-uses" data-tab="uses" aria-controls="uses">Use cases</button>
+    <button role="tab" id="t-roadmap" data-tab="roadmap" aria-controls="roadmap">Roadmap</button>
+    <button role="tab" id="t-crypto" data-tab="crypto" aria-controls="crypto">Crypto check</button>
+    <button role="tab" id="t-release" data-tab="release" aria-controls="release">Release</button>
+    <button role="tab" id="t-install" data-tab="install" aria-controls="install">Install</button>
+    <button role="tab" id="t-repo" data-tab="repo" aria-controls="repo">Repo layout</button>
+  </div>
+</nav>
+
+<main>
+<div class="wrap">
+
+<!-- ============ OVERVIEW ============ -->
+<section class="panel" id="overview" role="tabpanel" aria-labelledby="t-overview">
+  <h2>Principles, in order of priority</h2>
+  <p class="muted">When two of these conflict, the higher one wins.</p>
+  <ol class="principles">
+    <li><div><b>Privacy and anonymity come first</b>No accounts, no IP logs, no third-party requests, no sender identity unless the sender chooses to give one. Metadata is treated as content.</div></li>
+    <li><div><b>Every carrier is untrusted</b>Hosts, relays, DNS servers and networks only ever touch sealed bytes. Losing or seizing one reveals nothing readable.</div></li>
+    <li><div><b>Works where people are</b>Onion services, Tor Browser with JavaScript off, restricted networks, offline handoffs. The safest path must also be a working path.</div></li>
+    <li><div><b>Any medium that can hold bytes</b>A function and a bucket, a folder, a browser, DNS records, relays, a file, a QR code. The envelope is the protocol, not the server.</div></li>
+    <li><div><b>Nothing gets lost when it matters</b>Optional relays and witness logs keep messages alive even if a host is taken down.</div></li>
+    <li><div><b>No new cryptography</b>Standard, audited building blocks only.</div></li>
+  </ol>
+
+  <h2>The idea in one picture</h2>
+  <figure class="fig">
+    <svg viewBox="0 0 760 260" role="img" aria-label="A sender seals a message to the owner's keys. Any carrier moves the sealed bytes: HTTP drop, onion service, DNS, relays, or a file. The owner collects from the carrier, decrypts locally, and acknowledges.">
+      <rect x="20" y="50" width="180" height="120" rx="10" class="d-box"></rect>
+      <text x="40" y="80" class="d-b">Sender</text>
+      <text x="40" y="104" class="d-t">browser, app, CLI,</text>
+      <text x="40" y="122" class="d-t">service or agent</text>
+      <text x="40" y="150" class="d-w">seals before sending</text>
+
+      <rect x="270" y="20" width="220" height="200" rx="10" class="d-sunk"></rect>
+      <text x="290" y="48" class="d-b">Any carrier</text>
+      <text x="290" y="76" class="d-m">HTTP drop + storage</text>
+      <text x="290" y="98" class="d-m">onion or I2P service</text>
+      <text x="290" y="120" class="d-m">DNS queries and TXT</text>
+      <text x="290" y="142" class="d-m">relay network</text>
+      <text x="290" y="164" class="d-m">file, USB, QR, email</text>
+      <text x="290" y="198" class="d-w">sealed bytes only</text>
+
+      <rect x="560" y="50" width="180" height="120" rx="10" class="d-ink"></rect>
+      <text x="580" y="80" class="d-b">Owner</text>
+      <text x="580" y="104" class="d-t">your machine,</text>
+      <text x="580" y="122" class="d-t">keys never leave it</text>
+      <text x="580" y="150" class="d-i">opens and sorts</text>
+
+      <path d="M200 100 H268" class="d-line-w" marker-end="url(#ahw)"></path>
+      <path d="M492 100 H558" class="d-line-i" marker-end="url(#ahi)"></path>
+      <path d="M558 140 H492" class="d-line d-dash" marker-end="url(#ah)"></path>
+      <text x="500" y="160" class="d-m">ack</text>
+      <text x="20" y="242" class="d-m">The carrier sees at most: that something arrived, a padded size, a rough time.</text>
+    </svg>
+  </figure>
+
+  <div class="grid3">
+    <div class="card"><h4>Sealed at the source</h4><p>The sender encrypts to the owner's public keys before anything leaves the device: in the browser, or with the CLI when scripts are off. Relay sites only ever see sealed bytes.</p></div>
+    <div class="card"><h4>Carrier agnostic</h4><p>The same sealed envelope travels over HTTP, Tor, DNS, relays or as a file. Pick the carrier that fits the risk and the size.</p></div>
+    <div class="card"><h4>Multi-part by design</h4><p>A message is a manifest plus parts: text, JSON, files of any size, secrets. Parts move in chunks and download on demand.</p></div>
+    <div class="card"><h4>Typed payloads and profiles</h4><p>Every message names its type, like <code>tip/v1</code>, and a profile that sets its rules. One protocol for many jobs.</p></div>
+    <div class="card"><h4>Replies without accounts</h4><p>A receipt passphrase lets an anonymous sender come back and read a sealed reply. No logins on either side.</p></div>
+    <div class="card"><h4>Nothing to steal on a host</h4><p>The owner proves itself with signatures. Carriers store public keys and ciphertext only.</p></div>
+  </div>
+</section>
+
+<!-- ============ PRIVACY ============ -->
+<section class="panel" id="privacy" role="tabpanel" aria-labelledby="t-privacy" hidden>
+  <h2>Privacy and anonymity</h2>
+  <p>Encryption hides what is said. Anonymity also hides who said it, when, from where, and that they said anything at all. Nightside treats each layer separately, because a leak in any one of them can unmask a sender.</p>
+
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Layer</th><th>What could leak</th><th>What the protocol does</th></tr></thead>
+      <tbody>
+        <tr><td><b>Content</b></td><td>The message, files, secrets</td><td>Sealed on the sender's device with the owner's keys. Hybrid post-quantum keys for tip and archive profiles, so ciphertext stored today can't be opened by a future quantum computer.</td></tr>
+        <tr><td><b>Identity</b></td><td>Who the sender is</td><td>No accounts. A fresh one-time key per message. The sender's name exists only inside the sealed manifest, and only if they type it.</td></tr>
+        <tr><td><b>Network</b></td><td>IP address, location</td><td>Carriers must not log IPs. Onion, I2P and other overlay carriers are first-class. Tip profiles warn senders who arrive over the clearnet.</td></tr>
+        <tr><td><b>Third parties</b></td><td>Calls to CDNs, font hosts, captcha vendors, analytics</td><td>Privacy profiles forbid them. The form script, fonts and proof of work ship from the drop itself. No Cloudflare Turnstile, no reCAPTCHA in tip or secret profiles.</td></tr>
+        <tr><td><b>Size</b></td><td>The size of a document can identify it</td><td>Fixed-size chunks and part sizes rounded up to buckets. Optional cover padding to a fixed message size.</td></tr>
+        <tr><td><b>Timing</b></td><td>When it was sent, matched to who was online</td><td>Coarse timestamps. Relays and drops can hold messages for a random delay. Owners pull on a schedule, not on push.</td></tr>
+        <tr><td><b>Device</b></td><td>Traces left on the sender's computer</td><td>The form keeps nothing in browser storage. The receipt is a passphrase to memorise or write down, not a cookie. Works in Tor Browser at its safest setting.</td></tr>
+        <tr><td><b>Files themselves</b></td><td>Author names, GPS, printer dots inside documents</td><td>Owner-side scrubbing plugins, and a sender-side warning with a scrub option for common formats before sealing.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Four sealing modes</h3>
+  <div class="grid2">
+    <div class="card pick"><h4>Browser sealed</h4><p>The default when scripts run. The drop page seals in the browser, so any relay site, shared or third party, can host the form and still never hold plaintext.</p></div>
+    <div class="card pick"><h4>Locally sealed</h4><p>For Tor users with JavaScript off, and anyone who won't trust a page's script. The <code>nightside</code> CLI or desktop app seals on the sender's own machine, offline. The sender pastes the sealed text block into a plain form, uploads the <code>.nightside</code> file, or lets the CLI send it over Tor itself.</p></div>
+    <div class="card"><h4>Service sealed</h4><p>Only for an onion service the owner runs on their own machine. The onion connection is end to end to that machine, so the owner is the one sealing. A shared or third-party relay must never offer this: it would receive plaintext.</p></div>
+    <div class="card"><h4>Edge sealed</h4><p>For machines that only speak plain HTTP, such as webhooks or email gateways. The drop seals on arrival. The header says so, and privacy profiles refuse it.</p></div>
+  </div>
+  <div class="callout ink">
+    <h4>Fixed in draft 2</h4>
+    <p>Draft 1 sent no-JavaScript senders to a service-sealed form. That only works when the owner runs their own onion service, and most won't. Most Tor users just use Tor: they reach relay sites run by someone else. Those relays now accept sealed bytes only, and a sender without scripts seals locally with the CLI. The Onion tab walks through the decision.</p>
+  </div>
+
+  <h3>Threats</h3>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Threat</th><th>Mitigation</th></tr></thead>
+      <tbody>
+        <tr><td>A host or relay is seized</td><td>It holds ciphertext and public keys only. No tokens, no passwords, no IP logs.</td></tr>
+        <tr><td>A hostile host swaps in its own keys</td><td>The descriptor is signed by the owner key, which senders pin from DNS, a QR code, a printed fingerprint or a self-authenticating onion address.</td></tr>
+        <tr><td>A hostile host serves a modified form</td><td>The form is versioned and its hash is pinned in the signed descriptor. Senders who distrust any page script seal with the CLI, which they verify once against a signed release, and paste the result.</td></tr>
+        <tr><td>Spam and floods</td><td>Proof of work computed on the sender's device, Tor's own onion proof of work, invite tokens, quotas. All checked without reading content and without third parties.</td></tr>
+        <tr><td>Replay of owner requests</td><td>Signatures cover method, path, body hash and a timestamp, with a nonce.</td></tr>
+        <tr><td>A device key leaks</td><td>Revoke and rotate in the descriptor. Secret profiles use one-time keys, so a leak can't open older secrets.</td></tr>
+        <tr><td>Correlating relays</td><td>Random delays per relay, the same padded envelope everywhere, and no sender key reused across messages.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout">
+    <h4>Rule zero</h4>
+    <p>No new cryptography. HPKE (RFC 9180) with standardized post-quantum hybrids only: ML-KEM-1024 with P-384 for privacy profiles, X-Wing (ML-KEM-768 with X25519) for light ones. ChaCha20-Poly1305 with 256-bit keys for parts, Ed25519 plus ML-DSA-87 for owner signatures, SHA-256 for hashes. Every header names its suite, so any piece can be swapped. Built on libcrux and hpke-rs. The Crypto tab checks this against the CIRG statement of 30 November 2026.</p>
+  </div>
+</section>
+
+<!-- ============ STRUCTURE ============ -->
+<section class="panel" id="structure" role="tabpanel" aria-labelledby="t-structure" hidden>
+  <h2>Roles and objects</h2>
+  <div class="grid3">
+    <div class="card"><h3>Sender</h3><p>Anyone or anything that can read a descriptor and encrypt: a browser, the CLI, an app or an agent. Without scripts, the sender pastes a block the CLI sealed.</p></div>
+    <div class="card"><h3>Carrier</h3><p>Moves or holds sealed bytes: a drop, a relay, a DNS server, a file. Can be one or many at once.</p></div>
+    <div class="card"><h3>Owner</h3><p>Holds device keys and a signing key. Collects, decrypts, acknowledges, replies.</p></div>
+  </div>
+
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Object</th><th>Who can read it</th><th>What it carries</th></tr></thead>
+      <tbody>
+        <tr><td><b>Descriptor</b></td><td>Public</td><td>Version, owner signing key, recipient keys, carriers with addresses, limits, accepted types, profiles, abuse rules. Signed by the owner.</td></tr>
+        <tr><td><b>Header</b></td><td>Carrier and owner</td><td>Message id, suite id, profile, padded part sizes, content key wrapped per recipient, proof of work or invite token.</td></tr>
+        <tr><td><b>Manifest</b></td><td>Owner only</td><td>Type, optional sender details, body, reply key, and the list of parts with name, media type, size and hash.</td></tr>
+        <tr><td><b>Part</b></td><td>Owner only</td><td>One piece of the message: text, JSON, file, secret or a reference. Split into fixed-size chunks.</td></tr>
+        <tr><td><b>Receipt</b></td><td>Sender only</td><td>A short passphrase that derives the message id and the reply key. Lets the sender check delivery and read a reply.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Encoding: CBOR</h3>
+  <p>Every object travels as deterministic CBOR (RFC 8949): the same maps, lists, strings and numbers as JSON, but binary, with raw bytes kept raw instead of base64. Deterministic means one value has exactly one encoding, which signatures and test vectors need. <code>nightside inspect</code> prints any object as readable text. The examples on this page are shown that way.</p>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>A real header, 3 recipients, 10 parts</th><th>Size</th><th>Decode</th><th>Verdict</th></tr></thead>
+      <tbody>
+        <tr><td>Raw fields alone</td><td>4,960 B</td><td></td><td>The floor</td></tr>
+        <tr><td>JSON with base64</td><td>6,902 B (+39%)</td><td>3.6 µs</td><td>Too big</td></tr>
+        <tr><td>YAML with base64</td><td>6,889 B (+39%)</td><td>58 µs</td><td>Slow, and many spellings of one value break signatures</td></tr>
+        <tr class="us"><td><b>CBOR</b></td><td><b>5,166 B (+4%)</b></td><td>1.6 µs</td><td><b>Chosen:</b> a standard with libraries in every language, used by WebAuthn, COSE and C2PA</td></tr>
+        <tr><td>MessagePack</td><td>5,079 B</td><td>0.6 µs</td><td>No deterministic form</td></tr>
+        <tr><td>postcard</td><td>5,050 B</td><td>0.6 µs</td><td>Rust only</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="muted">Measured on an Apple Silicon Mac, Rust release build, December 2026. The DNS TXT record stays plain <code>key=value</code> text.</p>
+
+  <h3>Descriptor</h3>
+<pre><code>{
+  <span class="k">"nightside"</span>: <span class="s">"1"</span>,
+  <span class="k">"owner"</span>: { <span class="k">"sign"</span>: <span class="s">"ed25519+mldsa87:4fQk…"</span> },
+  <span class="k">"suites"</span>: [<span class="s">"mlkem1024-p384"</span>, <span class="s">"xwing"</span>],
+  <span class="k">"recipients"</span>: [
+    { <span class="k">"kid"</span>: <span class="s">"desk"</span>,   <span class="k">"hpke"</span>: <span class="s">"mlkem1024-p384:9aLm…"</span> },
+    { <span class="k">"kid"</span>: <span class="s">"backup"</span>, <span class="k">"hpke"</span>: <span class="s">"mlkem1024-p384:Qe7v…"</span> }
+  ],
+  <span class="k">"carriers"</span>: [
+    { <span class="k">"kind"</span>: <span class="s">"http"</span>,  <span class="k">"url"</span>: <span class="s">"https://drop.example.com/v1"</span> },
+    { <span class="k">"kind"</span>: <span class="s">"onion"</span>, <span class="k">"url"</span>: <span class="s">"http://exampleabc…xyz.onion/v1"</span> },
+    { <span class="k">"kind"</span>: <span class="s">"dns"</span>,   <span class="k">"zone"</span>: <span class="s">"in.drop.example.com"</span>, <span class="k">"max"</span>: <span class="s">"2KiB"</span> },
+    { <span class="k">"kind"</span>: <span class="s">"relay"</span>, <span class="k">"urls"</span>: [<span class="s">"wss://relay-one.example"</span>, <span class="s">"wss://relay-two.example"</span>] }
+  ],
+  <span class="k">"limits"</span>: { <span class="k">"compact"</span>: <span class="s">"256KiB"</span>, <span class="k">"message"</span>: <span class="s">"2GiB"</span>, <span class="k">"chunk"</span>: <span class="s">"1MiB"</span> },
+  <span class="k">"accepts"</span>: [<span class="s">"contact/v1"</span>, <span class="s">"tip/v1"</span>, <span class="s">"secret/v1"</span>],
+  <span class="k">"profiles"</span>: { <span class="k">"tip"</span>: { <span class="k">"ttl"</span>: <span class="s">"90d"</span>, <span class="k">"archive"</span>: true, <span class="k">"thirdParty"</span>: false } },
+  <span class="k">"abuse"</span>: { <span class="k">"pow"</span>: 18 },
+  <span class="k">"form"</span>: { <span class="k">"sha256"</span>: <span class="s">"b51e…"</span>, <span class="k">"noscript"</span>: <span class="s">"paste"</span> },
+  <span class="k">"sig"</span>: <span class="s">"ed25519+mldsa87:Hk2c…"</span>
+}</code></pre>
+
+  <h3>API over HTTP-like carriers</h3>
+  <p class="muted">HTTP, onion and I2P carriers share this API. DNS, relays and files map the same operations onto their own medium.</p>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Call</th><th>Who</th><th>Does</th></tr></thead>
+      <tbody>
+        <tr><td><code>GET /.well-known/nightside</code></td><td>Anyone</td><td>The signed descriptor.</td></tr>
+        <tr><td><code>POST /v1/messages</code></td><td>Sender</td><td>Compact mode: the whole sealed message in one request.</td></tr>
+        <tr><td><code>POST /v1/paste</code></td><td>Sender</td><td>No-JavaScript path: a plain textarea that takes a sealed text block from the CLI. The drop checks the format and proof of work, never the content.</td></tr>
+        <tr><td><code>POST /v1/file</code></td><td>Sender</td><td>No-JavaScript path: a plain file input that takes a <code>.nightside</code> file.</td></tr>
+        <tr><td><code>POST /v1/form</code></td><td>Sender</td><td>Service sealed form. Only allowed on an onion service running on the owner's own machine.</td></tr>
+        <tr><td><code>POST /v1/uploads</code></td><td>Sender</td><td>Opens a multi-part upload with the header. Returns chunk slots.</td></tr>
+        <tr><td><code>PUT /v1/uploads/{id}/{part}/{n}</code></td><td>Sender</td><td>One sealed chunk. Safe to retry.</td></tr>
+        <tr><td><code>POST /v1/uploads/{id}/seal</code></td><td>Sender</td><td>Adds the sealed manifest and commits. Only now is the message visible.</td></tr>
+        <tr><td><code>GET /v1/inbox?after=cursor</code></td><td>Owner, signed</td><td>Lists committed messages.</td></tr>
+        <tr><td><code>GET /v1/messages/{id}/{part}/{n}</code></td><td>Owner, signed</td><td>Manifest (part 0) or any chunk, on demand.</td></tr>
+        <tr><td><code>POST /v1/inbox/ack</code></td><td>Owner, signed</td><td>Confirms receipt. Deletes, unless the profile archives.</td></tr>
+        <tr><td><code>POST /v1/messages/{id}/reply</code></td><td>Owner, signed</td><td>Leaves a reply sealed to the sender's one-time reply key.</td></tr>
+        <tr><td><code>GET /v1/receipts/{id}</code></td><td>Sender, receipt</td><td>Delivery status and any sealed reply.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Profiles</h3>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Profile</th><th>Sender</th><th>Keeps for</th><th>Read once</th><th>Replies</th><th>Archive</th><th>Third parties</th></tr></thead>
+      <tbody>
+        <tr><td><code>tip</code></td><td>Anyone, onion first, scripts or CLI</td><td>90 days</td><td>No</td><td>Yes</td><td>Optional</td><td>Forbidden</td></tr>
+        <tr><td><code>secret</code></td><td>Invite token only</td><td>24 hours</td><td>Yes</td><td>No</td><td>Never</td><td>Forbidden</td></tr>
+        <tr><td><code>contact</code></td><td>Anyone, proof of work</td><td>30 days</td><td>No</td><td>Yes</td><td>No</td><td>Allowed</td></tr>
+        <tr><td><code>file</code></td><td>Invite or anyone</td><td>7 days</td><td>Optional</td><td>No</td><td>No</td><td>Allowed</td></tr>
+        <tr><td><code>report</code></td><td>Signed app key</td><td>14 days</td><td>No</td><td>No</td><td>No</td><td>Allowed</td></tr>
+        <tr><td><code>hook</code></td><td>Known service, edge sealed</td><td>7 days</td><td>No</td><td>No</td><td>No</td><td>Allowed</td></tr>
+        <tr><td><code>agent</code></td><td>Signed agent key</td><td>7 days</td><td>No</td><td>Yes</td><td>No</td><td>Allowed</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ============ MULTIPART ============ -->
+<section class="panel" id="multipart" role="tabpanel" aria-labelledby="t-multipart" hidden>
+  <h2>Multi-part messages</h2>
+  <p>Every message has the same shape, whether it is one line or a tip with forty documents. Small messages travel whole. Large ones move in chunks, resume after a dropped connection, and can be split across several carriers.</p>
+
+  <figure class="fig">
+    <svg viewBox="0 0 760 330" role="img" aria-label="Anatomy of a message: a header with the content key wrapped per recipient, a sealed manifest, and parts split into chunks, each sealed with a key derived from the content key.">
+      <rect x="20" y="20" width="720" height="70" rx="10" class="d-sunk"></rect>
+      <text x="40" y="46" class="d-b">Header</text>
+      <text x="40" y="70" class="d-m">id · profile · padded sizes · proof of work</text>
+      <rect x="420" y="32" width="146" height="46" rx="6" class="d-ink"></rect>
+      <text x="432" y="52" class="d-i">wrap(CEK) → desk</text><text x="432" y="69" class="d-m">HPKE, hybrid PQ</text>
+      <rect x="578" y="32" width="146" height="46" rx="6" class="d-ink"></rect>
+      <text x="590" y="52" class="d-i">wrap(CEK) → backup</text><text x="590" y="69" class="d-m">HPKE, hybrid PQ</text>
+
+      <rect x="20" y="108" width="720" height="78" rx="10" class="d-wax"></rect>
+      <text x="40" y="134" class="d-b">Manifest</text>
+      <text x="40" y="156" class="d-t">type tip/v1 · sender (optional) · body · reply key</text>
+      <text x="40" y="175" class="d-w">sealed with key(CEK, "manifest")</text>
+
+      <rect x="20" y="204" width="232" height="108" rx="10" class="d-box"></rect>
+      <text x="36" y="228" class="d-b">part 1 · text</text>
+      <text x="36" y="248" class="d-m">text/markdown · 2 KiB</text>
+      <rect x="36" y="262" width="40" height="30" rx="4" class="d-sunk"></rect><text x="46" y="282" class="d-m">c0</text>
+
+      <rect x="264" y="204" width="232" height="108" rx="10" class="d-box"></rect>
+      <text x="280" y="228" class="d-b">part 2 · file</text>
+      <text x="280" y="248" class="d-m">application/pdf · 3.4 MiB</text>
+      <rect x="280" y="262" width="40" height="30" rx="4" class="d-sunk"></rect><text x="290" y="282" class="d-m">c0</text>
+      <rect x="326" y="262" width="40" height="30" rx="4" class="d-sunk"></rect><text x="336" y="282" class="d-m">c1</text>
+      <rect x="372" y="262" width="40" height="30" rx="4" class="d-sunk"></rect><text x="382" y="282" class="d-m">c2</text>
+      <rect x="418" y="262" width="40" height="30" rx="4" class="d-sunk"></rect><text x="428" y="282" class="d-m">c3</text>
+
+      <rect x="508" y="204" width="232" height="108" rx="10" class="d-box"></rect>
+      <text x="524" y="228" class="d-b">part 3 · secret</text>
+      <text x="524" y="248" class="d-m">secret/api-key · read once</text>
+      <rect x="524" y="262" width="40" height="30" rx="4" class="d-sunk"></rect><text x="534" y="282" class="d-m">c0</text>
+      <text x="576" y="282" class="d-w">key(CEK, "p3")</text>
+    </svg>
+    <figcaption>One random content key (CEK) per message, wrapped once per recipient. The manifest and every part use keys derived from it.</figcaption>
+  </figure>
+
+  <div class="split">
+    <div class="stack">
+      <h3>How sealing works</h3>
+      <ul class="plain">
+        <li>The sender makes a random 32-byte content key for the message.</li>
+        <li>It wraps that key once for each recipient key with HPKE. Two editors, two devices and an offline backup all work the same way.</li>
+        <li>Each part gets a key derived from the content key and its part id. Each chunk is sealed with that key and its index, and the final chunk is marked, so chunks can't be reordered, swapped or truncated.</li>
+        <li>The manifest is sealed last and lists the SHA-256 of every part, so the whole message is checked after reassembly.</li>
+      </ul>
+    </div>
+    <div class="stack">
+      <h3>Part kinds</h3>
+      <div class="tablebox">
+        <table>
+          <thead><tr><th>Kind</th><th>Used for</th></tr></thead>
+          <tbody>
+            <tr><td><code>text</code></td><td>Message bodies, notes, Markdown</td></tr>
+            <tr><td><code>json</code></td><td>Form fields, reports, webhook bodies</td></tr>
+            <tr><td><code>file</code></td><td>Documents, images, logs, video, any size</td></tr>
+            <tr><td><code>secret</code></td><td>Keys, passwords, tokens. Shown once, never written to disk in the clear</td></tr>
+            <tr><td><code>ref</code></td><td>A part from an earlier message, for follow-ups</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <h3>A manifest, decrypted</h3>
+<pre><code>{
+  <span class="k">"type"</span>: <span class="s">"tip/v1"</span>,
+  <span class="k">"from"</span>: null,
+  <span class="k">"body"</span>: { <span class="k">"part"</span>: <span class="s">"p1"</span> },
+  <span class="k">"reply"</span>: { <span class="k">"hpke"</span>: <span class="s">"mlkem1024-p384:one-time…"</span> },
+  <span class="k">"parts"</span>: [
+    { <span class="k">"id"</span>: <span class="s">"p1"</span>, <span class="k">"kind"</span>: <span class="s">"text"</span>, <span class="k">"media"</span>: <span class="s">"text/markdown"</span>, <span class="k">"size"</span>: 2048, <span class="k">"chunks"</span>: 1, <span class="k">"sha256"</span>: <span class="s">"a91f…"</span> },
+    { <span class="k">"id"</span>: <span class="s">"p2"</span>, <span class="k">"kind"</span>: <span class="s">"file"</span>, <span class="k">"name"</span>: <span class="s">"invoices-q3.pdf"</span>, <span class="k">"media"</span>: <span class="s">"application/pdf"</span>, <span class="k">"size"</span>: 3565158, <span class="k">"chunks"</span>: 4, <span class="k">"sha256"</span>: <span class="s">"07cc…"</span> },
+    { <span class="k">"id"</span>: <span class="s">"p3"</span>, <span class="k">"kind"</span>: <span class="s">"secret"</span>, <span class="k">"label"</span>: <span class="s">"Staging API key"</span>, <span class="k">"chunks"</span>: 1, <span class="k">"readOnce"</span>: true }
+  ]
+}</code></pre>
+
+  <div class="grid2">
+    <div class="card"><h4>Lazy download</h4><p>The owner reads the manifest first and pulls only what it wants. A suspected spam message never downloads its 400 MB attachment.</p></div>
+    <div class="card"><h4>Resumable</h4><p>Chunks are idempotent by message, part and index. A source on a bad connection picks up where it stopped. Nothing is visible until sealed.</p></div>
+    <div class="card"><h4>Split across carriers</h4><p>The manifest can go by DNS or a relay while big chunks go by HTTP or onion. Each chunk is self-contained ciphertext.</p></div>
+    <div class="card"><h4>Fixed sizes</h4><p>Chunks are one fixed size, and part sizes in the header are rounded up to buckets, so size reveals as little as possible.</p></div>
+  </div>
+</section>
+
+<!-- ============ CARRIERS ============ -->
+<section class="panel" id="carriers" role="tabpanel" aria-labelledby="t-carriers" hidden>
+  <h2>Carriers: anything that can hold bytes</h2>
+  <p>The protocol is the sealed envelope. How it moves is a separate choice, and a message can use several carriers at once. Pick by size and risk.</p>
+
+  <h3>Size ladder</h3>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Carrier</th><th style="text-align:right">Practical size</th><th>Needs a server</th><th>Best for</th></tr></thead>
+      <tbody>
+        <tr><td><b>DNS queries and TXT</b></td><td class="num">up to ~2 KiB</td><td>An authoritative name server</td><td>Tiny secrets, signals, restricted networks where only DNS gets out</td></tr>
+        <tr><td><b>QR codes</b></td><td class="num">~2 KiB per code</td><td>None</td><td>Handing a key or password across a table, offline</td></tr>
+        <tr><td><b>HTTP compact</b></td><td class="num">256 KiB</td><td>Any function</td><td>Forms, reports, webhooks</td></tr>
+        <tr><td><b>Relays</b></td><td class="num">64 KiB per event, chunked</td><td>Someone else's relays</td><td>Resilience, no host of your own</td></tr>
+        <tr><td><b>HTTP or onion multi-part</b></td><td class="num">GiB</td><td>A function or server plus storage</td><td>Documents, footage, tips</td></tr>
+        <tr><td><b>File envelope</b></td><td class="num">any</td><td>None</td><td>USB, email attachment, AirDrop, any chat app</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>HTTP drops: functions and storage</h3>
+  <p class="muted">The drop needs only five storage operations: put, get, list, delete, expire. Anything that can do that works.</p>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Where it runs</th><th>Where it stores</th><th>Notes</th></tr></thead>
+      <tbody>
+        <tr><td>Cloudflare Workers</td><td>R2, D1 or KV</td><td>Cheap and global. Native expiry in KV.</td></tr>
+        <tr><td>AWS Lambda</td><td>S3, DynamoDB, or the Lambda's own temp disk for a tiny drop</td><td>S3 lifecycle rules handle expiry. A KV-only drop works for small messages with no S3 at all.</td></tr>
+        <tr><td>Vercel, Netlify</td><td>Their blob and KV stores</td><td>Function bodies cap at a few MB, so chunks stay at 1 MiB.</td></tr>
+        <tr><td>Deno Deploy, Supabase, Fly</td><td>Deno KV, Postgres, volumes</td><td>Same adapter shape.</td></tr>
+        <tr><td>A VPS, Docker, a Raspberry Pi</td><td>SQLite and a folder</td><td>One binary. The reference for self-hosters and newsrooms.</td></tr>
+        <tr><td>A static site with no backend</td><td>None: the form produces a file envelope</td><td>The sender downloads the sealed file and sends it any way they like.</td></tr>
+        <tr><td>A Git repository</td><td>Commits of sealed files</td><td>Free history and mirroring. Every clone is a backup. Metadata in commits must be stripped.</td></tr>
+        <tr><td>IPFS or other content stores</td><td>Content-addressed blobs</td><td>The envelope id is already a hash, so it maps cleanly.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h3>The browser as owner and store</h3>
+      <p>An owner app can run entirely in a browser tab: keys as non-extractable WebCrypto keys, the inbox in IndexedDB or the browser's private file system. No install, nothing on a server. Good for a journalist on a borrowed laptop with Tails, or a one-off secret request.</p>
+    </div>
+    <div class="card">
+      <h3>The owner as its own drop</h3>
+      <p>While the owner app is running it can serve the drop itself, over an onion address or the local network, with no host at all. When it goes offline, senders fall back to the next carrier in the descriptor, such as relays.</p>
+    </div>
+    <div class="card">
+      <h3>File envelopes</h3>
+      <p>One <code>.nightside</code> file holds the header, manifest and chunks. Small messages also come as a text block to paste anywhere. Either travels by email, USB, Signal, AirDrop, a paste form or a printed QR sheet. Same crypto, no network.</p>
+    </div>
+    <div class="card">
+      <h3>Folders</h3>
+      <p>A drop can be a shared folder, a Syncthing directory or a mounted drive: senders write sealed files, the owner reads and removes them. Useful inside companies and labs.</p>
+    </div>
+  </div>
+
+  <h3>DNS as a carrier</h3>
+  <figure class="fig">
+    <svg viewBox="0 0 760 210" role="img" aria-label="DNS carrier. The sender splits a small sealed message into labels and sends them as DNS queries to the owner's name server. Replies and descriptors come back as TXT records.">
+      <rect x="20" y="40" width="170" height="110" rx="10" class="d-box"></rect>
+      <text x="38" y="70" class="d-b">Sender</text><text x="38" y="94" class="d-t">splits ~2 KiB</text><text x="38" y="112" class="d-t">into labels</text>
+      <rect x="290" y="40" width="170" height="110" rx="10" class="d-sunk"></rect>
+      <text x="308" y="70" class="d-b">Any resolver</text><text x="308" y="94" class="d-t">sees only random</text><text x="308" y="112" class="d-t">looking names</text>
+      <rect x="560" y="40" width="180" height="110" rx="10" class="d-ink"></rect>
+      <text x="578" y="70" class="d-b">Owner's name server</text><text x="578" y="94" class="d-t">reassembles and</text><text x="578" y="112" class="d-t">stores the envelope</text>
+      <path d="M190 80 H288" class="d-line-w" marker-end="url(#ahw)"></path>
+      <path d="M460 80 H558" class="d-line-w" marker-end="url(#ahw)"></path>
+      <path d="M558 125 H462" class="d-line-i d-dash" marker-end="url(#ahi)"></path>
+      <path d="M288 125 H192" class="d-line-i d-dash" marker-end="url(#ahi)"></path>
+      <text x="198" y="72" class="d-w">c0.k7f2.in.drop.example.com</text>
+      <text x="198" y="144" class="d-i">TXT: ack, or a sealed reply</text>
+      <text x="20" y="190" class="d-m">~150 bytes of payload per query, so a 1 KiB message is about 8 queries. Use DNS over HTTPS so the local network can't log names.</text>
+    </svg>
+  </figure>
+  <p class="muted">DNS is slow and tiny, and resolvers can log queries, which are ciphertext but still a signal that something was sent. It shines where nothing else gets out: hotel and airport networks, restrictive countries, devices that can only resolve names.</p>
+</section>
+
+<!-- ============ ONION ============ -->
+<section class="panel" id="onion" role="tabpanel" aria-labelledby="t-onion" hidden>
+  <h2>Onion services and other networks</h2>
+  <p>A drop is just an HTTP API, so it runs as a Tor onion service, an I2P site or on any overlay network with no code changes. For tip lines, the onion address should be the primary door, and the clearnet a signpost to it.</p>
+
+  <figure class="fig">
+    <svg viewBox="0 0 760 230" role="img" aria-label="One drop reachable on several networks at once: the clearnet through HTTPS, Tor through an onion address, I2P, and the local network. All of them share the same storage and the same owner.">
+      <rect x="20" y="20" width="160" height="40" rx="8" class="d-box"></rect><text x="36" y="45" class="d-t">Clearnet browser</text>
+      <rect x="20" y="72" width="160" height="40" rx="8" class="d-wax"></rect><text x="36" y="97" class="d-t">Tor Browser</text>
+      <rect x="20" y="124" width="160" height="40" rx="8" class="d-box"></rect><text x="36" y="149" class="d-t">I2P router</text>
+      <rect x="20" y="176" width="160" height="40" rx="8" class="d-box"></rect><text x="36" y="201" class="d-t">Same Wi-Fi</text>
+      <rect x="250" y="20" width="200" height="40" rx="8" class="d-sunk"></rect><text x="264" y="45" class="d-m">https://drop.example.com</text>
+      <rect x="250" y="72" width="200" height="40" rx="8" class="d-sunk"></rect><text x="264" y="97" class="d-m">http://exam…xyz.onion</text>
+      <rect x="250" y="124" width="200" height="40" rx="8" class="d-sunk"></rect><text x="264" y="149" class="d-m">http://drop.i2p</text>
+      <rect x="250" y="176" width="200" height="40" rx="8" class="d-sunk"></rect><text x="264" y="201" class="d-m">mDNS: _nightside._tcp</text>
+      <rect x="530" y="60" width="210" height="110" rx="10" class="d-ink"></rect>
+      <text x="548" y="92" class="d-b">One drop</text><text x="548" y="116" class="d-t">same API, same store,</text><text x="548" y="134" class="d-t">same owner keys</text>
+      <path d="M180 40 H248" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M180 92 H248" class="d-line-w" marker-end="url(#ahw)"></path>
+      <path d="M180 144 H248" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M180 196 H248" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M450 40 L528 90" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M450 92 L528 105" class="d-line-w" marker-end="url(#ahw)"></path>
+      <path d="M450 144 L528 125" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M450 196 L528 150" class="d-line" marker-end="url(#ah)"></path>
+    </svg>
+  </figure>
+
+  <h3>What onion compatibility requires</h3>
+  <div class="grid2">
+    <div class="card"><h4>Works with JavaScript off</h4><p>Tor Browser's safest setting disables scripts. The page then shows three steps instead of a form: get the CLI, seal locally, paste or upload the result. The relay never receives plaintext, whoever runs it.</p></div>
+    <div class="card"><h4>Nothing from anywhere else</h4><p>No CDN, web fonts, captcha or analytics. Every byte the page needs is served by the onion service itself, so nothing leaks to the clearnet.</p></div>
+    <div class="card"><h4>Self-authenticating address</h4><p>A v3 onion address is a public key. The descriptor's owner signature can be checked against it, so a sender who has the address needs nothing else.</p></div>
+    <div class="card"><h4>Abuse control native to Tor</h4><p>Tor's onion service proof of work protects against floods. On top of that, message proof of work runs in the browser when scripts are on, and in the CLI when they are off, so a pasted block carries its own proof.</p></div>
+    <div class="card"><h4>Signposted from the clearnet</h4><p>The clearnet site sends an <code>Onion-Location</code> header and lists the onion carrier in its descriptor, so Tor Browser offers the onion version automatically.</p></div>
+    <div class="card"><h4>Other networks</h4><p>I2P, Lokinet, Yggdrasil and plain local networks with mDNS all work the same way. The descriptor lists every address and senders pick the most private one they can reach.</p></div>
+  </div>
+
+
+  <h2>Without JavaScript: seal locally</h2>
+  <p>Most Tor users won't run an onion service. They use Tor to reach sites run by someone else: a newsroom's relay, a shared community relay, a public archive. Those relays may serve a script that seals in the browser. For people with scripts off, the work moves to a small program on their own machine.</p>
+
+  <figure class="fig">
+    <svg viewBox="0 0 760 340" role="img" aria-label="Sealing decision. If scripts are on, the browser seals and any relay site works. If not, and the sender can run the CLI, the CLI seals offline and the sender pastes, uploads or sends over Tor. If not, only an onion service on the owner's own machine may seal for them. Any other site refuses plaintext and shows the CLI steps.">
+      <rect x="20" y="20" width="150" height="50" rx="10" class="d-box"></rect><text x="36" y="50" class="d-b">Sender</text>
+      <rect x="220" y="20" width="190" height="50" rx="8" class="d-sunk"></rect><text x="236" y="50" class="d-t">Scripts on?</text>
+      <rect x="220" y="130" width="190" height="50" rx="8" class="d-sunk"></rect><text x="236" y="160" class="d-t">Can run the CLI?</text>
+      <rect x="220" y="240" width="190" height="50" rx="8" class="d-sunk"></rect><text x="236" y="270" class="d-t">Owner's own onion?</text>
+      <rect x="480" y="14" width="260" height="62" rx="10" class="d-ink"></rect><text x="496" y="40" class="d-b">Browser seals</text><text x="496" y="62" class="d-m">any relay site, shared or not</text>
+      <rect x="480" y="124" width="260" height="62" rx="10" class="d-ink"></rect><text x="496" y="150" class="d-b">CLI seals offline</text><text x="496" y="172" class="d-m">paste, upload, or send over Tor</text>
+      <rect x="480" y="222" width="260" height="44" rx="8" class="d-wax"></rect><text x="496" y="249" class="d-t">Owner's service seals, end to end</text>
+      <rect x="480" y="280" width="260" height="44" rx="8" class="d-box"></rect><text x="496" y="307" class="d-t">Refuse plaintext, show CLI steps</text>
+      <path d="M170 45 H218" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M410 45 H478" class="d-line-i" marker-end="url(#ahi)"></path><text x="430" y="38" class="d-m">yes</text>
+      <path d="M315 70 V128" class="d-line" marker-end="url(#ah)"></path><text x="324" y="104" class="d-m">no</text>
+      <path d="M410 155 H478" class="d-line-i" marker-end="url(#ahi)"></path><text x="430" y="148" class="d-m">yes</text>
+      <path d="M315 180 V238" class="d-line" marker-end="url(#ah)"></path><text x="324" y="214" class="d-m">no</text>
+      <path d="M410 258 L478 245" class="d-line-w" marker-end="url(#ahw)"></path><text x="428" y="242" class="d-m">yes</text>
+      <path d="M410 272 L478 300" class="d-line" marker-end="url(#ah)"></path><text x="428" y="300" class="d-m">no</text>
+    </svg>
+    <figcaption>A shared or third-party relay never receives plaintext. Only an onion service on the owner's own machine may seal for a sender.</figcaption>
+  </figure>
+
+  <h3>What the sender does</h3>
+<pre><code><span class="c"># 1. Get the CLI from the onion mirror and check its signature (once)</span>
+nightside verify nightside-0.2.0-linux-x64
+
+<span class="c"># 2. Seal. The CLI fetches the descriptor over its own embedded Tor,</span>
+<span class="c">#    or reads a descriptor file saved from the page, and checks the owner key.</span>
+nightside send ns1:4fQk…@exam…xyz.onion --file report.pdf --message note.txt --armor
+
+<span class="c"># 3a. Paste the printed block into the page's plain textarea</span>
+-----BEGIN NIGHTSIDE MESSAGE-----
+to: ns1:4fQk…  suite: mlkem1024-p384  pow: 18
+bWVzc2FnZSBzZWFsZWQgb24gdGhlIHNlbmRlcidzIG1hY2hpbmU…
+-----END NIGHTSIDE MESSAGE-----
+
+<span class="c"># 3b. Or skip the browser: the CLI sends it over Tor and prints the receipt</span>
+nightside send ns1:4fQk…@exam…xyz.onion --file report.pdf --via tor
+receipt: anchor-velvet-orbit-mango-tidal-crane</code></pre>
+
+  <div class="grid3">
+    <div class="card"><h4>What the relay checks</h4><p>That the block is well formed, addressed to a key it serves, under the size limit, and carries enough proof of work. It cannot check more, because it cannot read it.</p></div>
+    <div class="card"><h4>Getting the descriptor</h4><p>The recipient keys are too long for a link (an ML-KEM-1024 with P-384 key is 1,665 bytes), so the CLI fetches the descriptor over Tor or reads a descriptor file the page offers as a plain download. Either way it checks the owner signature against the key address.</p></div>
+    <div class="card"><h4>Leaving no trace</h4><p>One static binary that runs from a USB stick or Tails, works in memory, writes nothing but its output, and keeps no history. The receipt is printed once, to write down.</p></div>
+  </div>
+
+  <h3>Who runs the onion</h3>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Setup</th><th>Scripts on</th><th>Scripts off</th></tr></thead>
+      <tbody>
+        <tr><td><b>Shared or third-party relay</b></td><td>Browser seals</td><td>CLI seals, paste or upload. No service-sealed form, ever.</td></tr>
+        <tr><td><b>Newsroom relay on rented servers</b></td><td>Browser seals</td><td>CLI seals, paste or upload. Same rule: the server is not the owner's machine.</td></tr>
+        <tr><td><b>Owner's own machine as an onion service</b></td><td>Browser seals</td><td>Plain form, sealed by the owner's service on arrival, or CLI as above</td></tr>
+        <tr><td><b>No website at all</b></td><td>Not needed</td><td>CLI sends straight to relays from the key address or DNS record</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Deploying on hidden networks</h3>
+  <ul class="plain">
+    <li>One Docker image or binary with the drop, an embedded Tor, and SQLite. Start it, and it prints the onion address and the DNS record to publish.</li>
+    <li>Runs on a VPS, a home server, a Raspberry Pi or Tails with persistence. The machine never needs a public IP.</li>
+    <li>Several onion drops can share a relay set, so a seized server loses no messages.</li>
+  </ul>
+</section>
+
+<!-- ============ DISCOVERY ============ -->
+<section class="panel" id="discovery" role="tabpanel" aria-labelledby="t-discovery" hidden>
+  <h2>Discovery: from an address to a drop</h2>
+  <p>People should be able to send to an address as easy to share as an email: <code>tips@example.com</code>. Behind it, discovery finds the owner key and the carriers, with or without a website.</p>
+
+  <figure class="fig">
+    <svg viewBox="0 0 760 250" role="img" aria-label="Resolution order: a key address needs no lookup; otherwise a DNS TXT record; otherwise the well-known file; otherwise a direct descriptor link or QR code. Every path ends with a signed descriptor checked against the owner key.">
+      <rect x="20" y="96" width="160" height="56" rx="10" class="d-wax"></rect>
+      <text x="36" y="122" class="d-b">tips@example.com</text><text x="36" y="141" class="d-m">what people share</text>
+      <rect x="250" y="14" width="250" height="44" rx="8" class="d-box"></rect><text x="264" y="34" class="d-t">1. Key address</text><text x="264" y="50" class="d-m">ns1:&lt;owner key&gt;@host, no lookup</text>
+      <rect x="250" y="70" width="250" height="44" rx="8" class="d-ink"></rect><text x="264" y="90" class="d-t">2. DNS TXT</text><text x="264" y="106" class="d-m">_nightside.tips.example.com</text>
+      <rect x="250" y="126" width="250" height="44" rx="8" class="d-box"></rect><text x="264" y="146" class="d-t">3. Well-known file</text><text x="264" y="162" class="d-m">example.com/.well-known/nightside</text>
+      <rect x="250" y="182" width="250" height="44" rx="8" class="d-box"></rect><text x="264" y="202" class="d-t">4. Link or QR</text><text x="264" y="218" class="d-m">a descriptor URL, onion or file</text>
+      <rect x="570" y="96" width="170" height="56" rx="10" class="d-sunk"></rect>
+      <text x="586" y="122" class="d-b">Signed descriptor</text><text x="586" y="141" class="d-m">checked against key</text>
+      <path d="M180 124 L248 36" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M180 124 L248 92" class="d-line-i" marker-end="url(#ahi)"></path>
+      <path d="M180 124 L248 148" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M180 124 L248 204" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M500 36 L568 116" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M500 92 L568 120" class="d-line-i" marker-end="url(#ahi)"></path>
+      <path d="M500 148 L568 128" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M500 204 L568 134" class="d-line" marker-end="url(#ah)"></path>
+    </svg>
+    <figcaption>Clients try each step in order and stop at the first that answers. Every path must end at a descriptor signed by the owner key.</figcaption>
+  </figure>
+
+  <h3>Setting it up: one record</h3>
+  <p><code>nightside init</code> makes the keys and prints the one line to paste into your DNS provider. That's the whole setup for discovery. No website needed.</p>
+<pre><code><span class="c">; the short form: points at the descriptor and pins the owner key</span>
+_nightside.tips.example.com.  TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=https://drop.example.com/v1"</span>
+
+<span class="c">; add an onion carrier and relays, still one record</span>
+_nightside.tips.example.com.  TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; o=exam…xyz.onion; r=wss://relay-one.example,wss://relay-two.example"</span>
+
+<span class="c">; a catch-all for every address at the domain</span>
+_nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=https://drop.example.com/v1"</span></code></pre>
+
+  <div class="grid3">
+    <div class="card"><h4>No website at all</h4><p>A domain with one TXT record plus a relay set is a working drop. Nothing to host.</p></div>
+    <div class="card"><h4>No domain at all</h4><p>A key address like <code>ns1:4fQk…@exam…xyz.onion</code> or a QR code carries everything. Good for individuals and sources.</p></div>
+    <div class="card"><h4>Checking the key by eye</h4><p>The owner key also shows as six words, like a safety number, to read over the phone or print on a card.</p></div>
+  </div>
+  <p class="muted">DNSSEC, where the zone has it, makes the TXT record tamper-evident. Without it, the key pin plus the descriptor signature still stop a hostile web host; a hostile DNS provider is the remaining risk, so tip lines should also publish the key fingerprint somewhere independent.</p>
+</section>
+
+<!-- ============ ARCHIVE ============ -->
+<section class="panel" id="archive" role="tabpanel" aria-labelledby="t-archive" hidden>
+  <h2>Relays and the public archive</h2>
+  <p>An optional extension, inspired by Nostr, for cases where losing a message is worse than revealing that one was sent. A company or newsroom publishes a tip line on the public internet and guarantees that tips survive a takedown, a raid, a hostile hosting provider, or its own staff deleting them.</p>
+
+  <figure class="fig">
+    <svg viewBox="0 0 760 300" role="img" aria-label="Archive mode. The sender publishes the same sealed envelope to several independent relays on different networks. Witness logs record the envelope hash. The owner can collect from any relay, and the sender's receipt includes proof from the witness log.">
+      <rect x="20" y="110" width="150" height="70" rx="10" class="d-box"></rect>
+      <text x="36" y="140" class="d-b">Sender</text><text x="36" y="162" class="d-m">one envelope</text>
+      <rect x="260" y="20" width="200" height="44" rx="8" class="d-sunk"></rect><text x="274" y="47" class="d-t">Relay A · clearnet, Iceland</text>
+      <rect x="260" y="76" width="200" height="44" rx="8" class="d-sunk"></rect><text x="274" y="103" class="d-t">Relay B · onion</text>
+      <rect x="260" y="132" width="200" height="44" rx="8" class="d-sunk"></rect><text x="274" y="159" class="d-t">Relay C · public Nostr relays</text>
+      <rect x="260" y="188" width="200" height="44" rx="8" class="d-sunk"></rect><text x="274" y="215" class="d-t">Relay D · IPFS or Git mirror</text>
+      <rect x="260" y="246" width="200" height="40" rx="8" class="d-wax"></rect><text x="274" y="271" class="d-t">Witness logs · hashes only</text>
+      <rect x="560" y="110" width="180" height="70" rx="10" class="d-ink"></rect>
+      <text x="576" y="140" class="d-b">Owner</text><text x="576" y="162" class="d-m">collects from any</text>
+      <path d="M170 135 L258 42" class="d-line-w" marker-end="url(#ahw)"></path>
+      <path d="M170 140 L258 98" class="d-line-w" marker-end="url(#ahw)"></path>
+      <path d="M170 145 H258" class="d-line-w" marker-end="url(#ahw)"></path>
+      <path d="M170 150 L258 208" class="d-line-w" marker-end="url(#ahw)"></path>
+      <path d="M170 160 L258 262" class="d-line d-dash" marker-end="url(#ah)"></path>
+      <path d="M462 42 L558 128" class="d-line-i" marker-end="url(#ahi)"></path>
+      <path d="M462 98 L558 136" class="d-line-i" marker-end="url(#ahi)"></path>
+      <path d="M462 154 L558 145" class="d-line-i" marker-end="url(#ahi)"></path>
+      <path d="M462 210 L558 158" class="d-line-i" marker-end="url(#ahi)"></path>
+    </svg>
+    <figcaption>Any one surviving relay is enough to deliver. The witness logs prove the tip existed and when.</figcaption>
+  </figure>
+
+  <h3>How it works</h3>
+  <ol class="plain">
+    <li><b>Same envelope everywhere.</b> The sender publishes the identical sealed envelope, or its chunks, to every relay the descriptor lists. Its id is the hash of the ciphertext, so copies dedupe and can't be altered.</li>
+    <li><b>Independent relays.</b> Different operators, countries and networks. The descriptor says how long each one promises to keep messages, from 90 days to forever.</li>
+    <li><b>Erasure coding for large files.</b> Big parts are split so that any k of n relays can rebuild them. No relay needs the whole file, and losing a few relays loses nothing.</li>
+    <li><b>Witness logs.</b> Append-only logs, like Certificate Transparency, record the envelope hash and time. They never hold content.</li>
+    <li><b>Proof for the sender.</b> The receipt carries a log inclusion proof. The sender can later prove the organisation received the tip on that date, and the organisation can't quietly deny it.</li>
+    <li><b>Ack doesn't delete.</b> In archive profiles, acknowledging only updates the owner's own state. Retention is the relays' promise, not the owner's choice.</li>
+    <li><b>Nostr as a ready-made network.</b> Envelopes can be posted as Nostr events of a dedicated kind, wrapped with a one-time key so no two messages share a sender identity. Thousands of existing relays become carriers on day one.</li>
+  </ol>
+
+  <h3>What it costs in privacy</h3>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Trade-off</th><th>Answer</th></tr></thead>
+      <tbody>
+        <tr><td>Ciphertext becomes public, possibly forever</td><td>Archive profiles require hybrid post-quantum keys and fixed padding. Content stays sealed, but treat the existence of a message as public.</td></tr>
+        <tr><td>Relays can line up timings</td><td>Random publish delays per relay, and senders can post through Tor.</td></tr>
+        <tr><td>"Someone sent this newsroom a tip" is visible</td><td>That is the point for public-interest lines. Senders who don't want it choose the private path; the form asks, with archive off by default.</td></tr>
+        <tr><td>Relays may refuse or drop messages</td><td>Many relays, erasure coding, and witness logs that make missing copies detectable.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="grid3">
+    <div class="card"><h4>Newsrooms</h4><p>Tips survive a raid on the office or a court order against one host.</p></div>
+    <div class="card"><h4>Regulated whistleblowing</h4><p>Companies that must run a reporting channel, as under the EU Whistleblower Directive, can prove every report was received.</p></div>
+    <div class="card"><h4>Human rights evidence</h4><p>Footage and documents from the field stay retrievable even if an organisation is shut down.</p></div>
+  </div>
+</section>
+
+<!-- ============ COMPARE ============ -->
+<section class="panel" id="compare" role="tabpanel" aria-labelledby="t-compare" hidden>
+  <h2>Compared with what exists</h2>
+  <p class="muted">Based on each project's public documentation as of 2026. Details change; check before quoting.</p>
+  <div class="tablebox">
+    <table class="matrix">
+      <thead><tr><th>System</th><th>Open protocol</th><th>Sealed before upload</th><th>Anonymous sender</th><th>Works with JS off</th><th>Large files</th><th>Reply to anonymous</th><th>Runs serverless</th><th>Multi-relay archive</th><th>Many uses</th></tr></thead>
+      <tbody>
+        <tr class="us"><td>Nightside</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes, CLI paste</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Optional</td><td>Yes</td></tr>
+        <tr><td>SecureDrop</td><td class="n">No, an app</td><td class="p">On the server</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">No</td><td class="n">No</td><td class="n">Tips only</td></tr>
+        <tr><td>Hush Line</td><td class="n">No, an app</td><td class="p">In browser or server</td><td class="y">Yes</td><td class="p">Partly</td><td class="p">Limited</td><td class="p">Limited</td><td class="n">No</td><td class="n">No</td><td class="n">Tips only</td></tr>
+        <tr><td>GlobaLeaks</td><td class="n">No, an app</td><td class="p">On the server</td><td class="y">Yes</td><td class="p">Partly</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">No</td><td class="n">No</td><td class="p">Reports</td></tr>
+        <tr><td>OnionShare</td><td class="n">No, an app</td><td class="p">Tor only</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">No</td><td class="n">Your PC must be on</td><td class="n">No</td><td class="p">Files, chat</td></tr>
+        <tr><td>Nostr</td><td class="y">Yes</td><td class="y">Yes</td><td class="p">Pseudonymous</td><td class="n">No</td><td class="p">Add-ons</td><td class="y">Yes</td><td class="y">Relays</td><td class="y">Yes</td><td class="y">Yes</td></tr>
+        <tr><td>Signal</td><td class="n">No</td><td class="y">Yes</td><td class="n">Account</td><td class="n">No</td><td class="p">100 MB</td><td class="y">Yes</td><td class="n">No</td><td class="n">No</td><td class="p">Chat</td></tr>
+        <tr><td>Bitwarden Send</td><td class="n">No</td><td class="y">Yes</td><td class="n">Push only</td><td class="n">No</td><td class="p">Plan limits</td><td class="n">No</td><td class="n">No</td><td class="n">No</td><td class="p">Secrets</td></tr>
+        <tr><td>WeTransfer</td><td class="n">No</td><td class="n">No</td><td class="p">Email needed</td><td class="n">No</td><td class="y">Yes</td><td class="n">No</td><td class="n">No</td><td class="n">No</td><td class="p">Files</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="split">
+    <div class="card">
+      <h3>Where they still beat us</h3>
+      <ul class="plain">
+        <li><b>SecureDrop:</b> years of audits, an air-gapped reading workflow, trained newsrooms. Nightside would need its own audit and a reading workflow before anyone trusts it with sources.</li>
+        <li><b>Hush Line:</b> a finished product with onboarding, verified accounts and a directory of tip lines.</li>
+        <li><b>GlobaLeaks:</b> case management, questionnaires, multilingual forms.</li>
+        <li><b>Nostr:</b> a living network with clients, relays and users today.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>What none of them do</h3>
+      <ul class="plain">
+        <li>One open envelope format across HTTP, onion, DNS, relays and files</li>
+        <li>Serverless deployment for a full tip line</li>
+        <li>Lazy multi-part downloads from untrusted senders</li>
+        <li>Public-archive tips with proof of receipt</li>
+        <li>One protocol for tips, secrets, files, forms, reports and agents</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>Gaps that become plugins</h2>
+  <p>The protocol stays small. Everything else plugs in at one of six points.</p>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Plugin point</th><th>Runs where</th><th>Fills the gap</th><th>Examples</th></tr></thead>
+      <tbody>
+        <tr><td><b>Carrier</b></td><td>Sender and owner</td><td>New ways to move envelopes</td><td>HTTP, onion, I2P, DNS, Nostr, IPFS, Git, email, QR, USB</td></tr>
+        <tr><td><b>Store</b></td><td>Drop</td><td>New places to keep them</td><td>R2, S3, KV, SQLite, folder, IndexedDB</td></tr>
+        <tr><td><b>Gate</b></td><td>Drop</td><td>Abuse control without reading content</td><td>Proof of work, Privacy Pass tokens, invite tokens, quotas</td></tr>
+        <tr><td><b>Processor</b></td><td>Owner, after decrypting</td><td>What SecureDrop and GlobaLeaks build in</td><td>Metadata scrubbing, safe document conversion in a sandbox (Dangerzone style), malware scan, transcription, translation, classification with Fellowship and Reverie</td></tr>
+        <tr><td><b>Workflow</b></td><td>Owner</td><td>Case handling for teams</td><td>Assign to an editor, notes, status, export a legal bundle, retention rules</td></tr>
+        <tr><td><b>Witness</b></td><td>Anywhere</td><td>Proof and permanence</td><td>Transparency logs, timestamping services, public archives</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ============ USE CASES ============ -->
+<section class="panel" id="uses" role="tabpanel" aria-labelledby="t-uses" hidden>
+  <h2>Use cases</h2>
+  <p class="muted">Same envelope, different type, profile and carrier.</p>
+
+  <article class="usecase">
+    <header><h3>Journalist tip line</h3><span class="tag">tip/v1 · onion first · archive optional</span></header>
+    <div class="uc-meta"><div><b>Sender</b>Anonymous, Tor Browser, scripts off works with the CLI</div><div><b>Parts</b>A message plus documents of any size</div><div><b>Recipients</b>Two editors and an offline backup key</div></div>
+    <figure class="fig">
+      <svg viewBox="0 0 760 200" role="img" aria-label="An anonymous source seals a tip in Tor Browser, or with the CLI when scripts are off, and sends it to the newsroom's onion relay. The tip is sealed to two editors and a backup key. The source later returns with a receipt passphrase to read a sealed reply.">
+        <rect x="20" y="60" width="150" height="70" rx="10" class="d-box"></rect><text x="36" y="90" class="d-b">Source</text><text x="36" y="112" class="d-m">browser or CLI seals</text>
+        <rect x="230" y="60" width="150" height="70" rx="10" class="d-wax"></rect><text x="246" y="90" class="d-b">Onion relay</text><text x="246" y="112" class="d-m">holds sealed bytes</text>
+        <rect x="440" y="60" width="130" height="70" rx="10" class="d-sunk"></rect><text x="456" y="90" class="d-b">Relays</text><text x="456" y="112" class="d-m">optional archive</text>
+        <rect x="620" y="14" width="120" height="44" rx="8" class="d-ink"></rect><text x="634" y="41" class="d-t">Editor A</text>
+        <rect x="620" y="73" width="120" height="44" rx="8" class="d-ink"></rect><text x="634" y="100" class="d-t">Editor B</text>
+        <rect x="620" y="132" width="120" height="44" rx="8" class="d-wax"></rect><text x="634" y="159" class="d-t">Backup key</text>
+        <path d="M170 95 H228" class="d-line" marker-end="url(#ah)"></path>
+        <path d="M380 95 H438" class="d-line" marker-end="url(#ah)"></path>
+        <path d="M570 86 L618 40" class="d-line" marker-end="url(#ah)"></path>
+        <path d="M570 95 H618" class="d-line" marker-end="url(#ah)"></path>
+        <path d="M570 104 L618 150" class="d-line" marker-end="url(#ah)"></path>
+        <path d="M300 130 C 280 190, 120 190, 95 132" class="d-line d-dash" marker-end="url(#ah)"></path>
+        <text x="120" y="188" class="d-m">receipt passphrase: check status, read the reply</text>
+      </svg>
+    </figure>
+  </article>
+
+  <article class="usecase">
+    <header><h3>API key and password handoff</h3><span class="tag">secret/v1 · read once · 24 hours</span></header>
+    <div class="uc-meta"><div><b>Sender</b>Only the holder of the invite link</div><div><b>Parts</b>One secret, plus a note</div><div><b>Carrier</b>HTTP, DNS or QR for tiny secrets</div></div>
+    <figure class="fig">
+      <svg viewBox="0 0 760 170" role="img" aria-label="You create an invite link with a one-time key. Your colleague pastes the secret, which is sealed in their browser. You collect it once and it is deleted.">
+        <line x1="90" y1="30" x2="90" y2="160" class="d-line d-dash"></line><text x="62" y="22" class="d-b">You</text>
+        <line x1="380" y1="30" x2="380" y2="160" class="d-line d-dash"></line><text x="346" y="22" class="d-b">Colleague</text>
+        <line x1="660" y1="30" x2="660" y2="160" class="d-line d-dash"></line><text x="636" y="22" class="d-b">Carrier</text>
+        <path d="M90 52 H376" class="d-line" marker-end="url(#ah)"></path><text x="104" y="46" class="d-m">invite link: drop + token + one-time key</text>
+        <path d="M380 88 H656" class="d-line" marker-end="url(#ah)"></path><text x="394" y="82" class="d-m">pastes the key, sealed in the browser</text>
+        <path d="M660 122 H94" class="d-line" marker-end="url(#ah)"></path><text x="300" y="116" class="d-m">you collect once, the carrier deletes</text>
+        <text x="104" y="152" class="d-w">shown once, saved to your password manager, gone</text>
+      </svg>
+    </figure>
+  </article>
+
+  <div class="grid2">
+    <article class="usecase"><header><h3>Contact form for Emissary</h3><span class="tag">contact/v1</span></header><p>A visitor writes from your site. Emissary on your Mac collects it and sorts it with Fellowship and Reverie: known people, work, spam.</p></article>
+    <article class="usecase"><header><h3>Regulated whistleblowing channel</h3><span class="tag">tip/v1 · archive</span></header><p>A company runs its legally required reporting channel on relays with witness logs, so every report is provably received and can't be quietly lost.</p></article>
+    <article class="usecase"><header><h3>Webhook inbox for local apps</h3><span class="tag">hook/v1 · edge sealed</span></header><p>GitHub or Stripe posts while your laptop sleeps. The drop seals each body; your app collects the backlog when it wakes.</p></article>
+    <article class="usecase"><header><h3>Large file transfer</h3><span class="tag">file/v1 · resumable</span></header><p>Footage or archives in chunks, resumable, readable by nobody in between. A private alternative to WeTransfer built on the same envelope.</p></article>
+    <article class="usecase"><header><h3>Crash and feedback reports</h3><span class="tag">report/v1</span></header><p>Desktop apps send logs and screenshots as parts, signed with the app's key, with no analytics vendor in the loop.</p></article>
+    <article class="usecase"><header><h3>Client document collection</h3><span class="tag">docs/v1</span></header><p>Accountants and lawyers send one link; clients drop passports and contracts as parts of one message.</p></article>
+    <article class="usecase"><header><h3>Messages out of restricted networks</h3><span class="tag">note/v1 · DNS carrier</span></header><p>A short sealed note leaves a network that blocks everything but name lookups.</p></article>
+    <article class="usecase"><header><h3>Agent to agent mail</h3><span class="tag">agent/v1 · signed sender</span></header><p>Another person's agent drops a signed proposal; your Emissary answers through the reply channel.</p></article>
+    <article class="usecase"><header><h3>Human rights documentation</h3><span class="tag">evidence/v1 · archive</span></header><p>Field teams upload footage over Tor to an archive spread across relays, so evidence survives shutdowns.</p></article>
+    <article class="usecase"><header><h3>Offline handoff</h3><span class="tag">any type · file or QR</span></header><p>A sealed file on a USB stick or a sheet of QR codes, opened only by the owner's key. No network involved.</p></article>
+  </div>
+</section>
+
+<!-- ============ ROADMAP ============ -->
+<section class="panel" id="roadmap" role="tabpanel" aria-labelledby="t-roadmap" hidden>
+  <h2>Roadmap and open questions</h2>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Step</th><th>Scope</th><th>Proves</th></tr></thead>
+      <tbody>
+        <tr><td><b>0.1</b></td><td>Rust core, test vectors, envelope, descriptor, compact messages, HTTP carrier, CLI</td><td>A form reaches a Mac sealed end to end</td></tr>
+        <tr><td><b>0.2</b></td><td>Onion carrier, CLI with embedded Tor, paste and file upload paths, one Docker image</td><td>Tor Browser at its safest setting can submit through a relay it does not trust</td></tr>
+        <tr><td><b>0.3</b></td><td>Multi-part: chunks, manifest, lazy download, resume</td><td>A 1 GB tip over a flaky connection</td></tr>
+        <tr><td><b>0.4</b></td><td>DNS discovery record, key addresses, receipts and replies</td><td>Send to <code>tips@domain</code> with no website, and get an answer back</td></tr>
+        <tr><td><b>0.5</b></td><td>Carriers: file envelope, QR, DNS, folders, browser owner</td><td>The same message moves by any medium</td></tr>
+        <tr><td><b>0.6</b></td><td>Relays, Nostr bridge, erasure coding, witness logs</td><td>A tip survives losing all but one relay, with proof of receipt</td></tr>
+        <tr><td><b>0.7</b></td><td>Plugin points, plugin-seed module, MCP tools, Emissary on top</td><td>Fellowship and Reverie context sorts real messages</td></tr>
+        <tr><td><b>1.0</b></td><td>Written spec, test vectors, conformance suite, an outside audit</td><td>Others build compatible carriers and clients</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h3>Open questions</h3>
+      <ul class="plain">
+                <li>Is the receipt a passphrase of words, and how many, for sources who can't keep files?</li>
+        <li>How long should relays promise to keep archive messages, and who pays for that?</li>
+        <li>Which Nostr event kind and wrapping to use, and whether to propose it as a NIP.</li>
+        <li>Should the clearnet form refuse tip submissions and send people to the onion address instead?</li>
+        <li>Is a desktop app with a drag and drop window worth shipping next to the CLI for sources who never open a terminal?</li>
+        <li>Who runs default public relays and witness logs at the start?</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>What it needs to be trusted</h3>
+      <ul class="plain">
+        <li>A short written spec with test vectors</li>
+        <li>A conformance suite every carrier and client runs</li>
+        <li>A threat model that says plainly what it does not protect</li>
+        <li>An outside security audit before it is offered to sources</li>
+        <li>Partnerships with press freedom groups for review and early use</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CRYPTO ============ -->
+<section class="panel" id="crypto" role="tabpanel" aria-labelledby="t-crypto" hidden>
+  <h2>Crypto check against CIRG</h2>
+  <p>On 30 November 2026 the Cryptography Incident Review Group published <a href="https://cirg.org/statements/1/">an initial assessment</a> of new results on lattice cryptography. It is not about tip lines. It is about the post-quantum layer Nightside leans on, so the design has to answer to it.</p>
+
+  <div class="grid2">
+    <div class="card">
+      <h3>What it found</h3>
+      <ul class="plain">
+        <li>A quantum, quasi-polynomial time attack on some module lattice problems, including some Ring-LWE and Module-LWE versions. ML-KEM and ML-DSA are module lattice schemes.</li>
+        <li>Against the NIST standards as specified, the attack costs far more than the best known attacks, which were already far out of reach.</li>
+        <li>The worry is how security grows as parameters scale, and the attack is expected to improve.</li>
+        <li>No better classical attack on mainstream lattice systems. No quantum attack on unstructured lattices, which the group reads as support for them.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>What it means here</h3>
+      <ul class="plain">
+        <li>Nothing Nightside would seal today is broken by this.</li>
+        <li>Tips and archives must stay sealed for decades, and ciphertext copied today can be attacked later. Archive profiles are the exposed part.</li>
+        <li>Symmetric parts are untouched: the 256-bit AEAD on chunks, HKDF and SHA-256.</li>
+        <li>Elliptic curves alone (X25519, P-384) already fall to a large quantum computer, which is why every suite is a hybrid.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>Each recommendation, and the answer</h3>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>CIRG recommends</th><th>Nightside</th><th>Change from draft 1</th></tr></thead>
+      <tbody>
+        <tr><td><b>Keep moving to post-quantum</b></td><td>Every privacy profile seals with a post-quantum hybrid. No classical-only suite for tip, secret or archive.</td><td>None</td></tr>
+        <tr><td><b>Use the highest security level the application supports</b></td><td>ML-KEM-1024 for every privacy profile (tip, secret, archive), ML-DSA-87 for owner signatures. Under 1 ms per recipient, which no sender notices. X-Wing, at the ML-KEM-768 level, only where size matters: light profiles and the DNS carrier.</td><td>ML-KEM-768 raised to ML-KEM-1024 for privacy profiles. ML-DSA added beside Ed25519.</td></tr>
+        <tr><td><b>Use hybrids that mix different mathematics</b></td><td>Elliptic curves (P-384 or X25519) plus ML-KEM (module lattices): the key stays as strong as the stronger half. FrodoKEM, an unstructured lattice scheme, and HQC, a code-based scheme, are reserved suites until they have standard hybrids and audited Rust code.</td><td>Only standardized hybrids, no combiner of our own</td></tr>
+        <tr><td><b>Build systems that can swap schemes quickly</b></td><td>Every header names a suite id. Descriptors list the suites they accept and several keys per recipient. Retiring a suite is a descriptor update.</td><td>Suite ids and a <code>suites</code> list added</td></tr>
+        <tr><td><b>Prefer diverse designs, even at some cost in efficiency</b></td><td>Witness logs and release signatures use SLH-DSA, a hash-based scheme that depends on no lattice at all. Slow and large, which suits signatures made rarely and kept forever.</td><td>Added</td></tr>
+        <tr><td><b>Keep assessing the threat</b></td><td>The release process tracks CIRG and NIST advisories, and each one gets a written answer: no change, a new default suite, or a deprecation.</td><td>Added to the release process</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Suites at launch</h3>
+  <p class="muted">Draft 2 named X25519 with ML-KEM-1024. No standard defines that pair and no HPKE codepoint exists for it, so shipping it would mean inventing a combiner. Nightside uses only the hybrids the IETF HPKE drafts define.</p>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Suite id</th><th>HPKE KEM</th><th>Used for</th></tr></thead>
+      <tbody>
+        <tr class="us"><td><code>mlkem1024-p384</code></td><td>ML-KEM-1024 + P-384, codepoint 0x0051</td><td>Default for tip, secret, file and archive profiles</td></tr>
+        <tr class="us"><td><code>xwing</code></td><td>X-Wing: ML-KEM-768 + X25519, codepoint 0x647a</td><td>Contact, hook, report and agent profiles, and every message on the DNS carrier</td></tr>
+        <tr><td><code>frodokem976</code></td><td>FrodoKEM-976 hybrid</td><td>Reserved: no standard hybrid and no audited Rust crate yet</td></tr>
+        <tr><td><code>hqc</code></td><td>HQC hybrid</td><td>Reserved until the NIST standard (FIPS 207) is final</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Measured</h3>
+  <p>The key agreement runs once per recipient per message. Parts and chunks only use the symmetric cipher, so the suite has no effect on multi-part messages: a 16-byte tag per 1 MiB chunk, 0.0015% of a large file.</p>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Hybrid</th><th>Public key</th><th>Header bytes per recipient</th><th>Seal per recipient</th><th>Open</th><th>Standard</th></tr></thead>
+      <tbody>
+        <tr><td>X-Wing (ML-KEM-768 + X25519)</td><td>1,216 B</td><td>1,168 B</td><td>57 µs</td><td>42 µs</td><td>Yes</td></tr>
+        <tr><td>ML-KEM-1024 + X25519</td><td>1,600 B</td><td>1,648 B</td><td>62 µs</td><td>48 µs</td><td>No, dropped</td></tr>
+        <tr><td>ML-KEM-1024 + P-384</td><td>1,665 B</td><td>1,713 B</td><td>785 µs</td><td>628 µs</td><td>Yes</td></tr>
+        <tr><td>FrodoKEM-976 + X25519</td><td>15,664 B</td><td>15,872 B</td><td>2.1 ms</td><td>2.1 ms</td><td>No, reserved</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="muted">Rust release build on an Apple Silicon Mac, December 2026. Header bytes include the wrapped 32-byte content key and its tag. The sealing code compiled to WebAssembly is about 15 KB gzipped with ML-KEM, and 24 KB with FrodoKEM added. A message on the DNS carrier is capped near 2 KiB, which one ML-KEM-1024 recipient almost fills on its own; hence X-Wing there.</p>
+
+  <h3>Libraries</h3>
+  <div class="grid2">
+    <div class="card pick">
+      <h4>libcrux and hpke-rs</h4>
+      <p>libcrux (Cryspen) for ML-KEM, ML-DSA, Ed25519, HKDF and ChaCha20-Poly1305, with hpke-rs on its libcrux backend for HPKE and both hybrid suites. ML-KEM is formally verified, meaning a machine-checked proof that the code matches the math. The same ML-KEM code ships in OpenSSH, Firefox and Signal. Everything builds for the browser with no C compiler.</p>
+    </div>
+    <div class="card">
+      <h4>What is not true yet</h4>
+      <p>No Rust post-quantum library has a published independent audit, this one included. The verification covers parts, not all of it, and the crates are pre-1.0. A 2026 review (IACR ePrint 2026/192) reported 13 bugs across libcrux and hpke-rs, most in unverified code, several since fixed. Nightside pins exact versions and pays for its own audit of the glue it relies on.</p>
+    </div>
+  </div>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Rejected</th><th>Why</th></tr></thead>
+      <tbody>
+        <tr><td>RustCrypto <code>ml-kem</code>, <code>hpke</code> (rozbb)</td><td>Never independently audited and not formally verified. Kept as a second implementation for conformance tests.</td></tr>
+        <tr><td><code>aws-lc-rs</code></td><td>Validated, but needs a C toolchain and does not build for the browser.</td></tr>
+        <tr><td>liboqs</td><td>C, not suited to the browser build.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout">
+    <h4>Re-sealing an archive</h4>
+    <p>Each message's content key is wrapped per recipient in the header, so moving an archive to a new suite means re-wrapping one small header per message, not re-encrypting gigabytes. It cannot help copies of old headers someone already took. That is why archives start at the strongest suite and not the cheapest.</p>
+  </div>
+</section>
+
+<!-- ============ RELEASE ============ -->
+<section class="panel" id="release" role="tabpanel" aria-labelledby="t-release" hidden>
+  <h2>Release process</h2>
+  <p>Nightside has to run in browsers, phones, servers, serverless functions and a CLI on Tails. Writing the cryptography once in Rust and building it for every target keeps one implementation to audit. So yes, there is a build, and it is the most important part of a release.</p>
+
+  <figure class="fig">
+    <svg viewBox="0 0 760 170" role="img" aria-label="Release pipeline: spec and test vectors, then the Rust core, then builds for every target, then the conformance suite, then a second reproducible build and signatures, then publishing.">
+      <rect x="20" y="40" width="105" height="80" rx="8" class="d-box"></rect><text x="32" y="66" class="d-t">Spec</text><text x="32" y="86" class="d-m">+ test</text><text x="32" y="102" class="d-m">vectors</text>
+      <rect x="147" y="40" width="105" height="80" rx="8" class="d-ink"></rect><text x="159" y="66" class="d-t">Rust core</text><text x="159" y="86" class="d-m">one crypto</text><text x="159" y="102" class="d-m">codebase</text>
+      <rect x="274" y="40" width="105" height="80" rx="8" class="d-box"></rect><text x="286" y="66" class="d-t">Targets</text><text x="286" y="86" class="d-m">CLI, WASM,</text><text x="286" y="102" class="d-m">FFI, Docker</text>
+      <rect x="401" y="40" width="105" height="80" rx="8" class="d-sunk"></rect><text x="413" y="66" class="d-t">Conform</text><text x="413" y="86" class="d-m">every target,</text><text x="413" y="102" class="d-m">same bytes</text>
+      <rect x="528" y="40" width="105" height="80" rx="8" class="d-wax"></rect><text x="540" y="66" class="d-t">Reproduce</text><text x="540" y="86" class="d-m">second build,</text><text x="540" y="102" class="d-m">then sign</text>
+      <rect x="655" y="40" width="85" height="80" rx="8" class="d-ink"></rect><text x="665" y="66" class="d-t">Publish</text><text x="665" y="86" class="d-m">clearnet</text><text x="665" y="102" class="d-m">+ onion</text>
+      <path d="M125 80 H145" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M252 80 H272" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M379 80 H399" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M506 80 H526" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M633 80 H653" class="d-line" marker-end="url(#ah)"></path>
+      <text x="20" y="152" class="d-m">Any target that differs from the test vectors by one byte stops the release.</text>
+    </svg>
+  </figure>
+
+  <h3>What gets built</h3>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Target</th><th>Built with</th><th>Ships as</th><th>Who uses it</th></tr></thead>
+      <tbody>
+        <tr><td><b>CLI</b></td><td>Rust, with Arti (Tor in Rust) embedded</td><td>Static binaries for macOS, Linux and Windows, x64 and arm64</td><td>Sources with scripts off, owners, scripts and servers</td></tr>
+        <tr><td><b>Browser</b></td><td>WebAssembly</td><td><code>@nightside/js</code> and the drop form, with a pinned hash</td><td>Senders with scripts on, the browser-only owner</td></tr>
+        <tr><td><b>Node and serverless</b></td><td>napi-rs, or the WASM build where native code can't load</td><td>npm packages</td><td>Drops on Workers, Lambda, Vercel, Deno</td></tr>
+        <tr><td><b>Apple and Android</b></td><td>UniFFI</td><td>Swift package, Kotlin library</td><td>Mobile apps, the Emissary desktop app</td></tr>
+        <tr><td><b>Python, Go and C</b></td><td>PyO3, a C ABI</td><td>PyPI wheels, a C header for Go and anything else</td><td>Newsroom tooling, scripts, other servers</td></tr>
+        <tr><td><b>Drop server</b></td><td>Rust (axum) with SQLite and Arti</td><td>One Docker image and one binary</td><td>Self-hosted and onion drops</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Versions</h3>
+  <div class="grid3">
+    <div class="card"><h4>Wire version</h4><p><code>ns1</code> changes only when old clients could no longer read new messages. Rare, announced a year ahead, and both are accepted during the overlap.</p></div>
+    <div class="card"><h4>Suites</h4><p>New suites are added without a wire change. Deprecated ones stay readable but can no longer seal.</p></div>
+    <div class="card"><h4>Packages</h4><p>Semantic versions, all built from one tag so every target ships the same core.</p></div>
+  </div>
+
+  <h3>Steps for one release</h3>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Step</th><th>What happens</th><th>Stops the release if</th></tr></thead>
+      <tbody>
+        <tr><td><b>1. Freeze</b></td><td>Changelog, spec diff and new test vectors reviewed together.</td><td>A wire change without a version bump</td></tr>
+        <tr><td><b>2. Checks</b></td><td>Tests, fuzzing of every parser, <code>cargo deny</code> and <code>cargo audit</code>, no <code>unsafe</code> in the core, dependency review.</td><td>Any finding not triaged</td></tr>
+        <tr><td><b>3. Build</b></td><td>CI builds every target from the tag in pinned containers.</td><td>A target fails</td></tr>
+        <tr><td><b>4. Conformance</b></td><td>Every binding seals and opens every vector, and opens what every other binding sealed.</td><td>One byte differs</td></tr>
+        <tr><td><b>5. Reproduce</b></td><td>A maintainer rebuilds on separate hardware and compares hashes.</td><td>Hashes differ</td></tr>
+        <tr><td><b>6. Sign</b></td><td>The offline minisign key signs <code>SHA256SUMS</code>. Sigstore adds npm provenance and build attestations. SBOM published with it. Once there are three maintainers, two of three must sign.</td><td>A missing or invalid signature</td></tr>
+        <tr><td><b>7. Publish</b></td><td>GitHub release, npm, crates.io, the Homebrew tap and the onion mirror. Other channels come later; the Install tab lists them.</td><td>The mirror and the clearnet hashes differ</td></tr>
+        <tr><td><b>8. Announce</b></td><td>Release notes, plus a security advisory when a suite or default changes.</td><td></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="grid2">
+    <div class="card"><h4>The CLI download is part of the threat model</h4><p>A source with scripts off needs the CLI first. It has to be downloadable over the onion mirror, verifiable with <code>nightside verify</code> or a published fingerprint, and small enough to carry on a USB stick. A source should never need the clearnet to get it.</p></div>
+    <div class="card"><h4>Audits</h4><p>An outside audit before 1.0, and again whenever the core cryptography or a default suite changes. Reports are published in full.</p></div>
+  </div>
+</section>
+
+<!-- ============ INSTALL ============ -->
+<section class="panel" id="install" role="tabpanel" aria-labelledby="t-install" hidden>
+  <h2>Installing the CLI</h2>
+  <p>One Rust binary, <code>nightside</code>. At launch it ships only through channels that publish from CI with no repository of our own to host: npm, Cargo and Homebrew, plus the GitHub release and its onion mirror. Every channel installs the same build from the same release tag.</p>
+
+<pre><code><span class="c"># macOS and Linux</span>
+brew install starside-io/tap/nightside
+
+<span class="c"># anywhere Node is installed, no Rust needed</span>
+npm install -g @nightside/cli
+npx @nightside/cli send tips@example.com --armor
+
+<span class="c"># Rust users</span>
+cargo install nightside-cli        <span class="c"># builds from source</span>
+cargo binstall nightside-cli       <span class="c"># downloads the prebuilt binary</span></code></pre>
+
+  <h3>Launch channels</h3>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Channel</th><th>Command</th><th>How it is published</th><th>Trust</th></tr></thead>
+      <tbody>
+        <tr><td><b>GitHub release</b></td><td>a <code>.tar.gz</code> or <code>.zip</code></td><td>Static binaries for macOS, Linux and Windows on x64 and arm64, with <code>SHA256SUMS</code>. The Linux one runs on Tails and from a USB stick. Every other channel points here.</td><td><code>SHA256SUMS</code> signed with minisign, plus a GitHub build attestation</td></tr>
+        <tr><td><b>npm</b></td><td><code>npm i -g @nightside/cli</code></td><td>A tiny wrapper package plus one package per platform (<code>@nightside/cli-darwin-arm64</code>, <code>-linux-x64</code> and so on) as optional dependencies. npm installs only the one that matches. No install script, works with <code>--ignore-scripts</code>.</td><td>npm provenance, added automatically when published from GitHub Actions</td></tr>
+        <tr><td><b>Cargo</b></td><td><code>cargo install nightside-cli</code></td><td>Published to crates.io with trusted publishing, so CI holds no long-lived token. <code>cargo binstall</code> fetches the prebuilt binary from the GitHub release.</td><td>crates.io checksums, the release signature for binstall</td></tr>
+        <tr><td><b>Homebrew</b></td><td><code>brew install starside-io/tap/nightside</code></td><td>A formula in our own tap repository. The release job commits the new version and checksums to it.</td><td>The formula pins each binary's sha256</td></tr>
+        <tr><td><b>Onion mirror</b></td><td>the release files over Tor</td><td>A copy of the GitHub release files, synced after each release. For sources who should never touch the clearnet to get the tool.</td><td>Same files, same signature, same checksums</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>One release feeds them all</h3>
+  <figure class="fig">
+    <svg viewBox="0 0 760 210" role="img" aria-label="One release tag starts the release job, which builds, checksums and signs the binaries, then publishes the GitHub release, the npm packages, crates.io, the Homebrew tap formula and the onion mirror.">
+      <rect x="20" y="70" width="150" height="70" rx="10" class="d-wax"></rect><text x="36" y="100" class="d-b">Tag v0.2.0</text><text x="36" y="122" class="d-m">from main</text>
+      <rect x="230" y="70" width="170" height="70" rx="10" class="d-ink"></rect><text x="246" y="100" class="d-b">Release job</text><text x="246" y="122" class="d-m">build, checksum, sign</text>
+      <rect x="470" y="10" width="270" height="34" rx="8" class="d-sunk"></rect><text x="484" y="32" class="d-t">GitHub release + SHA256SUMS</text>
+      <rect x="470" y="50" width="270" height="34" rx="8" class="d-box"></rect><text x="484" y="72" class="d-t">npm wrapper + platform packages</text>
+      <rect x="470" y="90" width="270" height="34" rx="8" class="d-box"></rect><text x="484" y="112" class="d-t">crates.io</text>
+      <rect x="470" y="130" width="270" height="34" rx="8" class="d-box"></rect><text x="484" y="152" class="d-t">Homebrew tap formula</text>
+      <rect x="470" y="170" width="270" height="34" rx="8" class="d-sunk"></rect><text x="484" y="192" class="d-t">Onion mirror</text>
+      <path d="M170 105 H228" class="d-line-w" marker-end="url(#ahw)"></path>
+      <path d="M400 100 L468 27" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M400 102 L468 67" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M400 105 H468" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M400 108 L468 147" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M400 110 L468 187" class="d-line" marker-end="url(#ah)"></path>
+    </svg>
+  </figure>
+  <p class="muted">cargo-dist generates most of this from one config: the build matrix, per-platform archives, checksums, the Homebrew formula push, the npm wrapper and the GitHub attestations. crates.io is one <code>cargo publish</code> step, and the mirror sync is one more. After publishing, a job installs from every channel on a clean machine and checks that <code>nightside --version</code> and the binary hash match.</p>
+
+  <h3>Signing, two pieces</h3>
+  <div class="grid2">
+    <div class="card"><h4>minisign</h4><p>One Ed25519 key, kept on an offline machine or an encrypted USB stick, signs <code>SHA256SUMS</code> on each release. This is what sources check. <code>nightside verify</code> carries the public key, and the fingerprint is also published on the website and the onion mirror. It accepts a list of keys from day one, so moving to two of three maintainers later breaks nothing.</p></div>
+    <div class="card"><h4>Sigstore</h4><p>Keyless and free inside GitHub Actions. It gives npm provenance and GitHub build attestations, which tie each package to the exact workflow run and commit that built it. No key to manage.</p></div>
+  </div>
+
+  <h3>Which one to use</h3>
+  <div class="grid3">
+    <div class="card"><h4>Developers</h4><p>npm or Cargo, whichever the project already uses.</p></div>
+    <div class="card"><h4>Owners and newsrooms</h4><p>Homebrew on a Mac or Linux machine.</p></div>
+    <div class="card"><h4>Sources</h4><p>The static download from the onion mirror, checked with <code>nightside verify</code> or the published fingerprint, run from Tails or a USB stick. Package managers log installs and tie them to a machine.</p></div>
+  </div>
+
+  <h3>Later</h3>
+  <p class="muted">Not at launch. Each needs a repository to host, a format to maintain or its own signing, so they wait until people ask for them.</p>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Channel</th><th>Why it waits</th></tr></thead>
+      <tbody>
+        <tr><td>Debian and Ubuntu (apt), Fedora (dnf)</td><td>A hosted repository with its own GPG-signed metadata. <code>.deb</code> and <code>.rpm</code> files attached to the release would come first.</td></tr>
+        <tr><td>Arch (AUR), Nix, Scoop, winget</td><td>Each is a manifest pointing at the release URL and sha256. Best left to community maintainers.</td></tr>
+        <tr><td>Docker image for the CLI</td><td>Easy to publish, but nobody needs it while the static binary exists.</td></tr>
+        <tr><td>Apple notarization, Windows code signing</td><td>Paid certificates. Added once direct downloads from a browser hit Gatekeeper or SmartScreen warnings for real users.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ============ REPO ============ -->
+<section class="panel" id="repo" role="tabpanel" aria-labelledby="t-repo" hidden>
+  <h2>Repository layout</h2>
+  <p>One repository holds the spec, the reference implementation and every binding, so a change to the envelope, its test vectors and every target land in one pull request. Emissary, the app built on top, lives in its own repository on plugin-seed.</p>
+
+  <h3>Rust underneath, JavaScript on top</h3>
+  <p>All the cryptography and the envelope format are written once, in Rust, and audited once. Every other language gets a thin wrapper around that same core, with no crypto of its own. Someone building a UI in JavaScript installs an npm package and never sees Rust.</p>
+
+  <figure class="fig">
+    <svg viewBox="0 0 760 230" role="img" aria-label="The Rust core is built three ways: to WebAssembly for browsers and serverless JavaScript, to a native module for Node, and linked directly into Rust apps such as the CLI, the drop server and Tauri apps. Swift, Kotlin and Python use generated bindings to the same core.">
+      <rect x="20" y="80" width="170" height="70" rx="10" class="d-ink"></rect><text x="36" y="110" class="d-b">nightside-core</text><text x="36" y="132" class="d-m">Rust, no I/O</text>
+      <rect x="270" y="14" width="200" height="44" rx="8" class="d-sunk"></rect><text x="284" y="41" class="d-t">WebAssembly</text>
+      <rect x="270" y="70" width="200" height="44" rx="8" class="d-sunk"></rect><text x="284" y="97" class="d-t">Native Node module</text>
+      <rect x="270" y="126" width="200" height="44" rx="8" class="d-sunk"></rect><text x="284" y="153" class="d-t">Linked directly</text>
+      <rect x="270" y="182" width="200" height="44" rx="8" class="d-sunk"></rect><text x="284" y="209" class="d-t">Generated bindings</text>
+      <rect x="540" y="14" width="200" height="44" rx="8" class="d-box"></rect><text x="554" y="34" class="d-t">Browser, Workers, Deno</text><text x="554" y="50" class="d-m">@nightside/js</text>
+      <rect x="540" y="70" width="200" height="44" rx="8" class="d-box"></rect><text x="554" y="90" class="d-t">Node servers</text><text x="554" y="106" class="d-m">@nightside/js, faster path</text>
+      <rect x="540" y="126" width="200" height="44" rx="8" class="d-box"></rect><text x="554" y="146" class="d-t">CLI, drop, Tauri apps</text><text x="554" y="162" class="d-m">the crate itself</text>
+      <rect x="540" y="182" width="200" height="44" rx="8" class="d-box"></rect><text x="554" y="202" class="d-t">Swift, Kotlin, Python</text><text x="554" y="218" class="d-m">UniFFI, PyO3</text>
+      <path d="M190 105 L268 36" class="d-line-i" marker-end="url(#ahi)"></path>
+      <path d="M190 110 L268 92" class="d-line-i" marker-end="url(#ahi)"></path>
+      <path d="M190 120 L268 148" class="d-line-i" marker-end="url(#ahi)"></path>
+      <path d="M190 128 L268 204" class="d-line-i" marker-end="url(#ahi)"></path>
+      <path d="M470 36 H538" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M470 92 H538" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M470 148 H538" class="d-line" marker-end="url(#ah)"></path>
+      <path d="M470 204 H538" class="d-line" marker-end="url(#ah)"></path>
+    </svg>
+  </figure>
+
+<pre><code><span class="c">// A UI in any framework. No Rust toolchain, no build config.</span>
+<span class="k">import</span> { resolve, seal, send } <span class="k">from</span> <span class="s">"@nightside/js"</span>;
+
+<span class="k">const</span> drop = <span class="k">await</span> resolve(<span class="s">"tips@example.com"</span>);
+<span class="k">const</span> sealed = <span class="k">await</span> seal(drop, { message: text, files: [file] });
+<span class="k">const</span> { receipt } = <span class="k">await</span> send(drop, sealed);</code></pre>
+
+  <div class="grid3">
+    <div class="card"><h4>Tauri apps skip the wrapper</h4><p>Fellowship and Reverie style desktop apps call the Rust crate straight from their Rust side. No WebAssembly, smallest build, and Tor through Arti is available.</p></div>
+    <div class="card"><h4>Browsers can seal, not route</h4><p>A browser can seal and send, but it cannot run Tor itself. Senders who need Tor use Tor Browser, the CLI or a desktop app.</p></div>
+    <div class="card"><h4>Large files stream</h4><p>The JS API takes a <code>File</code> or a stream and seals chunk by chunk, so a 2 GB upload never sits in memory.</p></div>
+  </div>
+
+  <h3>Only what you use</h3>
+  <p>Every package is split by job, and every job is opt-in. A contact form that only seals never downloads the code that opens, archives or speaks DNS.</p>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Where</th><th>How it stays small</th></tr></thead>
+      <tbody>
+        <tr><td><b>JavaScript entry points</b></td><td><code>@nightside/js/seal</code>, <code>/open</code>, <code>/discovery</code>, <code>/armor</code> as separate exports. ESM only, <code>"sideEffects": false</code>, so bundlers drop what isn't imported. The bare <code>@nightside/js</code> import is a convenience that re-exports them.</td></tr>
+        <tr><td><b>WebAssembly</b></td><td>Two builds: a sender build with sealing only, and an owner build that also opens. Each is loaded lazily on the first call, compiled with size settings (<code>opt-level = "z"</code>, LTO, one codegen unit, <code>panic = "abort"</code>, stripped) and shrunk again with <code>wasm-opt -Oz</code>.</td></tr>
+        <tr><td><b>JS dependencies</b></td><td>None at runtime. The glue code is generated, the rest is ours, minified in the published build with source maps alongside.</td></tr>
+        <tr><td><b>Carriers</b></td><td>Their own packages: <code>@nightside/carrier-http</code>, <code>-dns</code>, <code>-relay</code>. HTTP is the default inside <code>send</code>; the others are installed only by apps that need them.</td></tr>
+        <tr><td><b>Rust features</b></td><td><code>nightside-core</code> builds with <code>default-features = false</code> to the bare envelope. Features add <code>seal</code>, <code>open</code>, <code>archive-suites</code> and <code>std</code>. Tor (Arti), the HTTP server and DNS live in other crates, so a library user never compiles them by accident.</td></tr>
+        <tr><td><b>Suites</b></td><td>Both launch suites are built in. Reserved suites like FrodoKEM become features and separate lazy WASM modules, fetched only when a descriptor asks for them.</td></tr>
+        <tr><td><b>Size budgets</b></td><td>Each entry point and WASM build has a gzip budget checked on every pull request. Going over fails CI and needs a written reason. A first measurement: the sealing code is about 15 KB gzipped. Final budgets are set at 0.1.</td></tr>
+        <tr><td><b>Dependency review</b></td><td><code>cargo deny</code> and a lockfile diff on every change. A new dependency in the core needs two approvals.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Simple to use</h3>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>You are building</th><th>You install</th><th>You write</th></tr></thead>
+      <tbody>
+        <tr><td>A form on a website</td><td><code>@nightside/form</code></td><td><code>&lt;nightside-form to="tips@example.com"&gt;</code>, a web component that works in any framework, with the no-script paste page built in</td></tr>
+        <tr><td>Your own sending UI</td><td><code>@nightside/js</code></td><td><code>resolve</code>, <code>seal</code>, <code>send</code></td></tr>
+        <tr><td>An owner inbox in JS</td><td><code>@nightside/js</code></td><td><code>inbox</code>, <code>open</code>, <code>ack</code>, <code>reply</code></td></tr>
+        <tr><td>A drop on serverless</td><td><code>@nightside/drop</code></td><td>One handler and a store adapter, such as R2 or S3</td></tr>
+        <tr><td>A Rust or Tauri app</td><td><code>nightside-protocol</code> crate</td><td><code>nightside::seal(&amp;drop, msg)</code>, imported under the short name</td></tr>
+        <tr><td>Scripts or a terminal</td><td>The CLI</td><td><code>nightside send</code>, <code>nightside inbox</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+
+  <h3>Decided</h3>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Item</th><th>Decision</th></tr></thead>
+      <tbody>
+        <tr><td>Home</td><td><code>github.com/starside-io/nightside</code>, Homebrew tap in <code>starside-io/homebrew-tap</code> (both free, checked 2 December 2026)</td></tr>
+        <tr><td>Rust crates</td><td><code>nightside-protocol</code> plus <code>nightside-core</code>, <code>-cli</code>, <code>-wasm</code> and the rest (free). The plain <code>nightside</code> name is held by an abandoned 2022 placeholder whose owner offers to hand it over; if it transfers, it becomes an alias.</td></tr>
+        <tr><td>npm</td><td><code>@nightside</code> scope (no packages or user found; confirmed only once the org is created)</td></tr>
+        <tr><td>PyPI</td><td><code>nightside</code> (free)</td></tr>
+        <tr><td>License</td><td>Code under Apache-2.0 OR MIT, the Rust convention, so GPLv2 projects can use it too. Spec under CC BY 4.0.</td></tr>
+        <tr><td>Encoding</td><td>Deterministic CBOR on the wire, readable text through <code>nightside inspect</code></td></tr>
+        <tr><td>Crypto</td><td>libcrux and hpke-rs, suites <code>mlkem1024-p384</code> and <code>xwing</code></td></tr>
+        <tr><td>Signing</td><td>One offline minisign key plus Sigstore at launch, two of three maintainers later</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>The tree</h3>
+<pre><code>nightside/
+├── spec/                      <span class="c">the protocol, in plain prose</span>
+│   ├── nightside.md           <span class="c">objects, sealing, profiles</span>
+│   ├── suites.md              <span class="c">suite ids and their status</span>
+│   ├── armor.md               <span class="c">text block and .nightside file</span>
+│   ├── discovery.md           <span class="c">key address, DNS, well-known</span>
+│   ├── carriers/              <span class="c">http, onion, dns, relay, file, folder</span>
+│   ├── archive.md             <span class="c">relays, erasure coding, witness logs</span>
+│   └── LICENSE                <span class="c">spec: CC BY 4.0</span>
+├── test-vectors/              <span class="c">CBOR vectors every implementation must match byte for byte</span>
+├── crates/
+│   ├── nightside-protocol/    <span class="c">the public Rust crate, features pick the parts</span>
+│   ├── nightside-core/        <span class="c">seal, open, chunks, descriptor. No I/O</span>
+│   ├── nightside-armor/       <span class="c">text block and file format</span>
+│   ├── nightside-discovery/   <span class="c">DNS TXT, well-known, key addresses</span>
+│   ├── nightside-carriers/    <span class="c">http, onion via Arti, dns, relay, folder</span>
+│   ├── nightside-drop/        <span class="c">the drop server and its stores</span>
+│   ├── nightside-cli/         <span class="c">the nightside binary</span>
+│   ├── nightside-wasm/        <span class="c">sender and owner WebAssembly builds</span>
+│   └── nightside-ffi/         <span class="c">UniFFI for Swift and Kotlin, C ABI</span>
+├── packages/                  <span class="c">pnpm workspace, ESM, no runtime dependencies</span>
+│   ├── js/                    <span class="c">@nightside/js: seal, open, discovery, armor entry points</span>
+│   ├── carrier-http/          <span class="c">@nightside/carrier-http</span>
+│   ├── carrier-dns/           <span class="c">@nightside/carrier-dns</span>
+│   ├── carrier-relay/         <span class="c">@nightside/carrier-relay</span>
+│   ├── form/                  <span class="c">@nightside/form: web component + no-script paste page</span>
+│   ├── drop/                  <span class="c">@nightside/drop: serverless handler and store adapters</span>
+│   ├── owner-web/             <span class="c">@nightside/owner-web: owner in a browser tab</span>
+│   ├── cli/                   <span class="c">@nightside/cli: npm wrapper for the native binary</span>
+│   └── mcp/                   <span class="c">@nightside/mcp: tools for Emissary and agents</span>
+├── bindings/
+│   └── python/                <span class="c">PyO3 wheel</span>
+├── packaging/                 <span class="c">cargo-dist config, Homebrew formula template, mirror sync</span>
+├── deploy/
+│   ├── docker/                <span class="c">drop + Arti + SQLite, one image</span>
+│   ├── workers/               <span class="c">Cloudflare Worker + R2</span>
+│   ├── lambda/                <span class="c">AWS Lambda + S3</span>
+│   └── static/                <span class="c">a paste-only page any static host can serve</span>
+├── conformance/               <span class="c">runs every binding against the vectors</span>
+├── size/                      <span class="c">size budgets per entry point and WASM build</span>
+├── fuzz/                      <span class="c">cargo-fuzz targets for every parser</span>
+├── examples/                  <span class="c">tip line, secret request, webhook inbox, file transfer</span>
+├── docs/                      <span class="c">guides for owners, senders and relay operators</span>
+├── THREAT_MODEL.md
+├── SECURITY.md                <span class="c">disclosure policy and advisory process</span>
+├── RELEASING.md
+├── LICENSE-APACHE             <span class="c">code: Apache-2.0 OR MIT</span>
+├── LICENSE-MIT
+├── Cargo.toml                 <span class="c">Rust workspace, release profile tuned for size</span>
+├── pnpm-workspace.yaml
+└── .github/workflows/         <span class="c">ci, size, conformance, release, reproduce</span></code></pre>
+
+  <div class="grid2">
+    <div class="card"><h4>The core does no I/O</h4><p><code>nightside-core</code> takes bytes and returns bytes. No network, no files, no clock it doesn't receive. That keeps it small to audit and lets it run anywhere WebAssembly does.</p></div>
+    <div class="card"><h4>Carriers are separate</h4><p>Adding Nostr or IPFS means a new carrier crate and package, never a change to the core. Third-party carriers pass the same conformance suite.</p></div>
+    <div class="card"><h4>The paste page is static</h4><p><code>deploy/static</code> is a single HTML file with a textarea and a file input, so anyone can host a no-script entry point on any static host, onion included. The drop behind it does the checking.</p></div>
+    <div class="card"><h4>Emissary sits outside</h4><p>Emissary is a plugin-seed app that uses the Rust crate through Tauri and <code>@nightside/mcp</code>. The protocol never depends on it, so anyone can build their own owner app.</p></div>
+  </div>
+</section>
+
+</div>
+</main>
+
+<footer><div class="wrap">Nightside Protocol, draft 2. For discussion, nothing built yet.</div></footer>
+
+<script>
+(function () {
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
+  var names = tabs.map(function (t) { return t.dataset.tab; });
+  function show(name, focus) {
+    if (names.indexOf(name) === -1) name = 'overview';
+    tabs.forEach(function (t) {
+      var on = t.dataset.tab === name;
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+      t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.dataset.tab).hidden = !on;
+      if (on && focus) t.focus();
+      if (on) t.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
+  }
+  tabs.forEach(function (t, i) {
+    t.addEventListener('click', function () {
+      if (location.hash !== '#' + t.dataset.tab) location.hash = t.dataset.tab; else show(t.dataset.tab);
+      window.scrollTo({ top: 0 });
+    });
+    t.addEventListener('keydown', function (e) {
+      var d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (!d) return;
+      e.preventDefault();
+      var next = tabs[(i + d + tabs.length) % tabs.length];
+      location.hash = next.dataset.tab;
+      next.focus();
+    });
+  });
+  window.addEventListener('hashchange', function () { show(location.hash.slice(1)); });
+  show(location.hash.slice(1));
+})();
+</script>
