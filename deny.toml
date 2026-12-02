@@ -25,7 +25,14 @@ allow = [
     "CC0-1.0",
 ]
 confidence-threshold = 0.9
-exceptions = []
+# HPKE comes only from hpke-rs on the libcrux backend (no new cryptography).
+# These crates are MPL-2.0, a file-level copyleft license. Nightside's own
+# code stays Apache-2.0 OR MIT.
+exceptions = [
+    { crate = "hpke-rs", allow = ["MPL-2.0"] },
+    { crate = "hpke-rs-crypto", allow = ["MPL-2.0"] },
+    { crate = "hpke-rs-libcrux", allow = ["MPL-2.0"] },
+]
 
 [licenses.private]
 ignore = true
