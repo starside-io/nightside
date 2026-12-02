@@ -79,6 +79,7 @@ const VALID: &[Vector] = vectors!("valid";
     "header-empty-sizes" => Header,
     "header-invite-gate" => Header,
     "header-kid-lengths" => Header,
+    "header-kids-shared-prefix" => Header,
     "header-maximal" => Header,
     "header-minimal" => Header,
     "header-no-receipt" => Header,
@@ -104,6 +105,7 @@ const INVALID: &[Vector] = vectors!("invalid";
     "descriptor-archive-false" => Descriptor,
     "descriptor-carrier-missing-addrs" => Descriptor,
     "descriptor-carrier-unknown-key" => Descriptor,
+    "descriptor-duplicate-kid" => Descriptor,
     "descriptor-empty-accepts" => Descriptor,
     "descriptor-empty-carrier-addrs" => Descriptor,
     "descriptor-empty-carriers" => Descriptor,
@@ -137,6 +139,7 @@ const INVALID: &[Vector] = vectors!("invalid";
     "envelope-no-parts" => Envelope,
     "envelope-trailing-bytes" => Envelope,
     "header-duplicate-key" => Header,
+    "header-duplicate-kid" => Header,
     "header-empty-wraps" => Header,
     "header-false" => Header,
     "header-float" => Header,
@@ -176,6 +179,7 @@ const INVALID: &[Vector] = vectors!("invalid";
     "manifest-sha256-33" => Manifest,
     "manifest-unknown-key" => Manifest,
     "manifest-unknown-part-kind" => Manifest,
+    "unsigned-descriptor-duplicate-kid" => UnsignedDescriptor,
     "unsigned-descriptor-missing-limits" => UnsignedDescriptor,
     "unsigned-descriptor-owner-missing-mldsa87" => UnsignedDescriptor,
     "unsigned-descriptor-owner-unknown-alg" => UnsignedDescriptor,
@@ -269,7 +273,8 @@ fn dir_entries(path: PathBuf) -> BTreeSet<String> {
 #[test]
 fn table_matches_tree() {
     let dir = vectors_dir();
-    let top: BTreeSet<String> = ["generate.py", "index.json", "invalid", "valid"]
+    // sealed/ holds the sealed vectors, checked by tests/sealed_vectors.rs.
+    let top: BTreeSet<String> = ["generate.py", "index.json", "invalid", "sealed", "valid"]
         .iter()
         .map(|s| s.to_string())
         .collect();

@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-//! The error type shared by the codec and the id registries.
+//! The error type shared by the codec, the id registries and the
+//! cryptographic primitives.
 
 use core::fmt;
 
-/// Everything that can go wrong while encoding or decoding wire bytes.
+/// Everything that can go wrong while encoding or decoding wire bytes, or
+/// in a cryptographic primitive.
 ///
 /// Every error is fatal for the value being decoded. After a decoder
 /// returns one, its state is unspecified and the caller must drop it.
+///
+/// No error carries data, so none can carry secret bytes. Every failure to
+/// open (an AEAD tag that does not verify, an HPKE open that fails, an
+/// unwrapped key of the wrong length) is the one variant
+/// [`Error::OpenFailed`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Error {
@@ -63,13 +70,55 @@ pub enum Error {
     UnsupportedVersion,
     /// An array or map the schema marks `+` (one or more) is empty.
     Empty,
-    /// A byte string whose length is outside the size the schema gives it:
-    /// a `kid` (1 to 16 bytes) or a `sha256` (32 bytes).
+    /// A byte string whose length is outside the size the schema or
+    /// spec/sealing.md gives it: a `kid` (1 to 16 bytes), a `sha256` (32
+    /// bytes), a wrap's `enc` or `key` (S2), a recipient public key, or a
+    /// private key.
     InvalidLength,
     /// The descriptor's `owner` does not hold exactly the launch algorithms
     /// (-19 and -50), or its `sig` does not hold exactly the algorithms of
     /// `owner`.
     AlgorithmSet,
+    /// Two wraps in a header, or two recipients in a descriptor, share a
+    /// `kid` (spec/sealing.md, S13).
+    DuplicateKid,
+    /// A chunk whose length spec/sealing.md S5 does not allow: plaintext
+    /// longer than `CHUNK`, a non-final chunk that is not full, a sealed
+    /// chunk shorter than `TAG` or longer than `FULL`, a chunk of a part
+    /// 1 to N whose length is not the one its padded size gives, or an
+    /// empty final chunk in a part of more than one chunk.
+    ChunkLength,
+    /// Opening failed: a chunk tag or an HPKE open did not verify, or an
+    /// unwrapped content key is not 32 bytes (spec/sealing.md S5, S8).
+    /// Deliberately one variant, so a failure says nothing about why.
+    OpenFailed,
+    /// A private key used with a suite it does not belong to.
+    SuiteMismatch,
+    /// The cryptographic library refused an operation that is not an
+    /// open: for example a public key the KEM rejects, or a generator that
+    /// refused its seed.
+    CryptoLibrary,
+    /// The owner holds no private key for the header's suite
+    /// (spec/sealing.md S8 step 1).
+    SuiteNotHeld,
+    /// No wrap in the header has the kid of one of the owner's keys for
+    /// the header's suite (S8 step 1).
+    NoMatchingWrap,
+    /// A part count does not match: the manifest's `parts` and the
+    /// header's `sizes` differ in length (S8 step 5), or the envelope does
+    /// not hold exactly one `part-chunks` per part 0 to N.
+    PartCount,
+    /// A header `sizes[n-1]` is not Padme of manifest entry n's `size`
+    /// (S6, S8 steps 5 and 6).
+    PaddedSize,
+    /// A part 1 to N does not have the number of chunks its padded size
+    /// gives (S5, S8 step 6).
+    ChunkCount,
+    /// A padding byte of a part is not zero (S6, S8 step 6).
+    Padding,
+    /// The SHA-256 of a part's unpadded plaintext differs from the
+    /// manifest's `sha256` (S8 step 6).
+    PartHash,
 }
 
 impl fmt::Display for Error {
@@ -103,6 +152,18 @@ impl fmt::Display for Error {
             Self::Empty => "empty list where one or more entries are required",
             Self::InvalidLength => "byte string length outside its schema size",
             Self::AlgorithmSet => "owner key or signature algorithms do not match",
+            Self::DuplicateKid => "duplicate kid",
+            Self::ChunkLength => "chunk length not allowed",
+            Self::OpenFailed => "open failed",
+            Self::SuiteMismatch => "key belongs to another suite",
+            Self::CryptoLibrary => "cryptographic library error",
+            Self::SuiteNotHeld => "no private key for the header suite",
+            Self::NoMatchingWrap => "no wrap for any of the owner's kids",
+            Self::PartCount => "part count mismatch",
+            Self::PaddedSize => "padded size is not Padme of the part size",
+            Self::ChunkCount => "chunk count does not match the padded size",
+            Self::Padding => "non-zero padding byte",
+            Self::PartHash => "part SHA-256 mismatch",
         })
     }
 }

@@ -11,8 +11,9 @@ use crate::cbor::{self, Decoder, Encoder, MapDecoder, MapEncoder};
 use crate::error::Error;
 use crate::ids::{CarrierKind, ProfileId, SigAlg, SuiteId};
 use crate::types::{
-    IdMap, Kid, Sha256, check_non_empty, check_version, read_byte_vec, read_id_map, read_string,
-    read_version, write_bytes_map, write_id_map, write_opt_uint, write_text_array,
+    IdMap, Kid, Sha256, check_non_empty, check_unique_kids, check_version, read_byte_vec,
+    read_id_map, read_string, read_version, write_bytes_map, write_id_map, write_opt_uint,
+    write_text_array,
 };
 
 /// The context string in front of the unsigned descriptor in
@@ -182,7 +183,8 @@ pub struct UnsignedDescriptor {
     pub owner: OwnerKey,
     /// Key 3, `suites`: `[+ suite-id]`, in the owner's order of preference.
     pub suites: Vec<SuiteId>,
-    /// Key 4, `recipients`: `[+ recipient]`.
+    /// Key 4, `recipients`: `[+ recipient]`. No two recipients share a
+    /// kid (spec/sealing.md, S13).
     pub recipients: Vec<Recipient>,
     /// Key 5, `carriers`: `[+ carrier]`.
     pub carriers: Vec<Carrier>,
@@ -205,7 +207,8 @@ pub struct Descriptor {
     pub owner: OwnerKey,
     /// Key 3, `suites`: `[+ suite-id]`, in the owner's order of preference.
     pub suites: Vec<SuiteId>,
-    /// Key 4, `recipients`: `[+ recipient]`.
+    /// Key 4, `recipients`: `[+ recipient]`. No two recipients share a
+    /// kid (spec/sealing.md, S13).
     pub recipients: Vec<Recipient>,
     /// Key 5, `carriers`: `[+ carrier]`.
     pub carriers: Vec<Carrier>,
@@ -245,6 +248,8 @@ impl Body<'_> {
         }
         check_non_empty(self.suites.len())?;
         check_non_empty(self.recipients.len())?;
+        // No two recipients share a kid (spec/sealing.md, S13).
+        check_unique_kids(self.recipients.iter().map(|r| &r.kid))?;
         check_non_empty(self.carriers.len())?;
         check_non_empty(self.accepts.len())?;
         check_non_empty(self.profiles.len())?;
@@ -989,5 +994,29 @@ mod tests {
             },
         );
         assert_eq!(d.encode().unwrap(), map_of(&UNSIGNED));
+    }
+
+    #[test]
+    fn rejects_duplicate_kid() {
+        // Two recipients under kid 01 (spec/sealing.md, S13).
+        let dup = "0482a201410102a11851440a0b0c0da201410102a11851440e0f1011";
+        assert_eq!(decode_err(&set(&signed(), "04", dup)), Error::DuplicateKid);
+        assert_eq!(
+            UnsignedDescriptor::decode(&map_of(&set(&UNSIGNED, "04", dup))),
+            Err(Error::DuplicateKid)
+        );
+        let mut d = example();
+        d.recipients[1].kid = kid(1);
+        assert_eq!(d.encode(), Err(Error::DuplicateKid));
+        assert_eq!(d.signing_bytes(), Err(Error::DuplicateKid));
+        let u = d.unsigned();
+        assert_eq!(u.encode(), Err(Error::DuplicateKid));
+        assert_eq!(u.signing_bytes(), Err(Error::DuplicateKid));
+    }
+
+    #[test]
+    fn kids_sharing_a_prefix_are_distinct() {
+        let recipients = "0482a201410102a11851440a0b0c0da20142010202a11851440e0f1011";
+        round_trip(&map_of(&set(&signed(), "04", recipients)));
     }
 }

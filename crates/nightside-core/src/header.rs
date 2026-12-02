@@ -9,7 +9,9 @@ use alloc::vec::Vec;
 use crate::cbor::{self, Decoder, Encoder};
 use crate::error::Error;
 use crate::ids::{GateKind, ProfileId, SealingMode, SuiteId};
-use crate::types::{Kid, check_non_empty, check_version, read_byte_vec, read_version};
+use crate::types::{
+    Kid, check_non_empty, check_unique_kids, check_version, read_byte_vec, read_version,
+};
 
 /// The `wrap` rule: the content key wrapped for one recipient.
 ///
@@ -89,7 +91,7 @@ pub struct Header {
     /// Key 4, `profile`: profile whose rules apply.
     pub profile: ProfileId,
     /// Key 5, `wraps`: `[+ wrap]`, the content key wrapped once per
-    /// recipient.
+    /// recipient. No two wraps share a kid (spec/sealing.md, S13).
     pub wraps: Vec<Wrap>,
     /// Key 6, `sizes`: `[* uint]`, padded size of parts 1 to N, bytes
     /// (decision 23). May be empty.
@@ -104,7 +106,9 @@ pub struct Header {
 impl Header {
     fn validate(&self) -> Result<(), Error> {
         check_version(self.v)?;
-        check_non_empty(self.wraps.len())
+        check_non_empty(self.wraps.len())?;
+        // No two wraps share a kid (spec/sealing.md, S13).
+        check_unique_kids(self.wraps.iter().map(|w| &w.kid))
     }
 
     pub(crate) fn write(&self, e: &mut Encoder) -> Result<(), Error> {
@@ -192,11 +196,13 @@ mod tests {
     use super::*;
     use crate::types::test_util::{hex, map_of, set, without};
 
-    // Expected bytes from a throwaway Python script with hand-rolled CBOR
-    // head encoding (no third-party packages), fed the schema's "Header"
-    // diagnostic example.
+    // Expected bytes from test-vectors/v1/generate.py (hand-rolled CBOR head
+    // encoding, no third-party packages), fed the schema's "Header"
+    // diagnostic example, whose sizes are Padme of the manifest example's
+    // part sizes (spec/sealing.md, S6). The same bytes as
+    // test-vectors/v1/valid/header-schema-example.cbor.
     const HEADER_HEX: &str = "a7010102185103442a2b2c2d04010582a30141010244c1c2c3c40344d1d2d3d4\
-        a30141020244c5c6c7c80344d5d6d7d806831910001a00400000191000078201440f0e0d0c";
+        a30141020244c5c6c7c80344d5d6d7d806831908001a003700001828078201440f0e0d0c";
 
     // The same example, one entry per segment.
     const V: &str = "0101";
@@ -204,7 +210,7 @@ mod tests {
     const RECEIPT: &str = "03442a2b2c2d";
     const PROFILE: &str = "0401";
     const WRAPS: &str = "0582a30141010244c1c2c3c40344d1d2d3d4a30141020244c5c6c7c80344d5d6d7d8";
-    const SIZES: &str = "06831910001a00400000191000";
+    const SIZES: &str = "06831908001a003700001828";
     const GATE: &str = "078201440f0e0d0c";
 
     const EXAMPLE: [&str; 7] = [V, SUITE, RECEIPT, PROFILE, WRAPS, SIZES, GATE];
@@ -227,7 +233,8 @@ mod tests {
                     key: hex("d5d6d7d8"),
                 },
             ],
-            sizes: vec![4096, 4_194_304, 4096],
+            // Padme of the manifest example's part sizes (spec/sealing.md, S6).
+            sizes: vec![2048, 3_604_480, 40],
             gate: Some(Gate {
                 kind: GateKind::Pow,
                 data: hex("0f0e0d0c"),
@@ -382,5 +389,29 @@ mod tests {
         let mut bytes = hex(HEADER_HEX);
         bytes.push(0);
         assert_eq!(Header::decode(&bytes), Err(Error::TrailingBytes));
+    }
+
+    #[test]
+    fn rejects_duplicate_kid() {
+        // Both wraps under kid 01 (spec/sealing.md, S13).
+        let dup = "0582a30141010244c1c2c3c40344d1d2d3d4a30141010244c5c6c7c80344d5d6d7d8";
+        assert_eq!(decode_err(&set(&EXAMPLE, "05", dup)), Error::DuplicateKid);
+        let mut h = example();
+        h.wraps[1].kid = Kid::new(&[1]).unwrap();
+        assert_eq!(h.encode(), Err(Error::DuplicateKid));
+        // Three wraps, the duplicate not adjacent.
+        h.wraps[1].kid = Kid::new(&[2]).unwrap();
+        let mut third = h.wraps[0].clone();
+        third.enc = hex("e1");
+        h.wraps.push(third);
+        assert_eq!(h.encode(), Err(Error::DuplicateKid));
+    }
+
+    #[test]
+    fn kids_sharing_a_prefix_are_distinct() {
+        let wraps = "0582a301410102 41c1 0341d1 a30142010202 41c2 0341d2";
+        let h = round_trip(&map_of(&set(&EXAMPLE, "05", wraps)));
+        assert_eq!(h.wraps[0].kid.as_bytes(), [1]);
+        assert_eq!(h.wraps[1].kid.as_bytes(), [1, 2]);
     }
 }

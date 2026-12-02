@@ -6,11 +6,81 @@
 //!
 //! # Features
 //!
-//! - `seal`: sealing.
-//! - `open`: opening.
+//! With no feature, the crate is the wire format only: the deterministic
+//! CBOR codec, the id registries, the wire objects, Padme
+//! ([`padme()`]) and the chunk layout arithmetic ([`chunk`]). It has no
+//! dependency.
+//!
+//! - `seal`: whole-message sealing (`sealing::seal`, spec/sealing.md
+//!   S7) and the primitives it uses: the envelope id, part keys, sealing
+//!   one chunk, and wrapping a content key for one recipient (HPKE).
+//! - `open`: whole-message opening in two stages (`opening::open` and
+//!   `opening::Opened::open_part`, S8), recipient key pairs, and the
+//!   primitives it uses: the envelope id, part keys, opening one chunk,
+//!   and unwrapping a content key.
 //! - `archive-suites`: reserved for the reserved suites (FrodoKEM, HQC).
 //!   It currently enables no code.
-//! - `std`: links the standard library.
+//! - `hazmat`: exports secret key material as bytes (`as_bytes` on the
+//!   content key, PRK and part keys) for test vector generation and
+//!   interoperability debugging only. Enables no dependency.
+//! - `std`: links the standard library and forwards `std` to the HPKE
+//!   crates. Nothing requires it.
+//!
+//! `seal` and `open` each pull in libcrux and hpke-rs on its libcrux
+//! backend. The crate never reads a system random number generator: every
+//! operation that needs randomness takes 32 bytes of caller entropy.
+//!
+//! # Example
+//!
+//! Seal a message for one recipient, then open it as the owner.
+//!
+//! ```
+//! # #[cfg(all(feature = "seal", feature = "open"))]
+//! # fn main() -> Result<(), nightside_core::Error> {
+//! use nightside_core::{
+//!     Entropy, Kid, Message, MessagePart, PartKind, PartNo, ProfileId, RecipientKey,
+//!     RecipientPublicKey, SuiteId, generate_key_pair, open, seal,
+//! };
+//!
+//! // The owner's key pair, published in its descriptor under kid "k1".
+//! // Real entropy comes from a CSPRNG; fixed bytes keep this example short.
+//! let pair = generate_key_pair(SuiteId::XWing, Entropy::new([1; 32]))?;
+//! let kid = Kid::new(b"k1")?;
+//!
+//! // The sender seals one text part to that key.
+//! let parts = [MessagePart {
+//!     kind: PartKind::Text,
+//!     name: None,
+//!     media: Some("text/plain".into()),
+//!     plaintext: b"Meet at the north gate at nine.",
+//! }];
+//! let message = Message {
+//!     suite: SuiteId::XWing,
+//!     profile: ProfileId::Tip,
+//!     receipt: None,
+//!     gate: None,
+//!     sealed: None,
+//!     msg_type: "tip/v1".into(),
+//!     from: None,
+//!     body: PartNo::new(1),
+//!     reply: None,
+//!     parts: &parts,
+//! };
+//! let recipients = [RecipientPublicKey { kid: kid.clone(), public_key: &pair.public_key }];
+//! let sealed = seal(&message, &recipients, Entropy::new([2; 32]))?;
+//!
+//! // The owner opens the manifest (stage 1), then the part (stage 2).
+//! let keys = [RecipientKey { kid, private_key: &pair.private_key }];
+//! let opened = open(&sealed.envelope, &keys)?;
+//! assert_eq!(opened.envelope_id(), &sealed.envelope_id);
+//! assert_eq!(opened.manifest().msg_type, "tip/v1");
+//! let part = opened.open_part(PartNo::new(1).ok_or(nightside_core::Error::OutOfRange)?)?;
+//! assert_eq!(part, b"Meet at the north gate at nine.");
+//! # Ok(())
+//! # }
+//! # #[cfg(not(all(feature = "seal", feature = "open")))]
+//! # fn main() {}
+//! ```
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -20,19 +90,48 @@ extern crate alloc;
 extern crate std;
 
 pub mod cbor;
+pub mod chunk;
 pub mod descriptor;
 pub mod envelope;
+#[cfg(any(feature = "seal", feature = "open"))]
+pub mod envelope_id;
 pub mod error;
 pub mod header;
 pub mod ids;
 pub mod manifest;
+#[cfg(feature = "open")]
+pub mod opening;
+pub mod padme;
+#[cfg(any(feature = "seal", feature = "open"))]
+pub mod part_key;
+#[cfg(feature = "open")]
+pub mod recipient_key;
+#[cfg(feature = "seal")]
+pub mod sealing;
+#[cfg(any(feature = "seal", feature = "open"))]
+pub mod secret;
 pub mod types;
+#[cfg(any(feature = "seal", feature = "open"))]
+pub mod wrap;
 
+#[cfg(all(test, any(feature = "seal", feature = "open")))]
+mod hpke_pq_vectors;
+
+#[cfg(feature = "open")]
+pub use chunk::open_chunk;
+#[cfg(feature = "seal")]
+pub use chunk::seal_chunk;
+pub use chunk::{
+    CHUNK, FULL, TAG, chunk_count, chunk_nonce, chunk_plaintext_len, sealed_chunk_len,
+    sealed_part_len,
+};
 pub use descriptor::{
     Carrier, DESCRIPTOR_CONTEXT, Descriptor, LAUNCH_SIG_ALGS, Limits, OwnerKey, OwnerSig,
     ProfileRules, Profiles, Recipient, UnsignedDescriptor,
 };
 pub use envelope::{Chunk, Envelope, PartChunks};
+#[cfg(any(feature = "seal", feature = "open"))]
+pub use envelope_id::EnvelopeId;
 pub use error::Error;
 pub use header::{Gate, Header, Wrap};
 pub use ids::{
@@ -40,4 +139,21 @@ pub use ids::{
     WIRE_VERSION,
 };
 pub use manifest::{Manifest, PartEntry, PartNo};
+#[cfg(feature = "open")]
+pub use opening::{Opened, RecipientKey, open};
+pub use padme::padme;
+#[cfg(any(feature = "seal", feature = "open"))]
+pub use part_key::{PART_INFO, PartKey, Prk};
+#[cfg(feature = "open")]
+pub use recipient_key::{KeyPair, PrivateKey, generate_key_pair};
+#[cfg(feature = "seal")]
+pub use sealing::{Message, MessagePart, RecipientPublicKey, Sealed, seal};
+#[cfg(any(feature = "seal", feature = "open"))]
+pub use secret::{ContentKey, Entropy};
 pub use types::{HpkePublic, IdMap, KID_MAX_LEN, KID_MIN_LEN, Kid, Sha256};
+#[cfg(feature = "open")]
+pub use wrap::unwrap_content_key;
+#[cfg(any(feature = "seal", feature = "open"))]
+pub use wrap::{WRAP_INFO, WRAPPED_KEY_LEN, enc_len, public_key_len};
+#[cfg(feature = "seal")]
+pub use wrap::{WrappedKey, wrap_content_key};

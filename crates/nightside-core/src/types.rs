@@ -300,6 +300,25 @@ pub(crate) fn check_non_empty(len: usize) -> Result<(), Error> {
     if len == 0 { Err(Error::Empty) } else { Ok(()) }
 }
 
+/// Fails with [`Error::DuplicateKid`] when two kids are equal: the unique
+/// kid rule for a header's `wraps` and a descriptor's `recipients`
+/// (spec/sealing.md, S13). Kids are equal when their bytes are equal.
+///
+/// Sorts references instead of comparing every pair, so the cost stays
+/// `O(n log n)` for hostile input with many entries.
+pub(crate) fn check_unique_kids<'k>(kids: impl Iterator<Item = &'k Kid>) -> Result<(), Error> {
+    let mut sorted: Vec<&[u8]> = kids.map(Kid::as_bytes).collect();
+    sorted.sort_unstable();
+    if sorted.windows(2).any(|pair| match pair {
+        [a, b] => a == b,
+        _ => false,
+    }) {
+        Err(Error::DuplicateKid)
+    } else {
+        Ok(())
+    }
+}
+
 /// Reads the `v` field (key 1) and rejects any version but 1 before the
 /// rest of the object is read (decision 34).
 pub(crate) fn read_version(m: &mut MapDecoder<'_, '_>) -> Result<u64, Error> {
@@ -472,5 +491,18 @@ mod tests {
             ),
             Err(Error::UnknownKey)
         );
+    }
+
+    #[test]
+    fn unique_kids() {
+        let kids: Vec<Kid> = [&[1u8][..], &[1, 2], &[2], &[0; 16]]
+            .iter()
+            .map(|b| Kid::new(b).unwrap())
+            .collect();
+        assert_eq!(check_unique_kids(kids.iter()), Ok(()));
+        assert_eq!(check_unique_kids(core::iter::empty()), Ok(()));
+        let mut dup = kids.clone();
+        dup.push(Kid::new(&[1, 2]).unwrap());
+        assert_eq!(check_unique_kids(dup.iter()), Err(Error::DuplicateKid));
     }
 }

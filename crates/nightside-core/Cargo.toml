@@ -7,10 +7,50 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[dependencies]
+hpke-rs = { workspace = true, optional = true }
+hpke-rs-crypto = { workspace = true, optional = true }
+hpke-rs-libcrux = { workspace = true, optional = true }
+libcrux-chacha20poly1305 = { workspace = true, optional = true }
+libcrux-hkdf = { workspace = true, optional = true }
+libcrux-secrets = { workspace = true, optional = true }
+libcrux-sha2 = { workspace = true, optional = true }
+zeroize = { workspace = true, optional = true }
+
 [features]
 default = []
-seal = []
-open = []
+seal = [
+    "dep:hpke-rs",
+    "dep:hpke-rs-crypto",
+    "dep:hpke-rs-libcrux",
+    "dep:libcrux-chacha20poly1305",
+    "dep:libcrux-hkdf",
+    "dep:libcrux-secrets",
+    "dep:libcrux-sha2",
+    "dep:zeroize",
+]
+open = [
+    "dep:hpke-rs",
+    "dep:hpke-rs-crypto",
+    "dep:hpke-rs-libcrux",
+    "dep:libcrux-chacha20poly1305",
+    "dep:libcrux-hkdf",
+    "dep:libcrux-secrets",
+    "dep:libcrux-sha2",
+    "dep:zeroize",
+]
+# Exposes secret key material (content key, PRK, part keys) as bytes, for
+# test vector generation and interoperability debugging only. Enables no
+# dependency.
+hazmat = []
 # Reserved for the reserved suites (FrodoKEM, HQC). Currently enables no code.
 archive-suites = []
-std = []
+std = [
+    "hpke-rs?/std",
+    "hpke-rs-crypto?/std",
+    "hpke-rs-libcrux?/std",
+]
+
+[[example]]
+name = "sealed-vectors"
+required-features = ["seal", "open", "hazmat"]
