@@ -3,6 +3,4 @@
 
 #![no_std]
 
-// The core exports nothing yet, so the glob is flagged as unused until it does.
-#[allow(unused_imports)]
 pub use nightside_core::*;
