@@ -1,12 +1,12 @@
 # Wire schema
 
-Draft for review, not yet normative. Nothing here changes the other spec files until the open decisions below are answered.
+Schema for wire version 1. Normative together with [spec/sealing.md](sealing.md), which defines how a message is sealed and opened.
 
 ## Scope
 
-This draft gives the five Nightside objects a field-level shape in CDDL (RFC 8610): the descriptor, the header, the manifest, parts and their chunks, and the compact envelope that carries them together. The receipt only gets its reserved field.
+This document gives the five Nightside objects a field-level shape in CDDL (RFC 8610): the descriptor, the header, the manifest, parts and their chunks, and the compact envelope that carries them together. The receipt only gets its reserved field.
 
-Out of scope, and listed under [Deferred](#deferred): every piece of cryptographic behavior (key derivation, nonces, AAD, the final-chunk marker, HPKE parameters), the proof of work algorithm, invite tokens, the size bucket ladder, receipts, and the text forms used by DNS and armor.
+Cryptographic behavior (the content key, HPKE parameters, key derivation, nonces, AAD, the final-chunk marker), padding and chunk sealing are defined in [spec/sealing.md](sealing.md). Out of scope, and listed under [Deferred](#deferred): the proof of work algorithm, invite tokens, receipts, and the text forms used by DNS and armor.
 
 The goal is the fewest fields that work. A field that is not needed for a step on the roadmap is left out.
 
@@ -142,6 +142,8 @@ profile-rules = {
 
 Recipient: 1 `kid`, 2 `keys`. Carrier: 1 `kind`, 2 `addrs`, 3 `max`. Limits: 1 `compact`, 2 `message`. Profile rules: 1 `ttl`, 2 `archive`.
 
+**Unique kids.** No two recipients in a descriptor share a `kid`. A decoder rejects a descriptor with a duplicate ([spec/sealing.md, S13](sealing.md#wrapping-the-content-key-s2)). CDDL cannot express uniqueness, so this is a prose rule.
+
 ```cbor-diag
 {
   1: 1,
@@ -203,6 +205,8 @@ gate = [gate-kind, bstr]    ; proof of work or invite token, bytes opaque for no
 
 Wrap: 1 `kid`, 2 `enc`, 3 `key`.
 
+**Unique kids.** No two wraps in a header share a `kid`. A decoder rejects a header with a duplicate ([spec/sealing.md, S13](sealing.md#wrapping-the-content-key-s2)). CDDL cannot express uniqueness, so this is a prose rule.
+
 **Envelope id.** The envelope id is never carried. It is SHA-256 over the deterministic CBOR bytes of the header. It commits to everything in the header: version, suite, receipt id, profile, every wrap, the padded sizes, the gate and the sealing marker. It does not commit to the manifest or any chunk, because `POST /v1/uploads` returns the id before either exists. Two envelopes with the same header and different chunks share an id. Chunk integrity comes from the AEAD on each chunk and the part hashes in the manifest, which only the owner can check. A relay cannot alter a chunk without the owner noticing, but it can serve a bad chunk under a good id.
 
 ```cbor-diag
@@ -215,7 +219,7 @@ Wrap: 1 `kid`, 2 `enc`, 3 `key`.
     {1: h'01', 2: h'c1c2c3c4', 3: h'd1d2d3d4'},
     {1: h'02', 2: h'c5c6c7c8', 3: h'd5d6d7d8'}
   ],
-  6: [4096, 4194304, 4096],
+  6: [2048, 3604480, 40],
   7: [1, h'0f0e0d0c']                 / proof of work /
 }
 ```
@@ -275,12 +279,12 @@ Part entry: 1 `kind`, 2 `name`, 3 `media`, 4 `size`, 5 `sha256`. Reply key: 1 `s
 A part has no CBOR form of its own. On the wire it is a sequence of chunks, and its description lives in the manifest entry.
 
 - Parts are numbered by position. Part 0 is the sealed manifest. Parts 1 to N follow the manifest's `parts` list and the header's `sizes` list.
-- Each part is padded to its size in the header, then split into chunks of one fixed size. The last chunk may be shorter. Chunks are numbered from 0.
-- A chunk is the bare AEAD output, ciphertext followed by its 16-byte tag, with no CBOR wrapper. It is addressed by envelope id, part number and chunk index, as in `PUT /v1/uploads/{id}/{part}/{n}`.
-- The chunk count of a part is its padded size divided by the chunk size, rounded up, so the manifest does not carry it.
-- The manifest is chunked and sealed the same way. Its size is not in the header, and this draft does not pad it. A carrier sees its ciphertext length (the chunks of part 0) when the upload is sealed or in the compact envelope, which hints at the number of parts and the length of names, media types and sender details. Manifest padding is deferred with the padding scheme.
+- Each part 1 to N is padded with zero bytes to its size in the header, which is Padme of its plaintext size ([spec/sealing.md, S6](sealing.md#padding-s6)), then split into chunks of 1,048,576 plaintext bytes (decision 16). The last chunk may be shorter. Chunks are numbered from 0.
+- A chunk is the bare AEAD output, ciphertext followed by its 16-byte tag, with no CBOR wrapper, so a full sealed chunk is 1,048,592 bytes. It is addressed by envelope id, part number and chunk index, as in `PUT /v1/uploads/{id}/{part}/{n}`.
+- The chunk count of a part with padded size `P` is `max(1, ceil(P / 1,048,576))`, so the manifest does not carry it. A zero-length part is one empty final chunk, 16 bytes sealed.
+- The manifest is chunked and sealed the same way. Part 0's plaintext is exactly one manifest in deterministic CBOR, with no bytes after it; an opener rejects a message with any ([spec/sealing.md, S12](sealing.md#padding-s6)). Its size is not in the header, and it is not padded in wire version 1 ([spec/sealing.md, S6](sealing.md#padding-s6)). A carrier sees its ciphertext length (the chunks of part 0) when the upload is sealed or in the compact envelope, which hints at the number of parts and the length of names, media types and sender details.
 
-How the part key, nonce, AAD and final-chunk marker are derived is cryptographic behavior and is deferred.
+How the content key is wrapped, how part keys are derived, and how each chunk is sealed (nonce, AAD, final-chunk marker) are defined in [spec/sealing.md](sealing.md).
 
 ```cddl
 chunk = bstr                ; AEAD ciphertext and tag, nothing else
@@ -381,6 +385,8 @@ The rest of the record grammar and the six words ship with discovery at 0.4.
 
 The owner answers by number.
 
+The owner accepted every decision below as proposed for wire version 1.
+
 | # | Decision | Draft proposes | Alternatives | Why |
 |---|---|---|---|---|
 | 1 | Key numbering | Field keys start at 1 in every object and stay at or below 23 | Start at 0 | One byte per key either way. 1 matches COSE habit. |
@@ -398,14 +404,14 @@ The owner answers by number.
 | 13 | Keys per recipient | `keys` map from suite id to public key | One key per recipient entry | suites.md says several keys per recipient; the header's single suite picks one. |
 | 14 | Descriptor `suites` | Kept, as preference order | Drop it and derive from recipient keys | It is in the spec as the CIRG answer, but it may be redundant: owner may drop it. |
 | 15 | Carrier shape | One shape: `kind`, `addrs` list, optional `max` | Per-kind maps (`url`, `zone`, `urls`) | One shape is simpler to decode; dns puts its zone in `addrs`. |
-| 16 | Chunk size | Fixed by wire version 1 at 1,048,576 bytes; `limits.chunk` dropped | Keep it in the descriptor; carry it in the header | A per-drop value would have to travel with every message for relays and archives. |
+| 16 | Chunk size | Fixed by wire version 1 at 1,048,576 plaintext bytes, 1,048,592 sealed (spec/sealing.md, S5); `limits.chunk` dropped | Keep it in the descriptor; carry it in the header | A per-drop value would have to travel with every message for relays and archives. |
 | 17 | Per-profile overrides | Only `ttl` and `archive` | Full override set; none | `thirdParty` is fixed by the profile table and loosening it in a descriptor weakens a privacy rule. |
 | 18 | Form pin | Kept as one SHA-256; `noscript` dropped | Drop `form` until the form ships | THREAT_MODEL relies on the pinned form hash; which no-JS path a page offers is not a wire concern. Which bytes it covers is set with the form build. |
 | 19 | Descriptor freshness | No serial or expiry | Add a serial number or an expiry | Left out for size. A hostile host can replay an older signed descriptor with a revoked key until one is added. |
 | 20 | Envelope id | Computed: SHA-256 of the header | Hash of the whole ciphertext | `POST /v1/uploads` returns the id before any chunk exists, so only the header can be hashed. Resolves the conflict between nightside.md (Receipt row) and archive.md (item 1); those files are not edited yet. |
 | 21 | Receipt id presence | Optional in the header | Required | Profiles without receipts (hook, secret) have nothing to put there. |
 | 22 | Part numbering | Manifest is part 0; parts 1 to N by position; no text part id | Keep text ids such as `p1` | The API already addresses parts by number; ids would be a second name for the same thing. |
-| 23 | Header sizes | Padded part sizes only; manifest size not listed and manifest not padded | Also list the manifest size; pad the manifest to a bucket | The manifest is added at seal time and needs no slot in advance. Trade-off: its unpadded length is visible to the carrier at seal time; padding it is deferred with the padding scheme. |
+| 23 | Header sizes | Padded part sizes only; manifest size not listed and manifest not padded | Also list the manifest size; pad the manifest to a bucket | The manifest is added at seal time and needs no slot in advance. Trade-off: its unpadded length is visible to the carrier at seal time; manifest padding is not in wire version 1 (spec/sealing.md, S6). |
 | 24 | Gate | `[kind, bytes]` array | Two separate optional fields | One field instead of two; a header has one gate at most. |
 | 25 | Sealing marker | `sealed: 1` only for edge sealed | `true` flag | A uint leaves room for another mode without a new key. Service sealed counts as sealed by the owner, so no marker. |
 | 26 | Wrap shape | Map `{kid, enc, key}` | Three-element array | Same integer-keyed map form as every other object, so `inspect` names each field; costs 3 bytes per recipient. |
@@ -422,11 +428,12 @@ The owner answers by number.
 
 ## Deferred
 
+Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE parameters and content key wrapping (S1, S2), and the padding scheme (S6, S11, S14) are resolved in [spec/sealing.md](sealing.md#decisions).
+
 | What | Needed by |
 |---|---|
-| Part key derivation, chunk nonces, AAD, final-chunk marker | 0.1 (compact messages) |
-| HPKE mode, KDF, AEAD, `info` and `aad` for each suite, and how the content key is wrapped | 0.1 |
-| Padding scheme and size bucket ladder, including whether and how the manifest (part 0) is padded | 0.1 for compact, 0.3 for multi-part |
+| Manifest padding | Not in wire version 1 (spec/sealing.md, S6) |
+| Optional cover padding to a fixed message size | Not in wire version 1 (spec/sealing.md, S14) |
 | Read once for the `file` profile, and who sets it (decision 36) | When the `file` profile ships |
 | Proof of work algorithm and gate bytes, and the descriptor's `abuse` field (difficulty) | 0.1 (contact profile), 0.2 (paste path checks it) |
 | Invite token format | Before the `secret` profile ships |
@@ -454,4 +461,7 @@ The owner answers by number.
 | spec/nightside.md | Descriptor | `ed25519+mldsa87` reads as one composite | Two independent signatures (decision 7) |
 | spec/nightside.md | A manifest, decrypted | Text part ids, `chunks`, `label`, `readOnce`, `"from": null`; the secret part has no size or hash | Numbered parts, `name` only, absent instead of null, size and hash on every part |
 | spec/nightside.md | Profiles | `file` has "Read once: Optional" | No way to express it yet; deferred (decision 36) |
+| spec/nightside.md | How sealing works | Each part gets a key "derived from the content key and its part id" | Part keys come from the content key, the envelope id and the part number (spec/sealing.md, S4); parts have numbers, not ids (decision 22) |
+| spec/nightside.md | How sealing works | "The manifest is sealed last" | The manifest can be sealed any time after the part keys exist (spec/sealing.md, S7); it is still sent last on the upload API |
+| spec/nightside.md | Fixed sizes | Part sizes in the header "are rounded up to buckets" | Padded to Padme of the plaintext size (spec/sealing.md, S6); there is no bucket ladder |
 | spec/discovery.md | Setting it up: one record | `k=ed25519:4fQk…` pins the Ed25519 key alone | `k=` is the SHA-256 fingerprint of both owner keys |
