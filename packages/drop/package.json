@@ -1,7 +1,7 @@
 {
   "name": "@nightside/drop",
   "version": "0.0.0",
-  "description": "Nightside serverless drop handler and store adapters.",
+  "description": "A Nightside drop: a web-standard request handler and store adapters.",
   "license": "Apache-2.0 OR MIT",
   "type": "module",
   "sideEffects": false,
@@ -9,15 +9,22 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./file-store": {
+      "types": "./dist/file-store.d.ts",
+      "default": "./dist/file-store.js"
     }
   },
   "files": [
     "dist"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node ../js/scripts/build-wasm.mjs --out dist/wasm drop && tsc -p tsconfig.json",
     "lint": "biome check .",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test"
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "@nightside/js": "workspace:*"
   }
 }
