@@ -6,3 +6,33 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+
+[dependencies]
+nightside-core = { workspace = true }
+
+# Test vector generation only (examples/http-vectors.rs and its tests):
+# raw signatures over chosen bytes and the generator draws, straight
+# through the crates nightside-core already uses.
+[dev-dependencies]
+hpke-rs-crypto = { workspace = true }
+hpke-rs-libcrux = { workspace = true }
+libcrux-ed25519 = { workspace = true }
+libcrux-ml-dsa = { workspace = true }
+libcrux-sha2 = { workspace = true }
+
+[features]
+default = []
+# The drop side of the HTTP carrier: descriptor checks at start, the
+# POST /messages checks, owner request verification and the request
+# handler. Verifying needs nightside-core's `seal`.
+drop = ["nightside-core/seal"]
+# The client side: request building, owner request signing and response
+# checks. Signing needs nightside-core's `open`.
+client = ["nightside-core/open"]
+# An in-memory store (http::MemoryStore) for tests of this crate and of
+# the drops built on it. Enables no dependency.
+test-util = []
+
+[[example]]
+name = "http-vectors"
+required-features = ["drop", "client"]

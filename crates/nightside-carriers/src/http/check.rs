@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+//! The drop's checks that need no store (spec/carriers/http.md): the
+//! descriptor a drop starts with (H5, H11), and the checks on a `POST
+//! {addr}/messages` body (H6, steps 3 to 9).
+//!
+//! Nothing here opens, decrypts or parses a chunk: every check uses the
+//! header, the chunk lengths and the descriptor, and nothing else.
+
+use core::fmt;
+
+use nightside_core::{
+    Carrier, CarrierKind, Descriptor, Envelope, EnvelopeId, Error, FULL, ProfileId, TAG,
+    WRAPPED_KEY_LEN, chunk_count, enc_len, sealed_chunk_len,
+};
+
+use super::addr::{AddrError, check_addr};
+use super::error::ErrorCode;
+use super::expiry::{is_taken, ttl};
+
+/// Why a drop refuses to start with a descriptor (H5, H11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartError {
+    /// The bytes do not decode strictly as a descriptor.
+    Decode(Error),
+    /// An owner signature does not verify, or the owner key or signature
+    /// set is malformed (H5: refuse to start if either fails).
+    Signature(Error),
+    /// The descriptor offers a profile a 0.1 drop refuses: `secret`,
+    /// `report`, `hook` or `agent` (H11, decision 18).
+    Profile(ProfileId),
+    /// An `addrs` entry of an `http` or `onion` carrier breaks H2.
+    Address(AddrError),
+    /// No `http` or `onion` carrier, so no owner request could ever name
+    /// an address of this drop (H7 check 3).
+    NoAddress,
+}
+
+impl fmt::Display for StartError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Decode(e) => write!(f, "descriptor does not decode: {e}"),
+            Self::Signature(e) => write!(f, "descriptor signature check failed: {e}"),
+            Self::Profile(p) => write!(
+                f,
+                "descriptor offers the {p} profile, which a 0.1 drop does not take"
+            ),
+            Self::Address(e) => write!(f, "descriptor carrier address: {e}"),
+            Self::NoAddress => f.write_str("descriptor has no http or onion carrier"),
+        }
+    }
+}
+
+/// The carriers of kind `http` or `onion`: the ones this API serves.
+pub(crate) fn api_carriers(descriptor: &Descriptor) -> impl Iterator<Item = &Carrier> + '_ {
+    descriptor
+        .carriers
+        .iter()
+        .filter(|c| matches!(c.kind, CarrierKind::Http | CarrierKind::Onion))
+}
+
+/// The checks a drop makes on its descriptor before serving anything:
+/// strict decode and both owner signatures (H5), every profile offered is
+/// one a 0.1 drop takes (H11, a SHOULD this crate makes a refusal), every
+/// `http` and `onion` address is well formed (H2), and there is at least
+/// one.
+///
+/// # Errors
+///
+/// The first [`StartError`] found, in that order.
+pub fn check_descriptor(bytes: &[u8]) -> Result<Descriptor, StartError> {
+    let descriptor = Descriptor::decode(bytes).map_err(StartError::Decode)?;
+    descriptor.verify().map_err(StartError::Signature)?;
+    if let Some(profile) = descriptor.profiles.keys().find(|p| !is_taken(*p)) {
+        return Err(StartError::Profile(profile));
+    }
+    let mut any = false;
+    for carrier in api_carriers(&descriptor) {
+        for addr in &carrier.addrs {
+            check_addr(carrier.kind, addr).map_err(StartError::Address)?;
+            any = true;
+        }
+    }
+    if !any {
+        return Err(StartError::NoAddress);
+    }
+    Ok(descriptor)
+}
+
+/// The compact cap of H6 step 3: the smaller of `limits.compact` and the
+/// `max` of the carrier entry the request came through, if it has one.
+/// With `carrier` `None` (the drop cannot tell), the smallest `max` of
+/// the `http` and `onion` entries is used.
+pub fn compact_cap(descriptor: &Descriptor, carrier: Option<&Carrier>) -> u64 {
+    let max = match carrier {
+        Some(c) => c.max,
+        None => api_carriers(descriptor).filter_map(|c| c.max).min(),
+    };
+    let compact = descriptor.limits.compact;
+    max.map_or(compact, |m| m.min(compact))
+}
+
+/// What a drop learns from a body that passes H6 steps 3 to 9.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Accepted {
+    /// SHA-256 of the exact header bytes as received (S3).
+    pub envelope_id: EnvelopeId,
+    /// The header's profile, one a 0.1 drop takes.
+    pub profile: ProfileId,
+    /// The message's ttl in seconds (H11).
+    pub ttl: u64,
+}
+
+/// [`check_message_via`] with the carrier named by an address: `via` is
+/// the carrier address the request came through, when the caller knows
+/// it. An address that is not in an `http` or `onion` carrier of the
+/// descriptor counts as unknown.
+pub fn check_message(
+    descriptor: &Descriptor,
+    via: Option<&str>,
+    body: &[u8],
+) -> Result<Accepted, ErrorCode> {
+    let carrier =
+        via.and_then(|v| api_carriers(descriptor).find(|c| c.addrs.iter().any(|a| a == v)));
+    check_message_via(descriptor, carrier, body)
+}
+
+/// H6 steps 3 to 9 on a `POST {addr}/messages` body, in that order,
+/// against a verified descriptor, returning the code of the first that
+/// fails:
+///
+/// - 3, size: the body is at most [`compact_cap`], or `too-large`.
+/// - 4, decode: strict decode as an `envelope`, version 1, unique kids,
+///   at least one part, at least one chunk per part, or `malformed`.
+/// - 5, suite: the header's suite is in `suites`, or `suite`.
+/// - 6, profile: the header's profile is offered and taken (H11), or
+///   `profile`.
+/// - 7, sealing marker: no `sealed` field, or `sealed`.
+/// - 8, recipients: every wrap's kid is a recipient with a key for the
+///   suite, its `enc` is the suite's Nenc and its `key` 48 bytes, or
+///   `recipient`.
+/// - 9, layout: the chunk lengths match the header, or `layout`.
+///
+/// Steps 1 (rate) and 2 (media type) come before and steps 10 (room) and
+/// 11 (commit) after; they are the handler's.
+///
+/// # Errors
+///
+/// The [`ErrorCode`] of the first failing step.
+pub fn check_message_via(
+    descriptor: &Descriptor,
+    carrier: Option<&Carrier>,
+    body: &[u8],
+) -> Result<Accepted, ErrorCode> {
+    if body.len() as u64 > compact_cap(descriptor, carrier) {
+        return Err(ErrorCode::TooLarge);
+    }
+    let envelope = Envelope::decode(body).map_err(|_| ErrorCode::Malformed)?;
+    let header = envelope.header();
+    if !descriptor.suites.contains(&header.suite) {
+        return Err(ErrorCode::Suite);
+    }
+    let ttl = ttl(&descriptor.profiles, header.profile).ok_or(ErrorCode::Profile)?;
+    if header.sealed.is_some() {
+        return Err(ErrorCode::Sealed);
+    }
+    for wrap in &header.wraps {
+        let has_key = descriptor
+            .recipients
+            .iter()
+            .find(|r| r.kid == wrap.kid)
+            .is_some_and(|r| r.keys.contains_key(header.suite));
+        if !has_key || wrap.enc.len() != enc_len(header.suite) || wrap.key.len() != WRAPPED_KEY_LEN
+        {
+            return Err(ErrorCode::Recipient);
+        }
+    }
+    check_layout(&envelope).map_err(|()| ErrorCode::Layout)?;
+    let envelope_id =
+        EnvelopeId::from_header_bytes(envelope.header_bytes()).map_err(|_| ErrorCode::Malformed)?;
+    Ok(Accepted {
+        envelope_id,
+        profile: header.profile,
+        ttl,
+    })
+}
+
+/// H6 step 9 (decision 20): the part count and every chunk length.
+fn check_layout(envelope: &Envelope<'_>) -> Result<(), ()> {
+    let sizes = &envelope.header().sizes;
+    let parts = envelope.parts();
+    if parts.len() != sizes.len().checked_add(1).ok_or(())? {
+        return Err(());
+    }
+    let (part0, rest) = parts.split_first().ok_or(())?;
+    for (&padded, chunks) in sizes.iter().zip(rest) {
+        if chunks.len() as u64 != chunk_count(padded) {
+            return Err(());
+        }
+        for (i, chunk) in chunks.iter().enumerate() {
+            if sealed_chunk_len(padded, i as u64).map_err(|_| ())? != chunk.len() {
+                return Err(());
+            }
+        }
+    }
+    let (last, full) = part0.split_last().ok_or(())?;
+    if full.iter().any(|c| c.len() != FULL) || !(TAG + 1..=FULL).contains(&last.len()) {
+        return Err(());
+    }
+    Ok(())
+}
