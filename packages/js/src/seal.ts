@@ -1,24 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-// @nightside/js/seal: read a descriptor and seal to it, through the sender
-// WebAssembly build. The module is fetched and instantiated on the first
-// call, never at import. All checks and all cryptography run in WebAssembly.
+// @nightside/js/seal: read a descriptor, seal to it and send it, through the
+// sender WebAssembly build. The module is fetched and instantiated on the
+// first call, never at import. All checks and all cryptography run in
+// WebAssembly.
 
+import { type Drop, readDrop } from "./internal/drop.js";
 import { LayoutReader, LayoutWriter } from "./internal/layout.js";
-import { entropy, once, wasmSource } from "./internal/load.js";
+import { entropy } from "./internal/load.js";
+import { senderWasm as wasm } from "./internal/sender-wasm.js";
 
-/** A descriptor whose owner signatures verified. */
-export interface Drop {
-  /** The owner fingerprint, 52 characters of lowercase base32. */
-  readonly fingerprint: string;
-  /** Suite names, in the owner's order of preference. */
-  readonly suites: readonly string[];
-  /** The message types the owner accepts. */
-  readonly accepts: readonly string[];
-  /** Profile names. */
-  readonly profiles: readonly string[];
-  /** The descriptor bytes, as read. */
-  readonly bytes: Uint8Array;
-}
+export {
+  type DescriptorOptions,
+  getDescriptor,
+  type SendOptions,
+  type SendResult,
+  send,
+} from "./carrier/sender.js";
+export { type CallOptions, CarrierError } from "./internal/http.js";
+export type { Drop };
 
 /** A file to seal, when it is not a `Blob`. */
 export interface SealFile {
@@ -49,14 +48,6 @@ export interface Sealed {
   id: Uint8Array;
 }
 
-const wasm = once(async () => {
-  const glue = await import("./wasm/sender/nightside_wasm.js");
-  await glue.default({
-    module_or_path: wasmSource(new URL("./wasm/sender/nightside_wasm_bg.wasm", import.meta.url)),
-  });
-  return glue;
-});
-
 function isBlob(file: Blob | SealFile): file is Blob {
   return typeof Blob !== "undefined" && file instanceof Blob;
 }
@@ -69,13 +60,7 @@ export async function readDescriptor(bytes: Uint8Array): Promise<Drop> {
   const glue = await wasm();
   // A copy (Buffer#slice would share memory), so later changes to `bytes` do not show.
   const own = new Uint8Array(bytes);
-  const r = new LayoutReader(glue.describe(own));
-  const fingerprint = new TextDecoder().decode(r.raw(52));
-  const suites = Object.freeze(r.list());
-  const accepts = Object.freeze(r.list());
-  const profiles = Object.freeze(r.list());
-  r.finish();
-  return Object.freeze({ fingerprint, suites, accepts, profiles, bytes: own });
+  return readDrop(new LayoutReader(glue.describe(own)), own);
 }
 
 /**

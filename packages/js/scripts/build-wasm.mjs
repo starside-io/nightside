@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-// Builds the sender and owner WebAssembly modules into dist/wasm/<build>/:
+// Builds WebAssembly modules of crates/nightside-wasm into <out>/<build>/:
 // cargo build (release profile, wasm32), wasm-bindgen (target web), then
 // wasm-opt -Oz. No dependencies beyond Node itself and the three tools.
+//
+//   node scripts/build-wasm.mjs [--out DIR] [BUILD...]
+//
+// BUILD is a feature of nightside-wasm (sender, owner, drop); the default is
+// sender and owner into packages/js/dist/wasm. @nightside/drop runs it with
+// `--out dist/wasm drop`. Builds share one cargo output file, so two runs
+// must not overlap: the root `pnpm build` builds one package at a time.
 //
 // Tools:
 //   cargo         rustup, which installs the toolchain rust-toolchain.toml pins
@@ -11,13 +18,13 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pkg = dirname(here);
 const root = join(pkg, "..", "..");
-const BUILDS = ["sender", "owner"];
+const KNOWN = ["sender", "owner", "drop"];
 const NAME = "nightside_wasm";
 // The WebAssembly features rustc 1.89 enables by default for
 // wasm32-unknown-unknown. The release profile strips the target_features
@@ -49,6 +56,26 @@ function run(command, args, what) {
 function version(command, args) {
   const result = spawnSync(command, args, { cwd: root, encoding: "utf8" });
   return result.status === 0 ? result.stdout.trim() : null;
+}
+
+const args = process.argv.slice(2);
+let outDir = join(pkg, "dist", "wasm");
+const BUILDS = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === "--out") {
+    const dir = args[++i];
+    if (dir === undefined) {
+      fail("--out needs a directory");
+    }
+    outDir = resolve(process.cwd(), dir);
+  } else if (KNOWN.includes(args[i])) {
+    BUILDS.push(args[i]);
+  } else {
+    fail(`unknown argument ${args[i]} (builds: ${KNOWN.join(", ")})`);
+  }
+}
+if (BUILDS.length === 0) {
+  BUILDS.push("sender", "owner");
 }
 
 // The wasm-bindgen version the crate is built against: the exact pin in the
@@ -107,7 +134,7 @@ for (const build of BUILDS) {
     ],
     `cargo build (${build})`,
   );
-  const out = join(pkg, "dist", "wasm", build);
+  const out = join(outDir, build);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   run(

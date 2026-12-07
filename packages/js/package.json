@@ -1,7 +1,7 @@
 {
   "name": "@nightside/js",
   "version": "0.0.0",
-  "description": "Seal, open, discovery and armor entry points for Nightside.",
+  "description": "Seal, open, send, inbox, discovery and armor entry points for Nightside.",
   "license": "Apache-2.0 OR MIT",
   "type": "module",
   "sideEffects": false,
@@ -17,6 +17,10 @@
     "./open": {
       "types": "./dist/open.d.ts",
       "default": "./dist/open.js"
+    },
+    "./carrier": {
+      "types": "./dist/carrier.d.ts",
+      "default": "./dist/carrier.js"
     },
     "./discovery": {
       "types": "./dist/discovery.d.ts",

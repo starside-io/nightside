@@ -55,10 +55,10 @@ export function once<T>(start: () => Promise<T>): () => Promise<T> {
  * 32 fresh bytes from `crypto.getRandomValues`, for one operation. Throws if
  * it is missing: there is no fallback. The caller wipes the bytes.
  */
-export function entropy(): Uint8Array {
+export function entropy(nothingDone = "nothing sealed"): Uint8Array {
   const crypto = (globalThis as { crypto?: Crypto }).crypto;
   if (typeof crypto?.getRandomValues !== "function") {
-    throw new Error("crypto.getRandomValues is not available; nothing sealed");
+    throw new Error(`crypto.getRandomValues is not available; ${nothingDone}`);
   }
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);

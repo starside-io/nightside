@@ -1,11 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-// @nightside/js/open: open an envelope with the owner's keys, through the
-// owner WebAssembly build. The module is fetched and instantiated on the
-// first call, never at import. All checks and all cryptography run in
-// WebAssembly.
+// @nightside/js/open: list, fetch and acknowledge messages on a drop, and
+// open an envelope with the owner's keys, through the owner WebAssembly
+// build. The module is fetched and instantiated on the first call, never at
+// import. All checks and all cryptography run in WebAssembly.
 
 import { LayoutReader, LayoutWriter } from "./internal/layout.js";
-import { once, wasmSource } from "./internal/load.js";
+import { ownerWasm as wasm } from "./internal/owner-wasm.js";
+
+export {
+  ack,
+  fetchMessage,
+  type InboxEntry,
+  type InboxOptions,
+  type InboxPage,
+  inbox,
+  type OwnerCallOptions,
+  type OwnerSigningKey,
+} from "./carrier/owner.js";
+export type { Drop } from "./internal/drop.js";
+export { type CallOptions, CarrierError } from "./internal/http.js";
 
 /** One of the owner's recipient keys. */
 export interface OwnerKey {
@@ -38,14 +51,6 @@ export interface Opened {
   /** Parts 1 to N, in order. */
   parts: OpenedPart[];
 }
-
-const wasm = once(async () => {
-  const glue = await import("./wasm/owner/nightside_wasm.js");
-  await glue.default({
-    module_or_path: wasmSource(new URL("./wasm/owner/nightside_wasm_bg.wasm", import.meta.url)),
-  });
-  return glue;
-});
 
 /**
  * Opens an envelope and verifies every part before returning any. Any

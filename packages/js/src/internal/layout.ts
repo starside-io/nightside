@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // The byte layouts of crates/nightside-wasm (see its crate documentation).
-// u32 is little-endian; bytes is a u32 length then the bytes; text is bytes
-// holding UTF-8; opt is 0xffffffff for no value, else as bytes.
+// u32 and u64 are little-endian; bytes is a u32 length then the bytes; text
+// is bytes holding UTF-8; opt is 0xffffffff for no value, else as bytes.
 
 const ABSENT = 0xffff_ffff;
 const encoder = new TextEncoder();
@@ -15,6 +15,13 @@ export class LayoutWriter {
   u32(value: number): void {
     const chunk = new Uint8Array(4);
     new DataView(chunk.buffer).setUint32(0, value, true);
+    this.#push(chunk);
+  }
+
+  /** A u64 field, from a non-negative integer. */
+  u64(value: number | bigint): void {
+    const chunk = new Uint8Array(8);
+    new DataView(chunk.buffer).setBigUint64(0, BigInt(value), true);
     this.#push(chunk);
   }
 
@@ -87,8 +94,20 @@ export class LayoutReader {
     return this.#view.getUint32(at, true);
   }
 
+  /** A u64 field, as a number (exact up to 2^53). */
+  u64(): number {
+    const at = this.#offset;
+    this.raw(8);
+    return Number(this.#view.getBigUint64(at, true));
+  }
+
   bytes(): Uint8Array {
     return this.raw(this.u32());
+  }
+
+  optBytes(): Uint8Array | undefined {
+    const length = this.u32();
+    return length === ABSENT ? undefined : this.raw(length);
   }
 
   text(): string {

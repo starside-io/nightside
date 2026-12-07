@@ -6,6 +6,7 @@ const entries = [
   "@nightside/js",
   "@nightside/js/seal",
   "@nightside/js/open",
+  "@nightside/js/carrier",
   "@nightside/js/discovery",
   "@nightside/js/armor",
 ];

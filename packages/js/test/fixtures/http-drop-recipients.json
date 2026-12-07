@@ -1,0 +1,35 @@
+{
+  "note": "Private keys of the recipients of test-vectors/v1/http/descriptors/drop.cbor, derived as crates/nightside-carriers/tests/support/http.rs does: generate_key_pair(suite, SHA-256(\"nightside http vector recipient drop KID SUITE\")), kid in hex, suite by name. Checked by crates/nightside-wasm (http_fixture_matches_the_drop_descriptor). Test keys only.",
+  "keys": [
+    {
+      "kid": "6b31",
+      "suite": "mlkem1024-p384",
+      "private_key": "5e61c723773e41f5ffe023df10a1ab0525837c230fbfb14e09b7b9ee4d53edce"
+    },
+    {
+      "kid": "6b31",
+      "suite": "xwing",
+      "private_key": "884a30706ee12879e46ea6736c4f01827e956255d48cd91a586d67b50c86b999"
+    },
+    {
+      "kid": "6b32",
+      "suite": "mlkem1024-p384",
+      "private_key": "280b036cb7ec1d8e04527f5c0a064e95c88e6c4dbbdee4f9c118e51e4b1ae52f"
+    },
+    {
+      "kid": "6b32",
+      "suite": "xwing",
+      "private_key": "3e9da65ee7c2ed1a918e83cf4ef1c80c9e33f04e42aaacda565039fe07c129df"
+    },
+    {
+      "kid": "6b33",
+      "suite": "mlkem1024-p384",
+      "private_key": "10458d7ca55c6da22331f5446cb2b5a7d4a3f9581d09b78742e58a20aa08317d"
+    },
+    {
+      "kid": "6b33",
+      "suite": "xwing",
+      "private_key": "ea2a78b4f22a267f68b4bf46a585eb473f312231ec58d0bc62d5ba8d744959cf"
+    }
+  ]
+}

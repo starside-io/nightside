@@ -37,6 +37,17 @@ test("the seal entry references the sender build only", () => {
   }
 });
 
+test("the carrier entry loads each build only through its own functions", () => {
+  const files = graph("carrier.js");
+  assert.ok(files.includes("carrier/sender.js") && files.includes("carrier/owner.js"));
+  for (const file of graph("carrier/sender.js")) {
+    assert.ok(!file.includes("owner"), file);
+  }
+  for (const file of graph("carrier/owner.js")) {
+    assert.ok(!file.includes("wasm/sender"), file);
+  }
+});
+
 test("the open entry references the owner build only", () => {
   const files = graph("open.js");
   assert.ok(files.includes("wasm/owner/nightside_wasm.js"));
@@ -57,11 +68,13 @@ registerHooks({ resolve(specifier, context, next) { const r = next(specifier, co
 const { readDescriptor, seal } = await import("@nightside/js/seal");
 const atImport = [...seen];
 const bytes = new Uint8Array(process.getBuiltinModule("node:fs").readFileSync(process.argv[1]));
-await seal(await readDescriptor(bytes), { message: "x" });
+const { send } = await import("@nightside/js/seal");
+const drop = await readDescriptor(bytes);
+await send(drop, await seal(drop, { message: "x" }), { fetch: async () => new Response(null, { status: 204 }) });
 console.log(JSON.stringify({ atImport, all: seen }));
 `;
 
-test("importing and using @nightside/js/seal never loads the owner build", () => {
+test("importing and using @nightside/js/seal, send included, never loads the owner build", () => {
   const out = execFileSync(
     process.execPath,
     ["--input-type=module", "-e", probe, `${vectors}/signed/minimal.cbor`],

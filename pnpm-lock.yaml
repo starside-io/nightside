@@ -20,13 +20,21 @@ importers:
 
   packages/carrier-dns: {}
 
-  packages/carrier-http: {}
+  packages/carrier-http:
+    dependencies:
+      '@nightside/js':
+        specifier: workspace:*
+        version: link:../js
 
   packages/carrier-relay: {}
 
   packages/cli: {}
 
-  packages/drop: {}
+  packages/drop:
+    devDependencies:
+      '@nightside/js':
+        specifier: workspace:*
+        version: link:../js
 
   packages/form: {}
 

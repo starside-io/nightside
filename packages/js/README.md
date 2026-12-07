@@ -1,16 +1,17 @@
 # @nightside/js
 
-Seal to a Nightside drop, and open what was sealed, from a browser or Node. All cryptography and all wire encoding run in WebAssembly built from `nightside-core`; this package is a thin wrapper with no runtime dependencies.
+Seal to a Nightside drop and send it there, and list, fetch, open and acknowledge what was sent, from a browser or Node. All cryptography, all wire encoding and every rule of the HTTP carrier run in WebAssembly built from `nightside-core` and `nightside-carriers`; this package is a thin wrapper with no runtime dependencies.
 
 ## Entry points
 
-| Import               | Does                     | Loads                           |
-| -------------------- | ------------------------ | ------------------------------- |
-| `@nightside/js/seal` | `readDescriptor`, `seal` | the sender build (sealing only) |
-| `@nightside/js/open` | `open`                   | the owner build (also opens)    |
-| `@nightside/js`      | re-exports both          | each build on its first use     |
+| Import                  | Does                                                    | Loads                                     |
+| ----------------------- | ------------------------------------------------------- | ----------------------------------------- |
+| `@nightside/js/seal`    | `readDescriptor`, `seal`, `getDescriptor`, `send`       | the sender build (no opening, no signing) |
+| `@nightside/js/open`    | `open`, `inbox`, `fetchMessage`, `ack`                  | the owner build (also opens and signs)    |
+| `@nightside/js/carrier` | `getDescriptor`, `send`, `inbox`, `fetchMessage`, `ack` | each build through its own functions      |
+| `@nightside/js`         | re-exports all of them                                  | each build on its first use               |
 
-Each WebAssembly build is fetched and instantiated on the first call, never at import. `@nightside/js/seal` never references the owner build.
+Each WebAssembly build is fetched and instantiated on the first call, never at import. `@nightside/js/seal` never references the owner build. `@nightside/carrier-http` re-exports `@nightside/js/carrier`: the HTTP carrier builds and reads every request in the WebAssembly modules this package loads, and `send` belongs next to `seal` here, so the code lives in this package and `@nightside/carrier-http` depends on it rather than the other way round.
 
 ## Seal
 
@@ -34,6 +35,40 @@ const { envelope, id } = await seal(drop, {
 
 Every seal reads 32 bytes from `crypto.getRandomValues`. If it is missing, `seal` throws; there is no fallback.
 
+## Send
+
+```js
+import { getDescriptor, seal, send } from "@nightside/js/seal";
+
+const drop = await getDescriptor("https://drop.example.com/v1", { fingerprint });
+const sealed = await seal(drop, { message: "Meet at the north gate at nine." });
+const { id, idText } = await send(drop, sealed);
+```
+
+- `getDescriptor(where)` fetches `/.well-known/nightside` on the origin of a carrier address or an origin, and verifies both owner signatures (and `fingerprint`, if given) before returning. The origin must be `https`, or `http` with a `.onion` host. The result is the same `Drop` as `readDescriptor`'s; `drop.addresses` lists its `http` and `onion` carrier addresses.
+- `send(drop, sealed)` verifies the descriptor again, picks the address (`address` if the descriptor lists it, else its first `http` address; an `onion` address only when given), refuses an envelope over the drop's compact cap before sending, and posts it. Any 2xx means committed; the body is ignored. It never falls back from `https` to `http`.
+- Every call takes `fetch` (default `globalThis.fetch`) and `signal`, and sends with `redirect: "error"`, `credentials: "omit"`, `cache: "no-store"` and `referrerPolicy: "no-referrer"`. A status that is not the call's success rejects with a `CarrierError` carrying `status`, the error `code` name (H4) when the body is an error, and the drop's `date`.
+
+## Inbox
+
+```js
+import { ack, fetchMessage, inbox, open } from "@nightside/js/open";
+
+const owner = { ed25519Seed, mlDsa87Seed }; // the owner key's two 32-byte seeds
+const { entries, next, more } = await inbox(drop, owner, { all: true });
+for (const entry of entries) {
+  const envelope = await fetchMessage(drop, owner, entry.id); // its id is checked
+  const opened = await open(envelope, keys);
+}
+await ack(
+  drop,
+  owner,
+  entries.map((e) => e.id),
+);
+```
+
+Each owner call signs one request in WebAssembly with both owner keys, this device's clock (`Date.now()`, in seconds) and 32 fresh bytes from `crypto.getRandomValues`, and refuses seeds that are not the descriptor's owner key before sending anything. A 401 is almost always clock skew: its error says so and carries the drop's `Date`. Keep `next` and pass it as `after` on the next poll; entries may repeat across polls, so keep the ids you have.
+
 ## Open
 
 ```js
@@ -47,12 +82,13 @@ Every part is opened and verified before anything is returned. Any failure rejec
 ## Limits of this version
 
 - No streaming. `seal` reads every file fully into memory and returns the whole envelope; `open` takes the whole envelope. A message must fit in memory several times over (the WebAssembly memory is at most 4 GiB). Chunk-by-chunk sealing of large files waits for a streaming API in the core.
-- The size limits in a descriptor are not enforced, as in the CLI.
+- `seal` does not enforce the descriptor's size limits, as in the CLI; `send` refuses an envelope over the compact cap.
+- The URL of each request goes through `fetch`, which normalizes it (WHATWG URL). An address whose path `fetch` would rewrite (dot segments, some percent-encodings) cannot be used for owner calls: the drop compares the signed target with the target it receives.
 - No key generation or descriptor signing in JavaScript.
 
 ## Secrets
 
-The wrapper zeroes the entropy and every temporary copy it makes of plaintext or private keys. The WebAssembly module zeroes every block of its memory it frees. Buffers you pass in, and the results you receive, are yours to wipe.
+The wrapper zeroes the entropy and every temporary copy it makes of plaintext, private keys or owner seeds. The WebAssembly module zeroes every block of its memory it frees. Buffers you pass in, and the results you receive, are yours to wipe.
 
 ## Building
 
