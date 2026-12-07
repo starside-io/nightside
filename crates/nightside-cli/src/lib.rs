@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 //! The `nightside` command line, as a library so it can be unit tested.
 //!
-//! The binary works on local files only: no network and no carriers. It is
-//! a thin shell over `nightside-core`, which does every cryptographic step
-//! and all CBOR encoding and decoding. This crate adds file and terminal
-//! I/O, OS entropy (through `getrandom`), argument parsing, the key file
-//! ([`keyfile`]) and the diagnostic notation printer ([`diag`]).
+//! The binary is a thin shell over `nightside-core`, which does every
+//! cryptographic step and all CBOR encoding and decoding, and over
+//! `nightside-carriers`, which builds every HTTP carrier request and checks
+//! every response. This crate adds file and terminal I/O, OS entropy
+//! (through `getrandom`), argument parsing, the key file ([`keyfile`]), the
+//! diagnostic notation printer ([`diag`]) and, for `send` and `inbox` only,
+//! an HTTP client that moves bytes (ureq with rustls, `https` only).
 //!
-//! Commands: `init`, `descriptor`, `seal`, `open`, `inspect` and
-//! `fingerprint`. See [`HELP`] and the crate README.
+//! Commands: `init`, `descriptor`, `seal`, `open`, `send`, `inbox`,
+//! `inspect` and `fingerprint`. See [`HELP`] and the crate README.
 //!
 //! Errors go to standard error as one line, `nightside: <message>`. Exit
 //! codes: 0 success, 1 failure, 2 usage error.
@@ -22,15 +24,19 @@ use std::io::{Read, Write};
 pub mod args;
 mod cmd_descriptor;
 mod cmd_fingerprint;
+mod cmd_inbox;
 mod cmd_init;
 mod cmd_inspect;
 mod cmd_open;
 mod cmd_seal;
+mod cmd_send;
 pub mod diag;
 mod entropy;
 pub mod error;
 mod files;
 pub mod keyfile;
+mod net;
+mod remote;
 
 pub use error::{CliError, EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE};
 
@@ -39,7 +45,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The top-level help text.
 pub const HELP: &str = "\
-nightside: seal and open Nightside messages in local files
+nightside: seal, send, receive and open Nightside messages
 
 Usage: nightside <command> [options]
 
@@ -48,6 +54,8 @@ Commands:
   descriptor   Build and sign a descriptor from the key file
   seal         Seal a message and files to a descriptor
   open         Open an envelope with the key file and write its parts
+  send         Seal a message to a drop's descriptor and post it to the drop
+  inbox        List, fetch, open and acknowledge the owner's messages at a drop
   inspect      Print a descriptor, envelope, header, manifest or key file
   fingerprint  Print the owner fingerprint of a descriptor or key file
 
@@ -113,6 +121,8 @@ fn dispatch(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
         "descriptor" => cmd_descriptor::run(rest, io),
         "seal" => cmd_seal::run(rest, io),
         "open" => cmd_open::run(rest, io),
+        "send" => cmd_send::run(rest, io),
+        "inbox" => cmd_inbox::run(rest, io),
         "inspect" => cmd_inspect::run(rest, io),
         "fingerprint" => cmd_fingerprint::run(rest, io),
         other => Err(CliError::usage(format!(
@@ -167,6 +177,8 @@ mod tests {
             "descriptor",
             "seal",
             "open",
+            "send",
+            "inbox",
             "inspect",
             "fingerprint",
         ] {
@@ -194,6 +206,38 @@ mod tests {
             &["fingerprint"],
             &["descriptor"],
             &["init", "--dir"],
+            &["send"],
+            &["send", "--to"],
+            &["send", "--to", "http://127.0.0.1:1/v1"],
+            &["send", "--to", "https://drop.example.com/v1/"],
+            &["send", "--to", "d.cbor", "--out", "-"],
+            &[
+                "send",
+                "--to",
+                "https://drop.example.com/v1",
+                "--insecure-plain-http-loopback",
+            ],
+            &["send", "--to", "d.cbor", "extra"],
+            &["inbox"],
+            &["inbox", "--at", "d.cbor"],
+            &["inbox", "--at", "d.cbor", "--list", "--out-dir", "x"],
+            &["inbox", "--at", "d.cbor", "--list", "--no-ack"],
+            &[
+                "inbox",
+                "--at",
+                "d.cbor",
+                "--out-dir",
+                "x",
+                "--no-ack",
+                "--ack-failed",
+            ],
+            &[
+                "inbox",
+                "--at",
+                "https://drop.example.com",
+                "--list",
+                "--insecure-plain-http-loopback",
+            ],
         ] {
             let (code, _, err) = run_args(args);
             assert_eq!(code, EXIT_USAGE, "{args:?}: {err}");
@@ -209,6 +253,8 @@ mod tests {
             "descriptor",
             "seal",
             "open",
+            "send",
+            "inbox",
             "inspect",
             "fingerprint",
         ] {

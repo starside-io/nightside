@@ -49,27 +49,45 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
     let keys = KeyFile::load(&key_path(parsed.value("key"))?)?;
     let envelope = read_input(envelope_path, io)?;
 
-    let fail =
-        |e: nightside_core::Error| CliError::failure(format!("cannot open the envelope: {e}"));
+    let opened = open_message(&envelope, &keys)
+        .map_err(|e| CliError::failure(format!("cannot open the envelope: {e}")))?;
+    write_parts(&out_dir, &opened.parts)?;
+    let mut text = diag::comment("manifest; part n is written to part-n in the output directory");
+    text.push('\n');
+    text.push_str(&opened.manifest);
+    write_out(io, text.as_bytes())
+}
+
+/// A message opened and verified in memory, shared with `inbox`.
+pub(crate) struct OpenedMessage {
+    /// The manifest in the `inspect` format, ending with a newline.
+    pub(crate) manifest: String,
+    /// Every part's plaintext, part 1 first, wiped on drop.
+    pub(crate) parts: Vec<Zeroizing<Vec<u8>>>,
+}
+
+/// Opens `envelope` with every device key of `keys` and every part,
+/// verified, in memory. Nothing is written.
+pub(crate) fn open_message(
+    envelope: &[u8],
+    keys: &KeyFile,
+) -> Result<OpenedMessage, nightside_core::Error> {
     let recipient_keys = keys.recipient_keys();
-    let opened = open(&envelope, &recipient_keys).map_err(fail)?;
-    let parts: Vec<Zeroizing<Vec<u8>>> = opened
-        .open_all_parts()
-        .map_err(fail)?
+    let opened = open(envelope, &recipient_keys)?;
+    let parts = opened
+        .open_all_parts()?
         .into_iter()
         .map(Zeroizing::new)
         .collect();
-
-    write_parts(&out_dir, &parts)?;
-    let mut text = diag::comment("manifest; part n is written to part-n in the output directory");
-    text.push('\n');
-    text.push_str(&diag::render(&diag::manifest(opened.manifest()), false));
-    write_out(io, text.as_bytes())
+    Ok(OpenedMessage {
+        manifest: diag::render(&diag::manifest(opened.manifest()), false),
+        parts,
+    })
 }
 
 /// Creates every part file first, then writes them. If any step fails,
 /// the files created here are removed again.
-fn write_parts(dir: &Path, parts: &[Zeroizing<Vec<u8>>]) -> Result<(), CliError> {
+pub(crate) fn write_parts(dir: &Path, parts: &[Zeroizing<Vec<u8>>]) -> Result<(), CliError> {
     create_private_dir(dir)?;
     let mut created: Vec<(PathBuf, fs::File)> = Vec::new();
     let result = (|| {

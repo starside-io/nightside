@@ -17,5 +17,13 @@ path = "src/main.rs"
 
 [dependencies]
 nightside-core = { workspace = true, features = ["seal", "open", "std"] }
+# The HTTP carrier's requests and response checks (`client`), and the
+# compact cap of a carrier (`drop`, which adds no crate).
+nightside-carriers = { workspace = true, features = ["client", "drop"] }
 getrandom.workspace = true
+ureq.workspace = true
 zeroize.workspace = true
+
+# The end-to-end tests run the drop server in process, on a real socket.
+[dev-dependencies]
+nightside-drop = { workspace = true }

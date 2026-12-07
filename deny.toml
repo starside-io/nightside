@@ -32,6 +32,10 @@ exceptions = [
     { crate = "hpke-rs", allow = ["MPL-2.0"] },
     { crate = "hpke-rs-crypto", allow = ["MPL-2.0"] },
     { crate = "hpke-rs-libcrux", allow = ["MPL-2.0"] },
+    # The Mozilla root certificates bundled for the CLI's TLS (ureq with
+    # rustls), transport only. Data under the Community Data License
+    # Agreement, Permissive, version 2.0.
+    { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
 ]
 
 [licenses.private]
