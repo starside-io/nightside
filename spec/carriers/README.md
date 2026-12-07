@@ -19,6 +19,8 @@ The protocol is the sealed envelope. How it moves is a separate choice, and a me
 
 ### HTTP drops: functions and storage
 
+The HTTP API that `http` and `onion` drops serve is specified in [http.md](http.md).
+
 The drop needs only five storage operations: put, get, list, delete, expire. Anything that can do that works.
 
 | Where it runs | Where it stores | Notes |

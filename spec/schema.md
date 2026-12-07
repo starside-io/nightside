@@ -144,6 +144,8 @@ Recipient: 1 `kid`, 2 `keys`. Carrier: 1 `kind`, 2 `addrs`, 3 `max`. Limits: 1 `
 
 **Unique kids.** No two recipients in a descriptor share a `kid`. A decoder rejects a descriptor with a duplicate ([spec/sealing.md, S13](sealing.md#wrapping-the-content-key-s2)). CDDL cannot express uniqueness, so this is a prose rule.
 
+**Carrier addresses.** For carrier kinds `http` and `onion`, each entry of `addrs` is the base address of the HTTP API, as [spec/carriers/http.md, H2](carriers/http.md#addresses-and-versioning-h2) defines it: an absolute URL with no trailing `/`, no query and no fragment, `https` unless the host is a `.onion` address.
+
 ```cbor-diag
 {
   1: 1,
@@ -435,9 +437,9 @@ Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE
 | Manifest padding | Not in wire version 1 (spec/sealing.md, S6) |
 | Optional cover padding to a fixed message size | Not in wire version 1 (spec/sealing.md, S14) |
 | Read once for the `file` profile, and who sets it (decision 36) | When the `file` profile ships |
-| Proof of work algorithm and gate bytes, and the descriptor's `abuse` field (difficulty) | 0.1 (contact profile), 0.2 (paste path checks it) |
+| Proof of work algorithm and gate bytes, and the descriptor's `abuse` field (difficulty). Not in 0.1 ([spec/carriers/http.md](carriers/http.md#sender-gate-in-01-h12), decision 19). If the gate specification fixes difficulty per profile, the `abuse` field is not needed at all | A gate specification, before `contact` requires proof of work |
 | Invite token format | Before the `secret` profile ships |
-| Owner request signatures for inbox, ack and reply calls | 0.1 (HTTP carrier) |
+| Owner request signatures for reply calls. Inbox, fetch and ack are resolved by [spec/carriers/http.md, H7](carriers/http.md#owner-request-authentication-h7), which reply reuses | 0.4 |
 | Bytes covered by the form hash | 0.1 (form) |
 | Armor text block and its header lines | 0.2 |
 | Upload API request and response bodies | 0.3 |
