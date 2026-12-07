@@ -6,3 +6,21 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+
+[lib]
+name = "nightside_drop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "nightside-drop"
+path = "src/main.rs"
+
+# The HTTP/1.1 server is written on the standard library: no dependency
+# beyond the carriers crate (see README.md, "HTTP server").
+[dependencies]
+nightside-carriers = { workspace = true, features = ["drop"] }
+nightside-core = { workspace = true, features = ["seal"] }
+
+[dev-dependencies]
+nightside-carriers = { workspace = true, features = ["drop", "client", "test-util"] }
+nightside-core = { workspace = true, features = ["seal", "open"] }

@@ -1,0 +1,444 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+//! Test support: scratch directories, the server binary as a child
+//! process, a raw HTTP/1.1 client over a real socket, and a small JSON
+//! reader for test-vectors/v1/http.
+
+#![allow(dead_code)]
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+pub const BIN: &str = env!("CARGO_BIN_EXE_nightside-drop");
+
+/// test-vectors/v1.
+pub fn v1() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/v1")
+}
+
+pub fn read_v1(rel: &str) -> Vec<u8> {
+    fs::read(v1().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
+}
+
+/// A scratch directory under the system temp directory, removed on drop.
+pub struct Scratch(pub PathBuf);
+
+impl Scratch {
+    pub fn new(name: &str) -> Self {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "nightside-drop-test-{}-{name}-{n}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    pub fn path(&self, rel: &str) -> PathBuf {
+        self.0.join(rel)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The server binary, started by this test and stopped by its handle.
+pub struct Server {
+    child: Child,
+    pub port: u16,
+    /// Everything the server wrote to standard output and error.
+    output: Arc<Mutex<Vec<u8>>>,
+}
+
+impl Server {
+    /// Starts `nightside-drop` on 127.0.0.1 with an OS-assigned port and
+    /// waits for its two start lines.
+    pub fn start(descriptor: &Path, store: &Path, extra: &[&str]) -> Self {
+        let mut child = Command::new(BIN)
+            .arg("--descriptor")
+            .arg(descriptor)
+            .arg("--store")
+            .arg(store)
+            .args(["--listen", "127.0.0.1:0"])
+            .args(extra)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let stderr = child.stderr.take().unwrap();
+        let err_sink = Arc::clone(&output);
+        std::thread::spawn(move || {
+            let mut stderr = stderr;
+            let mut buf = Vec::new();
+            let _ = stderr.read_to_end(&mut buf);
+            err_sink.lock().unwrap().extend_from_slice(&buf);
+        });
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut port = None;
+        for _ in 0..2 {
+            let mut line = String::new();
+            stdout.read_line(&mut line).unwrap();
+            output.lock().unwrap().extend_from_slice(line.as_bytes());
+            if let Some(addr) = line.trim_end().strip_prefix("listening ") {
+                port = Some(addr.rsplit(':').next().unwrap().parse().unwrap());
+            }
+        }
+        let port = port.unwrap_or_else(|| {
+            let _ = child.kill();
+            panic!(
+                "server did not start: {}",
+                String::from_utf8_lossy(&output.lock().unwrap())
+            )
+        });
+        let out_sink = Arc::clone(&output);
+        std::thread::spawn(move || {
+            let mut line = Vec::new();
+            loop {
+                line.clear();
+                match stdout.read_until(b'\n', &mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => out_sink.lock().unwrap().extend_from_slice(&line),
+                }
+            }
+        });
+        Self {
+            child,
+            port,
+            output,
+        }
+    }
+
+    /// The output so far, after a moment for the log lines to arrive.
+    pub fn output(&self) -> Vec<u8> {
+        std::thread::sleep(Duration::from_millis(200));
+        self.output.lock().unwrap().clone()
+    }
+
+    pub fn alive(&mut self) -> bool {
+        self.child.try_wait().unwrap().is_none()
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Runs the server binary to completion (for start-up refusals).
+pub fn run_bin(args: &[&std::ffi::OsStr]) -> (i32, String, String) {
+    let output = Command::new(BIN).args(args).output().unwrap();
+    (
+        output.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+/// One response, as read off the socket.
+#[derive(Debug)]
+pub struct Reply {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+    /// The client's local port, to check the drop never records it.
+    pub client_port: u16,
+}
+
+impl Reply {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
+    pub fn headers_named(&self, name: &str) -> usize {
+        self.headers
+            .iter()
+            .filter(|(n, _)| n.eq_ignore_ascii_case(name))
+            .count()
+    }
+}
+
+/// Sends raw bytes and reads the whole response (the drop closes the
+/// connection after one).
+pub fn raw(port: u16, request: &[u8]) -> Reply {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    let client_port = stream.local_addr().unwrap().port();
+    // The server may answer and close before reading a refused body.
+    let _ = stream.write_all(request);
+    let mut bytes = Vec::new();
+    let _ = stream.read_to_end(&mut bytes);
+    parse_reply(&bytes, client_port)
+}
+
+pub fn parse_reply(bytes: &[u8], client_port: u16) -> Reply {
+    let end = bytes
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .unwrap_or_else(|| panic!("no head in {:?}", String::from_utf8_lossy(bytes)));
+    let head = std::str::from_utf8(&bytes[..end]).unwrap();
+    let mut lines = head.split("\r\n");
+    let status_line = lines.next().unwrap();
+    let status = status_line.split(' ').nth(1).unwrap().parse().unwrap();
+    let headers = lines
+        .map(|l| {
+            let (n, v) = l.split_once(':').unwrap();
+            (n.to_owned(), v.trim().to_owned())
+        })
+        .collect::<Vec<_>>();
+    let body = bytes[end + 4..].to_vec();
+    Reply {
+        status,
+        headers,
+        body,
+        client_port,
+    }
+}
+
+/// Builds and sends one request with `Content-Length` (when there is a
+/// body or the method is POST).
+pub fn request(
+    port: u16,
+    method: &str,
+    target: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> Reply {
+    let mut out = format!("{method} {target} HTTP/1.1\r\n");
+    if !headers.iter().any(|(n, _)| n.eq_ignore_ascii_case("host")) {
+        out.push_str(&format!("Host: 127.0.0.1:{port}\r\n"));
+    }
+    for (n, v) in headers {
+        out.push_str(&format!("{n}: {v}\r\n"));
+    }
+    if !body.is_empty() || method == "POST" {
+        out.push_str(&format!("Content-Length: {}\r\n", body.len()));
+    }
+    out.push_str("\r\n");
+    let mut bytes = out.into_bytes();
+    bytes.extend_from_slice(body);
+    raw(port, &bytes)
+}
+
+/// H15: every response carries these, and never a cookie or a server
+/// banner.
+pub fn check_fixed_headers(reply: &Reply) {
+    assert_eq!(reply.headers_named("Date"), 1, "{reply:?}");
+    assert!(reply.header("Date").unwrap().ends_with(" GMT"));
+    assert_eq!(reply.header("Access-Control-Allow-Origin"), Some("*"));
+    assert_eq!(reply.header("X-Content-Type-Options"), Some("nosniff"));
+    assert!(reply.header("Cache-Control").is_some());
+    assert!(reply.header("Server").is_none());
+    assert!(reply.header("Set-Cookie").is_none());
+    assert!(reply.header("Access-Control-Allow-Credentials").is_none());
+    assert!(reply.header("Location").is_none());
+    if !reply.body.is_empty() {
+        assert_eq!(reply.header("Content-Type"), Some("application/cbor"));
+    }
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn unhex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+/// A JSON value: enough of JSON for the vector index and request files.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Json {
+    Null,
+    Bool(bool),
+    Num(f64),
+    Str(String),
+    Arr(Vec<Json>),
+    Obj(BTreeMap<String, Json>),
+}
+
+impl Json {
+    pub fn parse(text: &str) -> Json {
+        let bytes = text.as_bytes();
+        let mut i = 0;
+        let v = value(bytes, &mut i);
+        skip_ws(bytes, &mut i);
+        assert_eq!(i, bytes.len(), "trailing JSON");
+        v
+    }
+
+    pub fn get(&self, key: &str) -> &Json {
+        match self {
+            Json::Obj(m) => m.get(key).unwrap_or(&Json::Null),
+            _ => &Json::Null,
+        }
+    }
+
+    pub fn str(&self) -> Option<&str> {
+        match self {
+            Json::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn arr(&self) -> &[Json] {
+        match self {
+            Json::Arr(a) => a,
+            _ => &[],
+        }
+    }
+
+    pub fn u64(&self) -> Option<u64> {
+        match self {
+            Json::Num(n) => Some(*n as u64),
+            _ => None,
+        }
+    }
+
+    pub fn bool(&self) -> Option<bool> {
+        match self {
+            Json::Bool(b) => Some(*b),
+            _ => None,
+        }
+    }
+}
+
+fn skip_ws(b: &[u8], i: &mut usize) {
+    while *i < b.len() && b[*i].is_ascii_whitespace() {
+        *i += 1;
+    }
+}
+
+fn value(b: &[u8], i: &mut usize) -> Json {
+    skip_ws(b, i);
+    match b[*i] {
+        b'{' => {
+            *i += 1;
+            let mut m = BTreeMap::new();
+            skip_ws(b, i);
+            if b[*i] == b'}' {
+                *i += 1;
+                return Json::Obj(m);
+            }
+            loop {
+                skip_ws(b, i);
+                let Json::Str(k) = value(b, i) else {
+                    panic!("key")
+                };
+                skip_ws(b, i);
+                assert_eq!(b[*i], b':');
+                *i += 1;
+                let v = value(b, i);
+                m.insert(k, v);
+                skip_ws(b, i);
+                match b[*i] {
+                    b',' => *i += 1,
+                    b'}' => {
+                        *i += 1;
+                        return Json::Obj(m);
+                    }
+                    c => panic!("unexpected {}", c as char),
+                }
+            }
+        }
+        b'[' => {
+            *i += 1;
+            let mut a = Vec::new();
+            skip_ws(b, i);
+            if b[*i] == b']' {
+                *i += 1;
+                return Json::Arr(a);
+            }
+            loop {
+                a.push(value(b, i));
+                skip_ws(b, i);
+                match b[*i] {
+                    b',' => *i += 1,
+                    b']' => {
+                        *i += 1;
+                        return Json::Arr(a);
+                    }
+                    c => panic!("unexpected {}", c as char),
+                }
+            }
+        }
+        b'"' => {
+            *i += 1;
+            let mut s = String::new();
+            loop {
+                match b[*i] {
+                    b'"' => {
+                        *i += 1;
+                        return Json::Str(s);
+                    }
+                    b'\\' => {
+                        *i += 1;
+                        match b[*i] {
+                            b'n' => s.push('\n'),
+                            b't' => s.push('\t'),
+                            b'u' => {
+                                let code = u32::from_str_radix(
+                                    std::str::from_utf8(&b[*i + 1..*i + 5]).unwrap(),
+                                    16,
+                                )
+                                .unwrap();
+                                s.push(char::from_u32(code).unwrap());
+                                *i += 4;
+                            }
+                            c => s.push(c as char),
+                        }
+                        *i += 1;
+                    }
+                    _ => {
+                        let start = *i;
+                        while b[*i] != b'"' && b[*i] != b'\\' {
+                            *i += 1;
+                        }
+                        s.push_str(std::str::from_utf8(&b[start..*i]).unwrap());
+                    }
+                }
+            }
+        }
+        b't' => {
+            *i += 4;
+            Json::Bool(true)
+        }
+        b'f' => {
+            *i += 5;
+            Json::Bool(false)
+        }
+        b'n' => {
+            *i += 4;
+            Json::Null
+        }
+        _ => {
+            let start = *i;
+            while *i < b.len() && (b[*i] == b'-' || b[*i] == b'.' || b[*i].is_ascii_alphanumeric())
+            {
+                *i += 1;
+            }
+            Json::Num(std::str::from_utf8(&b[start..*i]).unwrap().parse().unwrap())
+        }
+    }
+}
