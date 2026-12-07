@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
 # Measures the gzip size of each WebAssembly build and each @nightside/js
-# entry point. Budgets live in size/budgets.json and are all null until 0.1,
-# so this workflow only reports sizes for now and enforces nothing.
+# entry point with size/measure.mjs. Budgets live in size/budgets.json and
+# are all null until 0.1, so this workflow only reports sizes for now.
 
 name: size
 
@@ -31,26 +31,14 @@ jobs:
       - name: Show toolchain
         run: rustup show
 
-      # Both builds write the same output file, so each one is copied aside
-      # before the next build overwrites it.
-      - name: Build nightside-wasm (sender)
+      # wasm-bindgen-cli at the exact version of the wasm-bindgen pin in the
+      # root Cargo.toml, installed under the git-ignored target/ directory.
+      - name: Install wasm-bindgen-cli
         run: |
-          cargo build -p nightside-wasm --release --target wasm32-unknown-unknown --features sender
-          mkdir -p size-out
-          cp target/wasm32-unknown-unknown/release/nightside_wasm.wasm size-out/nightside-wasm-sender.wasm
-
-      - name: Build nightside-wasm (owner)
-        run: |
-          cargo build -p nightside-wasm --release --target wasm32-unknown-unknown --features owner
-          mkdir -p size-out
-          cp target/wasm32-unknown-unknown/release/nightside_wasm.wasm size-out/nightside-wasm-owner.wasm
-
-      # Placeholder: shrink each build with `wasm-opt -Oz` before measuring
-      # (docs/design/repo-layout.md, "WebAssembly"). The tool is not wired in yet.
-      # - name: wasm-opt
-      #   run: |
-      #     wasm-opt -Oz size-out/nightside-wasm-sender.wasm -o size-out/nightside-wasm-sender.wasm
-      #     wasm-opt -Oz size-out/nightside-wasm-owner.wasm -o size-out/nightside-wasm-owner.wasm
+          set -eu
+          version=$(sed -n 's/^wasm-bindgen = { version = "=\([0-9.]*\)".*/\1/p' Cargo.toml)
+          test -n "$version"
+          cargo install --locked --version "$version" --root target/tools wasm-bindgen-cli
 
       # No version input: the action reads "packageManager" (pnpm@10.32.1)
       # from package.json, so the version lives in one place.
@@ -61,27 +49,17 @@ jobs:
           node-version: 26
           cache: pnpm
 
+      # binaryen (wasm-opt) is a root devDependency.
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Build JS packages
+      # packages/js/scripts/build-wasm.mjs builds both WebAssembly builds
+      # (cargo, wasm-bindgen, wasm-opt -Oz) into packages/js/dist/wasm/,
+      # then TypeScript compiles the entry points.
+      - name: Build
         run: pnpm build
 
-      - name: Print gzip sizes
-        run: |
-          set -eu
-          gz() { gzip -9 -c "$1" | wc -c | tr -d ' '; }
-          printf '%-28s %10s %10s\n' id raw gzip
-          for build in sender owner; do
-            f="size-out/nightside-wasm-$build.wasm"
-            printf '%-28s %10s %10s\n' "nightside-wasm/$build" "$(wc -c < "$f" | tr -d ' ')" "$(gz "$f")"
-          done
-          for entry in index seal open discovery armor; do
-            f="packages/js/dist/$entry.js"
-            if [ "$entry" = index ]; then id="@nightside/js"; else id="@nightside/js/$entry"; fi
-            printf '%-28s %10s %10s\n' "$id" "$(wc -c < "$f" | tr -d ' ')" "$(gz "$f")"
-          done
-
-      # Placeholder: compare each gzip size with its budget in size/budgets.json
-      # and fail when one is over. Every budget is null until 0.1, so nothing
-      # is enforced yet.
+      # Prints raw and gzip sizes and fails only when a non-null budget in
+      # size/budgets.json is exceeded. Every budget is null until 0.1.
+      - name: Measure sizes
+        run: node size/measure.mjs

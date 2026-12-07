@@ -93,6 +93,24 @@ jobs:
         with:
           persist-credentials: false
 
+      # pnpm build compiles both WebAssembly builds of nightside-wasm, and
+      # the @nightside/js tests run the native CLI (cargo build -p
+      # nightside-cli). rustup is preinstalled and honors rust-toolchain.toml.
+      - name: Show toolchain
+        run: rustup show
+
+      # wasm-bindgen-cli at the exact version of the wasm-bindgen pin in the
+      # root Cargo.toml, installed under the git-ignored target/ directory.
+      - name: Install wasm-bindgen-cli
+        run: |
+          set -eu
+          version=$(sed -n 's/^wasm-bindgen = { version = "=\([0-9.]*\)".*/\1/p' Cargo.toml)
+          test -n "$version"
+          cargo install --locked --version "$version" --root target/tools wasm-bindgen-cli
+
+      - name: Build the nightside CLI
+        run: cargo build -p nightside-cli
+
       # No version input: the action reads "packageManager" (pnpm@10.32.1)
       # from package.json, so the version lives in one place.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
