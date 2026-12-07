@@ -12,8 +12,19 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 nightside-core.workspace = true
+zeroize = { workspace = true, optional = true }
+
+# The JavaScript boundary exists only in the WebAssembly build, so native
+# builds (tests, clippy, the rest of the workspace) never compile it.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen.workspace = true
+
+[dev-dependencies]
+# SHA-256 of the documented seed labels of the signed vector recipients
+# (tests only). Already in the tree through nightside-core.
+libcrux-sha2.workspace = true
 
 [features]
 default = []
-sender = ["nightside-core/seal"]
+sender = ["nightside-core/seal", "dep:zeroize"]
 owner = ["sender", "nightside-core/open"]

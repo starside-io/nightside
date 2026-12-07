@@ -975,7 +975,10 @@ dependencies = [
 name = "nightside-wasm"
 version = "0.0.0"
 dependencies = [
+ "libcrux-sha2",
  "nightside-core",
+ "wasm-bindgen",
+ "zeroize",
 ]
 
 [[package]]
