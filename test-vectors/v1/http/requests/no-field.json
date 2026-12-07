@@ -1,0 +1,13 @@
+{
+  "name": "no-field",
+  "base": "inbox",
+  "reason": "Check 1: the request has no Authorization field.",
+  "expect": "RequestAuth",
+  "descriptor": "signed/minimal.cbor",
+  "now": 1796637642,
+  "method": "GET",
+  "target": "/v1/inbox",
+  "body": "",
+  "authorization": [],
+  "owner_note": "The owner key is the one of test-vectors/v1/signed/minimal.cbor: its seeds are owner_ed25519_seed and owner_ml_dsa_87_seed in signed/minimal.json."
+}

@@ -1,10 +1,11 @@
 # Test vectors
 
-Test vectors for Nightside wire version 1, in three sets:
+Test vectors for Nightside wire version 1, in four sets:
 
 - Encoding vectors (`v1/valid/`, `v1/invalid/`): deterministic CBOR (RFC 8949) for the wire format of `spec/schema.md`. Every implementation must match them byte for byte.
 - Sealed vectors (`v1/sealed/`): whole messages sealed and opened as `spec/sealing.md` defines. Every implementation must open them; see below.
 - Signed vectors (`v1/signed/`): descriptors signed by real owner keys as `spec/schema.md`, "Owner key, signature and fingerprint", defines. Every implementation must verify the valid ones, reject the invalid ones and compute the same fingerprint; see below.
+- HTTP carrier vectors (`v1/http/`): the bodies, owner request signatures and drop checks of `spec/carriers/http.md`. Every client and drop must match them; see below.
 
 ## Layout
 
@@ -17,6 +18,7 @@ v1/
   invalid/NAME.cbor  raw bytes that must be rejected
   sealed/            sealed messages, see "Sealed vectors"
   signed/            signed descriptors, see "Signed vectors"
+  http/              HTTP carrier vectors, see "HTTP carrier vectors"
 ```
 
 `object` in `index.json` is one of `descriptor`, `unsigned-descriptor`, `descriptor-to-sign`, `header`, `manifest` or `envelope`. Entries are sorted by name.
@@ -131,3 +133,39 @@ cargo run -p nightside-core --example signed-vectors --features open
 ```
 
 The inputs and seeds are defined in `crates/nightside-core/tests/support/signed.rs`. Running the example twice writes identical files, and `cargo test -p nightside-core --features open` regenerates every file in memory and compares it byte for byte with the one on disk.
+
+## HTTP carrier vectors
+
+### Layout
+
+```
+v1/http/
+  index.json              every vector, in five lists (examples, descriptors, envelopes,
+                          owner_requests, messages), each sorted by name
+  examples/NAME.cbor      the worked examples of spec/carriers/http.md, byte for byte
+  descriptors/NAME.cbor   signed descriptors a drop is configured with
+  envelopes/NAME.cbor     envelopes with one defect each, made from sealed/xwing-one-recipient
+  requests/NAME.json      one owner request each, as a drop receives it
+```
+
+- `examples`: the 13 `error` bodies (H4), the H8 inbox and empty inbox, the H10 ack body and the H7 `request-to-sign`. Each must decode strictly as its `object` and encode back to the same bytes.
+- `descriptors`: signed with the owner key of `signed/minimal.cbor` (seeds in `signed/minimal.json`). `drop` is `start` when a 0.1 drop starts with it, or `refuse` with the reason (H11).
+- `owner_requests`: each JSON holds the descriptor it is checked against (`signed/minimal.cbor`), the drop's clock `now`, the `method`, the request `target` as received, the `body` (hex) and every `Authorization` field value. `expect` is `valid` or `RequestAuth`. A valid one also holds its `request_to_sign`, the `replay_hash` the drop keeps for H7 check 9, its `time`, `nonce` and `ml_dsa_87_rnd`, and the owner seeds: with those, both signatures are reproducible. Each invalid one starts from the valid `base` and has exactly one defect, named in its `reason`, covering every check of H7 "Verifying" but the replay cache, which needs drop state.
+- `messages`: one `POST /v1/messages` each, with the `descriptor` and the `body` as paths under `v1/` (most bodies are existing `sealed/` and `sealed/invalid/` files, used by reference), the one `content_type` value (or `null` for none), the carrier address the request came `via` (or `null` when the drop cannot tell), whether the drop has `room`, and the expected `status` and `code`. An accepted one (204) also gives the `profile` and the `ttl` (H11). Every row of the H6 reject table has at least one vector, except the rate limit (429 `busy`), which is the drop's own policy and not a function of the request.
+
+### What an implementation must do
+
+- A client signs owner requests that a drop verifies: the valid requests must verify against their descriptor at `now`, and signing with the listed seeds, `nonce`, `time` and `ml_dsa_87_rnd` must reproduce the token.
+- A drop must accept every valid owner request, reject every invalid one with 401 `auth`, and answer every message vector with its status and code. For `drop-offers-secret`, which a drop refuses to start with, the expected code is that of the H6 checks alone.
+
+### Provenance
+
+These vectors are produced by nightside-carriers and nightside-core with fixed seeds, from the existing `sealed/` and `signed/` files. The worked examples were also encoded by hand with a standalone script and match the hex in spec/carriers/http.md.
+
+### Regenerating
+
+```
+cargo run -p nightside-carriers --example http-vectors --features drop,client
+```
+
+The inputs and seeds are defined in `crates/nightside-carriers/tests/support/http.rs`. Running the example twice writes identical files, and `cargo test -p nightside-carriers --all-features` regenerates every file in memory and compares it byte for byte with the one on disk.
