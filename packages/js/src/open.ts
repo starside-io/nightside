@@ -1,2 +1,100 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-export {};
+// @nightside/js/open: open an envelope with the owner's keys, through the
+// owner WebAssembly build. The module is fetched and instantiated on the
+// first call, never at import. All checks and all cryptography run in
+// WebAssembly.
+
+import { LayoutReader, LayoutWriter } from "./internal/layout.js";
+import { once, wasmSource } from "./internal/load.js";
+
+/** One of the owner's recipient keys. */
+export interface OwnerKey {
+  /** The recipient's kid, as in the descriptor. */
+  kid: Uint8Array;
+  /** The suite name of this key. */
+  suite: string;
+  /** The 32-byte private key seed of the suite's KEM. */
+  privateKey: Uint8Array;
+}
+
+export interface OpenedPart {
+  /** Manifest `kind`, by name. */
+  kind: string;
+  /** Manifest `name`, if the sender set one. */
+  name?: string;
+  /** Manifest `media`, if the sender set one. */
+  media?: string;
+  /** The verified plaintext. */
+  bytes: Uint8Array;
+}
+
+export interface Opened {
+  /** The envelope id, 32 bytes. */
+  id: Uint8Array;
+  /** Manifest `type`. */
+  type: string;
+  /** Manifest `body`: the number of the part shown as the body, if any. */
+  body?: number;
+  /** Parts 1 to N, in order. */
+  parts: OpenedPart[];
+}
+
+const wasm = once(async () => {
+  const glue = await import("./wasm/owner/nightside_wasm.js");
+  await glue.default({
+    module_or_path: wasmSource(new URL("./wasm/owner/nightside_wasm_bg.wasm", import.meta.url)),
+  });
+  return glue;
+});
+
+/**
+ * Opens an envelope and verifies every part before returning any. Any
+ * failure rejects with one error and returns no plaintext.
+ */
+export async function open(envelope: Uint8Array, keys: ReadonlyArray<OwnerKey>): Promise<Opened> {
+  const glue = await wasm();
+  const w = new LayoutWriter();
+  w.u32(keys.length);
+  for (const key of keys) {
+    w.bytes(key.kid);
+    w.text(key.suite);
+    w.bytes(key.privateKey);
+  }
+  const layout = w.finish();
+  let out: Uint8Array;
+  try {
+    out = glue.open(envelope, layout);
+  } finally {
+    layout.fill(0);
+  }
+  const parts: OpenedPart[] = [];
+  try {
+    const r = new LayoutReader(out);
+    const id = r.raw(32).slice();
+    const type = r.text();
+    const body = r.u32();
+    const count = r.u32();
+    for (let i = 0; i < count; i++) {
+      const kind = r.text();
+      const name = r.optText();
+      const media = r.optText();
+      const part: OpenedPart = { kind, bytes: r.bytes().slice() };
+      if (name !== undefined) {
+        part.name = name;
+      }
+      if (media !== undefined) {
+        part.media = media;
+      }
+      parts.push(part);
+    }
+    r.finish();
+    return body === 0 ? { id, type, parts } : { id, type, body, parts };
+  } catch (e) {
+    for (const part of parts) {
+      part.bytes.fill(0);
+    }
+    throw e;
+  } finally {
+    out.fill(0);
+  }
+}

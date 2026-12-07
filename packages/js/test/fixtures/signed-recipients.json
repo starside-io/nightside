@@ -1,0 +1,47 @@
+{
+  "note": "Private keys of the recipients of test-vectors/v1/signed, derived as each sidecar's recipient_note documents: generate_key_pair(suite, SHA-256(\"nightside signed vector recipient NAME KID SUITE\")), kid in hex, suite by name. Checked by crates/nightside-wasm (fixture_matches_the_signed_vectors). Test keys only.",
+  "keys": [
+    {
+      "descriptor": "all-fields",
+      "kid": "6465736b",
+      "suite": "mlkem1024-p384",
+      "private_key": "81c22ac45b5532041c708c9a791493747a24a464ee701440c6a37ddefe9fbd14"
+    },
+    {
+      "descriptor": "all-fields",
+      "kid": "6465736b",
+      "suite": "xwing",
+      "private_key": "6fa9b38a26a608147a86e6f8bc34a792c22f87ca2f7712d802b2e19825061d9d"
+    },
+    {
+      "descriptor": "minimal",
+      "kid": "6b31",
+      "suite": "xwing",
+      "private_key": "789372a980215d3e16e941b93e34175a7dee81a36fe6d2d63266e2f676c84b7f"
+    },
+    {
+      "descriptor": "several-recipients",
+      "kid": "6b31",
+      "suite": "mlkem1024-p384",
+      "private_key": "e1cf414e54f0140b91e6b17a7eed8334af70566da7d93b042a6aba98979e3fcf"
+    },
+    {
+      "descriptor": "several-recipients",
+      "kid": "6b32",
+      "suite": "xwing",
+      "private_key": "88acab80e428244ff15746f6a9f871b49791aaa18f4b87d6024a77ece421faee"
+    },
+    {
+      "descriptor": "several-recipients",
+      "kid": "6b33",
+      "suite": "mlkem1024-p384",
+      "private_key": "cb13de3cd116835dfb2394dfde66e2bf5c459136a825fecc4be4a484f00f8aed"
+    },
+    {
+      "descriptor": "several-recipients",
+      "kid": "6b33",
+      "suite": "xwing",
+      "private_key": "4eb9141e4dcca4ec623a366a092ac3b9c356ced51c80c1fbb55b7cfc0c0613a8"
+    }
+  ]
+}

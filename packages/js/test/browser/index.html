@@ -1,0 +1,63 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
+<meta charset="utf-8" />
+<title>running</title>
+<pre id="out">running</pre>
+<script type="module">
+  // Browser smoke test for @nightside/js, served by serve.mjs. Uses the
+  // browser's own fetch, instantiateStreaming, File and crypto.
+  import { readDescriptor, seal } from "../../dist/seal.js";
+
+  const out = document.getElementById("out");
+  const lines = [];
+  const check = (ok, what) => {
+    lines.push(`${ok ? "ok" : "FAILED"} ${what}`);
+    if (!ok) throw new Error(what);
+  };
+  const bytes = async (path) => new Uint8Array(await (await fetch(path)).arrayBuffer());
+  const hex = (text) => new Uint8Array(text.match(/../g).map((b) => Number.parseInt(b, 16)));
+  const loaded = () => performance.getEntriesByType("resource").map((e) => e.name);
+
+  try {
+    const drop = await readDescriptor(await bytes("/test-vectors/v1/signed/minimal.cbor"));
+    const sidecar = await (await fetch("/test-vectors/v1/signed/minimal.json")).json();
+    check(drop.fingerprint === sidecar.fingerprint_base32, "readDescriptor fingerprint");
+    const big = new Uint8Array(1_048_577).map((_, i) => i % 251);
+    const sealed = await seal(drop, {
+      message: "from a browser",
+      files: [new File([big], "big.bin")],
+    });
+    check(sealed.id.length === 32, "seal returns a 32-byte id");
+    check(loaded().some((u) => u.endsWith("/wasm/sender/nightside_wasm_bg.wasm")), "sender wasm loaded");
+    check(!loaded().some((u) => u.includes("/wasm/owner/")), "owner wasm not loaded by seal");
+
+    const { open } = await import("../../dist/open.js");
+    const fixture = await (await fetch("../fixtures/signed-recipients.json")).json();
+    const key = fixture.keys.find((k) => k.descriptor === "minimal");
+    const opened = await open(sealed.envelope, [
+      { kid: hex(key.kid), suite: key.suite, privateKey: hex(key.private_key) },
+    ]);
+    check(new TextDecoder().decode(opened.parts[0].bytes) === "from a browser", "open message");
+    check(opened.parts[1].name === "big.bin", "open file name");
+    check(opened.parts[1].bytes.every((b, i) => b === i % 251), "open file bytes");
+
+    const vector = await (await fetch("/test-vectors/v1/sealed/xwing-large-part.json")).json();
+    const r = vector.recipients[0];
+    const large = await open(await bytes("/test-vectors/v1/sealed/xwing-large-part.cbor"), [
+      { kid: hex(r.kid), suite: vector.suite, privateKey: hex(r.private_key) },
+    ]);
+    check(large.parts[0].bytes.length === vector.parts[0].size, "open sealed/xwing-large-part");
+    let rejected = false;
+    try {
+      await seal(drop, { type: "nope/v1" });
+    } catch (e) {
+      rejected = e instanceof Error && /does not accept type/.test(e.message);
+    }
+    check(rejected, "seal rejects an unlisted type");
+    document.title = "PASS";
+  } catch (e) {
+    lines.push(`error: ${e instanceof Error ? e.message : e}`);
+    document.title = "FAIL";
+  }
+  out.textContent = lines.join("\n");
+</script>
