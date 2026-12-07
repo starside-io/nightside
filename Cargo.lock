@@ -687,6 +687,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "libcrux-ed25519"
+version = "0.0.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "717c0581e0ac46a8e1f60c38373990c3157deed0c5c9870295bf97252d98a841"
+dependencies = [
+ "libcrux-hacl-rs",
+ "libcrux-macros",
+ "libcrux-sha2",
+]
+
+[[package]]
 name = "libcrux-hacl-rs"
 version = "0.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -762,6 +773,21 @@ checksum = "2afdd4da30d6e23f76bd6f3ad61be5c773720349eef3e791f8b79cfea3fe1436"
 dependencies = [
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "libcrux-ml-dsa"
+version = "0.0.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd80cac96e7f4a231afcb3369332c3f0718dfba76cf03312506f4388c9de91fa"
+dependencies = [
+ "core-models",
+ "hax-lib 0.4.2",
+ "libcrux-intrinsics",
+ "libcrux-macros",
+ "libcrux-platform",
+ "libcrux-secrets",
+ "libcrux-sha3",
 ]
 
 [[package]]
@@ -904,6 +930,11 @@ version = "0.0.0"
 [[package]]
 name = "nightside-cli"
 version = "0.0.0"
+dependencies = [
+ "getrandom",
+ "nightside-core",
+ "zeroize",
+]
 
 [[package]]
 name = "nightside-core"
@@ -913,7 +944,9 @@ dependencies = [
  "hpke-rs-crypto",
  "hpke-rs-libcrux",
  "libcrux-chacha20poly1305",
+ "libcrux-ed25519",
  "libcrux-hkdf",
+ "libcrux-ml-dsa",
  "libcrux-secrets",
  "libcrux-sha2",
  "zeroize",

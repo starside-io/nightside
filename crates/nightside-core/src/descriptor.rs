@@ -2,7 +2,12 @@
 //! The descriptor, from the "Descriptor" section of the wire schema, and
 //! its signed bytes, from "Owner key, signature and fingerprint", "Shape".
 //!
-//! This module only encodes and decodes. It signs and verifies nothing.
+//! This module encodes and decodes; decoding checks no signature and no
+//! key length. Signing (`UnsignedDescriptor::sign`, under `open`),
+//! verifying (`Descriptor::verify`) and the owner fingerprint
+//! (`Descriptor::fingerprint`), both under `seal` or `open`, are thin
+//! calls into `crate::owner_key`, `crate::signature` and
+//! `crate::fingerprint`.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -26,12 +31,16 @@ pub const LAUNCH_SIG_ALGS: [SigAlg; 2] = [SigAlg::Ed25519, SigAlg::MlDsa87];
 
 /// `owner-key = { + sig-alg => bstr }`: one public key per algorithm.
 ///
-/// Key lengths are not checked here; Phase 3 parses them.
+/// Decoding does not check key lengths. `Descriptor::verify` and
+/// `Fingerprint::of` (under `seal` or `open`) do: 32 bytes for -19 and
+/// 2,592 bytes for -50.
 pub type OwnerKey = IdMap<SigAlg, Vec<u8>>;
 
 /// `owner-sig = { + sig-alg => bstr }`: one signature per algorithm.
 ///
-/// Signature lengths are not checked here; Phase 3 parses them.
+/// Decoding does not check signature lengths. `Descriptor::verify`
+/// (under `seal` or `open`) does: 64 bytes for -19 and 4,627 bytes for
+/// -50.
 pub type OwnerSig = IdMap<SigAlg, Vec<u8>>;
 
 /// `profiles = { + profile-id => profile-rules }`.
@@ -361,6 +370,33 @@ impl UnsignedDescriptor {
         self.body().signing_bytes()
     }
 
+    /// Signs this descriptor with the owner private key: pure Ed25519 and
+    /// pure ML-DSA-87 with an empty context, both over
+    /// [`UnsignedDescriptor::signing_bytes`]. `entropy` gives the ML-DSA-87
+    /// hedged randomness `rnd`; the same inputs and entropy give the same
+    /// signatures.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::OwnerKeyMismatch`] if `owner` is not the public key of
+    ///   `private`.
+    /// - Any error [`UnsignedDescriptor::signing_bytes`] returns.
+    /// - [`Error::CryptoLibrary`] if the generator refuses its seed or a
+    ///   library call fails.
+    #[cfg(feature = "open")]
+    pub fn sign(
+        self,
+        private: &crate::owner_key::OwnerPrivateKey,
+        entropy: crate::secret::Entropy,
+    ) -> Result<Descriptor, Error> {
+        if self.owner != private.public_key() {
+            return Err(Error::OwnerKeyMismatch);
+        }
+        let message = self.signing_bytes()?;
+        let sig = private.sign(&message, entropy)?;
+        Ok(self.with_sig(sig))
+    }
+
     /// Attaches the owner signatures, making a full descriptor. The
     /// signatures are not verified.
     pub fn with_sig(self, sig: OwnerSig) -> Descriptor {
@@ -435,6 +471,34 @@ impl Descriptor {
     /// part is validated, since `sig` is not in these bytes.
     pub fn signing_bytes(&self) -> Result<Vec<u8>, Error> {
         self.body().signing_bytes()
+    }
+
+    /// Verifies the owner signatures (spec/schema.md, "Shape"): `owner`
+    /// holds exactly -19 and -50 with 32- and 2,592-byte keys, `sig` holds
+    /// exactly the same algorithms with 64- and 4,627-byte signatures, and
+    /// both signatures verify over [`Descriptor::signing_bytes`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::AlgorithmSet`] or [`Error::InvalidLength`] for the
+    /// structural checks, any error [`Descriptor::signing_bytes`] returns,
+    /// and [`Error::SignatureInvalid`] if either signature does not verify.
+    #[cfg(any(feature = "seal", feature = "open"))]
+    pub fn verify(&self) -> Result<(), Error> {
+        crate::signature::parse_owner_key(&self.owner)?;
+        let message = self.signing_bytes()?;
+        crate::signature::verify(&self.owner, &self.sig, &message)
+    }
+
+    /// The owner fingerprint of this descriptor's `owner`. Does not verify
+    /// the signatures.
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::Fingerprint::of`].
+    #[cfg(any(feature = "seal", feature = "open"))]
+    pub fn fingerprint(&self) -> Result<crate::fingerprint::Fingerprint, Error> {
+        crate::fingerprint::Fingerprint::of(&self.owner)
     }
 
     /// A copy of this descriptor without key 10.

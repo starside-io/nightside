@@ -12,7 +12,9 @@ hpke-rs = { workspace = true, optional = true }
 hpke-rs-crypto = { workspace = true, optional = true }
 hpke-rs-libcrux = { workspace = true, optional = true }
 libcrux-chacha20poly1305 = { workspace = true, optional = true }
+libcrux-ed25519 = { workspace = true, optional = true }
 libcrux-hkdf = { workspace = true, optional = true }
+libcrux-ml-dsa = { workspace = true, optional = true }
 libcrux-secrets = { workspace = true, optional = true }
 libcrux-sha2 = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
@@ -24,7 +26,9 @@ seal = [
     "dep:hpke-rs-crypto",
     "dep:hpke-rs-libcrux",
     "dep:libcrux-chacha20poly1305",
+    "dep:libcrux-ed25519",
     "dep:libcrux-hkdf",
+    "dep:libcrux-ml-dsa",
     "dep:libcrux-secrets",
     "dep:libcrux-sha2",
     "dep:zeroize",
@@ -34,7 +38,9 @@ open = [
     "dep:hpke-rs-crypto",
     "dep:hpke-rs-libcrux",
     "dep:libcrux-chacha20poly1305",
+    "dep:libcrux-ed25519",
     "dep:libcrux-hkdf",
+    "dep:libcrux-ml-dsa",
     "dep:libcrux-secrets",
     "dep:libcrux-sha2",
     "dep:zeroize",
@@ -54,3 +60,7 @@ std = [
 [[example]]
 name = "sealed-vectors"
 required-features = ["seal", "open", "hazmat"]
+
+[[example]]
+name = "signed-vectors"
+required-features = ["open"]

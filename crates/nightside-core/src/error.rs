@@ -79,6 +79,17 @@ pub enum Error {
     /// (-19 and -50), or its `sig` does not hold exactly the algorithms of
     /// `owner`.
     AlgorithmSet,
+    /// An owner signature on the descriptor does not verify (spec/schema.md,
+    /// "Owner key, signature and fingerprint"). Deliberately one variant
+    /// for either algorithm.
+    SignatureInvalid,
+    /// The descriptor's `owner` is not the public key of the owner private
+    /// key asked to sign it.
+    OwnerKeyMismatch,
+    /// Text that is not lowercase unpadded base32 in canonical form: a
+    /// character outside the alphabet (uppercase and `=` included), a
+    /// length no byte string encodes to, or non-zero unused trailing bits.
+    InvalidBase32,
     /// Two wraps in a header, or two recipients in a descriptor, share a
     /// `kid` (spec/sealing.md, S13).
     DuplicateKid,
@@ -152,6 +163,9 @@ impl fmt::Display for Error {
             Self::Empty => "empty list where one or more entries are required",
             Self::InvalidLength => "byte string length outside its schema size",
             Self::AlgorithmSet => "owner key or signature algorithms do not match",
+            Self::SignatureInvalid => "owner signature does not verify",
+            Self::OwnerKeyMismatch => "owner key does not match the private key",
+            Self::InvalidBase32 => "invalid base32 text",
             Self::DuplicateKid => "duplicate kid",
             Self::ChunkLength => "chunk length not allowed",
             Self::OpenFailed => "open failed",

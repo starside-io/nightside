@@ -26,10 +26,16 @@ hpke-rs = { version = "=0.8.1", default-features = false, features = ["draft-iet
 hpke-rs-crypto = { version = "=0.8.0", default-features = false }
 hpke-rs-libcrux = { version = "=0.8.1", default-features = false, features = ["draft-ietf-hpke-pq"] }
 libcrux-chacha20poly1305 = { version = "=0.0.11", default-features = false }
+libcrux-ed25519 = { version = "=0.0.11", default-features = false }
 libcrux-hkdf = { version = "=0.0.10", default-features = false }
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa87"] }
 libcrux-secrets = { version = "=0.0.8", default-features = false }
 libcrux-sha2 = { version = "=0.0.10", default-features = false }
 zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
+
+# OS entropy for the CLI only. The core never reads a system RNG
+# (spec/sealing.md S10), so this stays out of the core and wasm trees.
+getrandom = { version = "=0.4.3", default-features = false }
 
 [profile.release]
 opt-level = "z"

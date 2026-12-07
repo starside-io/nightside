@@ -13,11 +13,14 @@
 //!
 //! - `seal`: whole-message sealing (`sealing::seal`, spec/sealing.md
 //!   S7) and the primitives it uses: the envelope id, part keys, sealing
-//!   one chunk, and wrapping a content key for one recipient (HPKE).
+//!   one chunk, and wrapping a content key for one recipient (HPKE). Also
+//!   verifying the owner signatures on a descriptor and its owner
+//!   fingerprint, since a sender checks a descriptor before sealing to it.
 //! - `open`: whole-message opening in two stages (`opening::open` and
 //!   `opening::Opened::open_part`, S8), recipient key pairs, and the
 //!   primitives it uses: the envelope id, part keys, opening one chunk,
-//!   and unwrapping a content key.
+//!   and unwrapping a content key. Also owner key generation, signing a
+//!   descriptor, and everything `seal` offers for descriptors.
 //! - `archive-suites`: reserved for the reserved suites (FrodoKEM, HQC).
 //!   It currently enables no code.
 //! - `hazmat`: exports secret key material as bytes (`as_bytes` on the
@@ -89,6 +92,8 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
+#[cfg(any(feature = "seal", feature = "open"))]
+mod base32;
 pub mod cbor;
 pub mod chunk;
 pub mod descriptor;
@@ -96,11 +101,15 @@ pub mod envelope;
 #[cfg(any(feature = "seal", feature = "open"))]
 pub mod envelope_id;
 pub mod error;
+#[cfg(any(feature = "seal", feature = "open"))]
+pub mod fingerprint;
 pub mod header;
 pub mod ids;
 pub mod manifest;
 #[cfg(feature = "open")]
 pub mod opening;
+#[cfg(feature = "open")]
+pub mod owner_key;
 pub mod padme;
 #[cfg(any(feature = "seal", feature = "open"))]
 pub mod part_key;
@@ -110,6 +119,8 @@ pub mod recipient_key;
 pub mod sealing;
 #[cfg(any(feature = "seal", feature = "open"))]
 pub mod secret;
+#[cfg(any(feature = "seal", feature = "open"))]
+pub mod signature;
 pub mod types;
 #[cfg(any(feature = "seal", feature = "open"))]
 pub mod wrap;
@@ -133,6 +144,8 @@ pub use envelope::{Chunk, Envelope, PartChunks};
 #[cfg(any(feature = "seal", feature = "open"))]
 pub use envelope_id::EnvelopeId;
 pub use error::Error;
+#[cfg(any(feature = "seal", feature = "open"))]
+pub use fingerprint::{FINGERPRINT_LEN, FINGERPRINT_TEXT_LEN, Fingerprint};
 pub use header::{Gate, Header, Wrap};
 pub use ids::{
     CarrierKind, GateKind, PartKind, ProfileId, RESERVED_SUITE_NAMES, SealingMode, SigAlg, SuiteId,
@@ -141,6 +154,8 @@ pub use ids::{
 pub use manifest::{Manifest, PartEntry, PartNo};
 #[cfg(feature = "open")]
 pub use opening::{Opened, RecipientKey, open};
+#[cfg(feature = "open")]
+pub use owner_key::{OWNER_SEED_LEN, OwnerKeyPair, OwnerPrivateKey, generate_owner_keys};
 pub use padme::padme;
 #[cfg(any(feature = "seal", feature = "open"))]
 pub use part_key::{PART_INFO, PartKey, Prk};
@@ -150,6 +165,11 @@ pub use recipient_key::{KeyPair, PrivateKey, generate_key_pair};
 pub use sealing::{Message, MessagePart, RecipientPublicKey, Sealed, seal};
 #[cfg(any(feature = "seal", feature = "open"))]
 pub use secret::{ContentKey, Entropy};
+#[cfg(any(feature = "seal", feature = "open"))]
+pub use signature::{
+    ED25519_PUBLIC_KEY_LEN, ED25519_SIGNATURE_LEN, ML_DSA_87_PUBLIC_KEY_LEN,
+    ML_DSA_87_SIGNATURE_LEN,
+};
 pub use types::{HpkePublic, IdMap, KID_MAX_LEN, KID_MIN_LEN, Kid, Sha256};
 #[cfg(feature = "open")]
 pub use wrap::unwrap_content_key;
