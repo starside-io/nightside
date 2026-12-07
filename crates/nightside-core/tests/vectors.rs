@@ -273,11 +273,19 @@ fn dir_entries(path: PathBuf) -> BTreeSet<String> {
 #[test]
 fn table_matches_tree() {
     let dir = vectors_dir();
-    // sealed/ holds the sealed vectors, checked by tests/sealed_vectors.rs.
-    let top: BTreeSet<String> = ["generate.py", "index.json", "invalid", "sealed", "valid"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    // sealed/ holds the sealed vectors, checked by tests/sealed_vectors.rs,
+    // and signed/ the signed descriptors, checked by tests/signed_vectors.rs.
+    let top: BTreeSet<String> = [
+        "generate.py",
+        "index.json",
+        "invalid",
+        "sealed",
+        "signed",
+        "valid",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
     assert_eq!(dir_entries(dir.clone()), top);
 
     let valid: BTreeSet<String> = VALID

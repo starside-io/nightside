@@ -1,0 +1,21 @@
+{
+  "valid": [
+    {"name": "all-fields", "file": "all-fields.cbor", "expect": "valid", "description": "Every optional field: carriers of all four kinds, one with max, profile rules with ttl and archive, and form. One recipient with keys for both suites."},
+    {"name": "minimal", "file": "minimal.cbor", "expect": "valid", "description": "Only required fields: one suite (xwing), one recipient, one http carrier, one message type, one profile with no rules."},
+    {"name": "several-recipients", "file": "several-recipients.cbor", "expect": "valid", "description": "Three recipients across both suites: one mlkem1024-p384 only, one xwing only, one with both."}
+  ],
+  "invalid": [
+    {"name": "body-byte-changed", "file": "invalid/body-byte-changed.cbor", "base": "minimal", "expect": "SignatureInvalid", "reason": "One byte of the signed body changed after signing: the message type tip/v1 became tip/v2."},
+    {"name": "ed25519-key-swapped", "file": "invalid/ed25519-key-swapped.cbor", "base": "minimal", "expect": "SignatureInvalid", "reason": "The Ed25519 key in owner replaced with another valid Ed25519 key; the signatures are unchanged."},
+    {"name": "ed25519-sig-bit-flipped", "file": "invalid/ed25519-sig-bit-flipped.cbor", "base": "minimal", "expect": "SignatureInvalid", "reason": "The lowest bit of the first byte of the Ed25519 signature flipped."},
+    {"name": "ed25519-sig-truncated", "file": "invalid/ed25519-sig-truncated.cbor", "base": "minimal", "expect": "InvalidLength", "reason": "The Ed25519 signature truncated to 63 bytes."},
+    {"name": "ml-dsa-87-context-string", "file": "invalid/ml-dsa-87-context-string.cbor", "base": "minimal", "expect": "SignatureInvalid", "reason": "The ML-DSA-87 signature made with the context string \"nightside descriptor\" instead of the empty context."},
+    {"name": "ml-dsa-87-key-swapped", "file": "invalid/ml-dsa-87-key-swapped.cbor", "base": "minimal", "expect": "SignatureInvalid", "reason": "The ML-DSA-87 key in owner replaced with another valid ML-DSA-87 key; the signatures are unchanged."},
+    {"name": "ml-dsa-87-sig-bit-flipped", "file": "invalid/ml-dsa-87-sig-bit-flipped.cbor", "base": "minimal", "expect": "SignatureInvalid", "reason": "The lowest bit of the first byte of the ML-DSA-87 signature flipped."},
+    {"name": "ml-dsa-87-sig-wrong-length", "file": "invalid/ml-dsa-87-sig-wrong-length.cbor", "base": "minimal", "expect": "InvalidLength", "reason": "The ML-DSA-87 signature truncated to 4,626 bytes."},
+    {"name": "owner-only-ed25519", "file": "invalid/owner-only-ed25519.cbor", "base": "minimal", "expect": "AlgorithmSet", "reason": "owner holds only -19 (sig holds only -19 too, a valid Ed25519 signature over the changed body). The decoder already rejects it."},
+    {"name": "sig-missing-ed25519", "file": "invalid/sig-missing-ed25519.cbor", "base": "minimal", "expect": "AlgorithmSet", "reason": "sig holds only -50. The decoder already rejects it."},
+    {"name": "sig-missing-ml-dsa-87", "file": "invalid/sig-missing-ml-dsa-87.cbor", "base": "minimal", "expect": "AlgorithmSet", "reason": "sig holds only -19. The decoder already rejects it."},
+    {"name": "signed-without-context", "file": "invalid/signed-without-context.cbor", "base": "minimal", "expect": "SignatureInvalid", "reason": "Both signatures made over the unsigned descriptor bytes alone, without the [\"nightside descriptor\", ...] wrapper."}
+  ]
+}

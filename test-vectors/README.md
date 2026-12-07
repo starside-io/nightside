@@ -1,9 +1,10 @@
 # Test vectors
 
-Test vectors for Nightside wire version 1, in two sets:
+Test vectors for Nightside wire version 1, in three sets:
 
 - Encoding vectors (`v1/valid/`, `v1/invalid/`): deterministic CBOR (RFC 8949) for the wire format of `spec/schema.md`. Every implementation must match them byte for byte.
 - Sealed vectors (`v1/sealed/`): whole messages sealed and opened as `spec/sealing.md` defines. Every implementation must open them; see below.
+- Signed vectors (`v1/signed/`): descriptors signed by real owner keys as `spec/schema.md`, "Owner key, signature and fingerprint", defines. Every implementation must verify the valid ones, reject the invalid ones and compute the same fingerprint; see below.
 
 ## Layout
 
@@ -15,6 +16,7 @@ v1/
   valid/NAME.diag    the same value in CBOR diagnostic notation, for humans
   invalid/NAME.cbor  raw bytes that must be rejected
   sealed/            sealed messages, see "Sealed vectors"
+  signed/            signed descriptors, see "Signed vectors"
 ```
 
 `object` in `index.json` is one of `descriptor`, `unsigned-descriptor`, `descriptor-to-sign`, `header`, `manifest` or `envelope`. Entries are sorted by name.
@@ -34,7 +36,7 @@ The generator uses the Python 3 standard library only and encodes CBOR by hand, 
 
 ## Scope
 
-The encoding vectors cover encoding only. Every key, signature, encapsulated key, wrapped key, hash and ciphertext byte in them is a placeholder, not real key material. The sealed vectors below are real cryptography.
+The encoding vectors cover encoding only. Every key, signature, encapsulated key, wrapped key, hash and ciphertext byte in them is a placeholder, not real key material. The sealed and signed vectors below are real cryptography.
 
 ## Sealed vectors
 
@@ -85,3 +87,47 @@ cargo run -p nightside-core --example sealed-vectors --features seal,open,hazmat
 The `hazmat` feature is needed because the JSON carries the content key, the PRK and the part keys.
 
 The inputs, keys and seeds are defined in `crates/nightside-core/tests/support/sealed.rs`. Running the example twice writes identical files, and `cargo test -p nightside-core --all-features` regenerates every file in memory and compares it byte for byte with the one on disk.
+
+## Signed vectors
+
+### Layout
+
+```
+v1/signed/
+  index.json            every signed vector: name, file, expect, and a description (valid)
+                        or a base and reason (invalid). Sorted by name.
+  NAME.cbor             a full descriptor (spec/schema.md, "Descriptor"), signed
+  NAME.json             what is needed to check the signature and the fingerprint
+  invalid/NAME.cbor     a descriptor that verification must reject
+```
+
+`expect` in `index.json` is `valid`, or for an invalid vector the nightside-core error it fails with: `SignatureInvalid` (a signature does not verify), `InvalidLength` (a signature of the wrong length) or `AlgorithmSet` (`owner` or `sig` does not hold exactly -19 and -50).
+
+`NAME.json` of a valid vector holds, as lowercase hex unless noted:
+
+- `fingerprint` (32 bytes) and `fingerprint_base32` (its 52-character text form): SHA-256 of `owner_key_cbor`, the deterministic CBOR of the `owner` map exactly as it sits inside the descriptor.
+- `signing_bytes`: the deterministic CBOR of `["nightside descriptor", unsigned-descriptor]`, the bytes both signatures cover.
+- `owner_ed25519_seed` (the 32-byte RFC 8032 private key) and `owner_ml_dsa_87_seed` (the 32-byte FIPS 204 seed `xi`), and `ml_dsa_87_rnd`, the 32-byte hedged randomness of the ML-DSA-87 signature. Ed25519 is deterministic, so these three reproduce both signatures exactly.
+- `owner_entropy` and `sign_entropy`: informative only, the entropy nightside-core seeded its generator with to derive the two seeds and `rnd` (see "Sealed vectors" for why this is not part of the protocol).
+
+The recipient public keys are real keys generated from fixed seeds; they play no part in the signature beyond being signed bytes.
+
+Each invalid vector starts from `minimal` and has exactly one defect, named in its `reason`: a flipped bit in either signature, a changed body byte, either owner key swapped for another valid key, a signature over the unsigned descriptor without the context wrapper, an ML-DSA-87 signature made with a non-empty context, a signature of the wrong length, or a missing algorithm in `owner` or `sig`. The three missing-algorithm vectors (`owner-only-ed25519`, `sig-missing-ed25519`, `sig-missing-ml-dsa-87`) are already rejected by a strict decoder, since the schema requires exactly -19 and -50 in both maps; the others decode and fail only at verification.
+
+### What an implementation must do
+
+- Valid: decode the descriptor, re-encode it to the identical bytes, verify both signatures (pure Ed25519 and pure ML-DSA-87 with an empty context) over the signed bytes, and compute the fingerprint and its base32 form given in the JSON.
+- Invalid: decoding and verifying must fail.
+- Signing from the listed seeds and `rnd` must reproduce the signatures byte for byte.
+
+### Provenance
+
+These vectors are produced by nightside-core with fixed seeds. Its Ed25519 is checked against RFC 8032 section 7.1 (TEST 1 to 3), its ML-DSA-87 against NIST ACVP vectors for FIPS 204 (key generation, pure external signing both hedged and deterministic with an empty context, and a failing verification), and its base32 against RFC 4648 section 10.
+
+### Regenerating
+
+```
+cargo run -p nightside-core --example signed-vectors --features open
+```
+
+The inputs and seeds are defined in `crates/nightside-core/tests/support/signed.rs`. Running the example twice writes identical files, and `cargo test -p nightside-core --features open` regenerates every file in memory and compares it byte for byte with the one on disk.
