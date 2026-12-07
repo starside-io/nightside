@@ -130,6 +130,15 @@ pub enum Error {
     /// The SHA-256 of a part's unpadded plaintext differs from the
     /// manifest's `sha256` (S8 step 6).
     PartHash,
+    /// Owner request authentication failed (spec/carriers/http.md, H7,
+    /// "Verifying"). Deliberately one variant for every check, so a
+    /// failure says nothing about which check failed.
+    RequestAuth,
+    /// Text that is not base64url without padding in canonical form
+    /// (RFC 4648 section 5): a character outside the URL-safe alphabet
+    /// (`+`, `/` and `=` included), a length no byte string encodes to, or
+    /// non-zero unused trailing bits.
+    InvalidBase64,
 }
 
 impl fmt::Display for Error {
@@ -178,6 +187,8 @@ impl fmt::Display for Error {
             Self::ChunkCount => "chunk count does not match the padded size",
             Self::Padding => "non-zero padding byte",
             Self::PartHash => "part SHA-256 mismatch",
+            Self::RequestAuth => "owner request authentication failed",
+            Self::InvalidBase64 => "invalid base64url text",
         })
     }
 }

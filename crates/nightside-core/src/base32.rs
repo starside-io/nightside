@@ -16,12 +16,12 @@ use crate::error::Error;
 const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 
 /// The length of the unpadded encoding of `len` bytes.
-pub(crate) const fn encoded_len(len: usize) -> usize {
+pub const fn encoded_len(len: usize) -> usize {
     (len * 8).div_ceil(5)
 }
 
 /// Lowercase base32 of `bytes`, without padding.
-pub(crate) fn encode(bytes: &[u8]) -> String {
+pub fn encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(encoded_len(bytes.len()));
     let mut buffer: u16 = 0;
     let mut bits: u32 = 0;
@@ -59,7 +59,7 @@ fn value(c: u8) -> Result<u16, Error> {
 /// alphabet (uppercase and `=` included), a length that no byte string
 /// encodes to (1, 3 or 6 characters past a multiple of 8), or non-zero
 /// unused trailing bits.
-pub(crate) fn decode(text: &str) -> Result<Vec<u8>, Error> {
+pub fn decode(text: &str) -> Result<Vec<u8>, Error> {
     if matches!(text.len() % 8, 1 | 3 | 6) {
         return Err(Error::InvalidBase32);
     }

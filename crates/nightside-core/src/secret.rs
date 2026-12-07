@@ -27,8 +27,10 @@ pub const SECRET_LEN: usize = 32;
 /// (`crate::recipient_key::generate_key_pair`, under `open`), generating
 /// an owner key pair (`crate::owner_key::generate_owner_keys`, under
 /// `open`: the Ed25519 seed, then the ML-DSA-87 seed, two 32-byte draws),
-/// and signing a descriptor (`crate::UnsignedDescriptor::sign`, under
-/// `open`: one 32-byte draw for the ML-DSA-87 `rnd`). The crate
+/// signing a descriptor (`crate::UnsignedDescriptor::sign`, under
+/// `open`: one 32-byte draw for the ML-DSA-87 `rnd`), and signing an
+/// owner request (`crate::owner_request::sign_owner_request`, under
+/// `open`: the 16-byte nonce, then the 32-byte ML-DSA-87 `rnd`). The crate
 /// seeds exactly one generator per operation, the HMAC-DRBG (HMAC-SHA-256, SP 800-90A) that `hpke-rs-libcrux`
 /// provides, `HpkeLibcruxPrng::try_from_seed`, with these 32 bytes and
 /// draws everything that operation needs from it. For a whole message the

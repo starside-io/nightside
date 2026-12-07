@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 //! The envelope id of spec/sealing.md S3: SHA-256 of the header bytes.
 
+use alloc::string::String;
+
+use crate::base32;
 use crate::error::Error;
 
 /// The length of an envelope id, in bytes.
 pub const ENVELOPE_ID_LEN: usize = 32;
+
+/// The length of an envelope id's text form, in characters.
+pub const ENVELOPE_ID_TEXT_LEN: usize = base32::encoded_len(ENVELOPE_ID_LEN);
 
 /// The envelope id: SHA-256 (FIPS 180-4) over the deterministic CBOR bytes
 /// of a header (spec/sealing.md S3; spec/schema.md, "Envelope id").
@@ -30,6 +36,31 @@ impl EnvelopeId {
     /// The 32 id bytes.
     pub const fn as_bytes(&self) -> &[u8; ENVELOPE_ID_LEN] {
         &self.0
+    }
+
+    /// The text form of spec/carriers/http.md H3: lowercase base32
+    /// without padding, [`ENVELOPE_ID_TEXT_LEN`] (52) characters, the same
+    /// form as the owner fingerprint.
+    pub fn to_base32(&self) -> String {
+        base32::encode(&self.0)
+    }
+
+    /// Parses the text form strictly. Uppercase or padded forms are not
+    /// the same id (H3).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidLength`] unless `text` is 52 characters, and
+    /// [`Error::InvalidBase32`] for uppercase, padding, any other character
+    /// outside the alphabet, or non-zero unused trailing bits.
+    pub fn from_base32(text: &str) -> Result<Self, Error> {
+        if text.len() != ENVELOPE_ID_TEXT_LEN {
+            return Err(Error::InvalidLength);
+        }
+        let bytes = base32::decode(text)?;
+        <[u8; ENVELOPE_ID_LEN]>::try_from(bytes.as_slice())
+            .map(Self)
+            .map_err(|_| Error::InvalidLength)
     }
 }
 
@@ -73,6 +104,33 @@ mod tests {
             EnvelopeId::from_header_bytes(b"").unwrap().0.to_vec(),
             hex("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
         );
+    }
+
+    /// spec/carriers/http.md H9: the id of xwing-one-recipient and its
+    /// 52-character text form.
+    #[test]
+    fn text_form() {
+        let id = EnvelopeId(
+            hex("2c60b69aac845481d16d59bf3a8ab8562a18f864d190dc1e52627374f06ebba5")
+                .try_into()
+                .unwrap(),
+        );
+        let text = "frqlngvmqrkidulnlg7tvcvykyvbr6de2ginyhssmjzxj4doxosq";
+        assert_eq!(id.to_base32(), text);
+        assert_eq!(EnvelopeId::from_base32(text), Ok(id));
+        assert_eq!(ENVELOPE_ID_TEXT_LEN, 52);
+        let upper = text.to_ascii_uppercase();
+        assert_eq!(EnvelopeId::from_base32(&upper), Err(Error::InvalidBase32));
+        assert_eq!(
+            EnvelopeId::from_base32(&text[..51]),
+            Err(Error::InvalidLength)
+        );
+        let padded = alloc::format!("{text}====");
+        assert_eq!(EnvelopeId::from_base32(&padded), Err(Error::InvalidLength));
+        // The last character holds 3 unused bits; setting one fails.
+        let mut bad = alloc::string::String::from(&text[..51]);
+        bad.push('r');
+        assert_eq!(EnvelopeId::from_base32(&bad), Err(Error::InvalidBase32));
     }
 
     /// The id is the hash of exactly the bytes given: the schema example

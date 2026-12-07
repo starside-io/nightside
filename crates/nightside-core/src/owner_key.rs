@@ -14,6 +14,7 @@
 use core::fmt;
 
 use hpke_rs_crypto::TryRng;
+use hpke_rs_libcrux::HpkeLibcruxPrng;
 use libcrux_ml_dsa::ml_dsa_87::{self, MLDSA87SigningKey};
 use libcrux_ml_dsa::{KEY_GENERATION_RANDOMNESS_SIZE, SIGNING_RANDOMNESS_SIZE};
 use zeroize::{Zeroize, Zeroizing};
@@ -90,8 +91,18 @@ impl OwnerPrivateKey {
     /// Signs `message` with both keys. `entropy` gives the ML-DSA-87
     /// `rnd`: the first 32 bytes drawn from its generator.
     pub(crate) fn sign(&self, message: &[u8], entropy: Entropy) -> Result<OwnerSig, Error> {
-        let ed25519 = sign_ed25519(&self.ed25519, message)?;
         let mut prng = entropy.into_prng()?;
+        self.sign_with(message, &mut prng)
+    }
+
+    /// Signs `message` with both keys, drawing the ML-DSA-87 `rnd` (32
+    /// bytes) from `prng`, which the caller may already have drawn from.
+    pub(crate) fn sign_with(
+        &self,
+        message: &[u8],
+        prng: &mut HpkeLibcruxPrng,
+    ) -> Result<OwnerSig, Error> {
+        let ed25519 = sign_ed25519(&self.ed25519, message)?;
         let mut rnd = Zeroizing::new([0u8; SIGNING_RANDOMNESS_SIZE]);
         prng.try_fill_bytes(rnd.as_mut())
             .map_err(|_| Error::CryptoLibrary)?;

@@ -8,14 +8,18 @@
 //!
 //! With no feature, the crate is the wire format only: the deterministic
 //! CBOR codec, the id registries, the wire objects, Padme
-//! ([`padme()`]) and the chunk layout arithmetic ([`chunk`]). It has no
-//! dependency.
+//! ([`padme()`]), the chunk layout arithmetic ([`chunk`]), base64url
+//! ([`base64url`]) and the owner request objects of
+//! spec/carriers/http.md H7 ([`owner_request`]), without signing or
+//! verifying. It has no dependency.
 //!
 //! - `seal`: whole-message sealing (`sealing::seal`, spec/sealing.md
 //!   S7) and the primitives it uses: the envelope id, part keys, sealing
 //!   one chunk, and wrapping a content key for one recipient (HPKE). Also
 //!   verifying the owner signatures on a descriptor and its owner
-//!   fingerprint, since a sender checks a descriptor before sealing to it.
+//!   fingerprint, since a sender checks a descriptor before sealing to it,
+//!   and verifying an owner request (spec/carriers/http.md, H7), which an
+//!   HTTP drop needs and which uses the same verification code.
 //! - `open`: whole-message opening in two stages (`opening::open` and
 //!   `opening::Opened::open_part`, S8), recipient key pairs, and the
 //!   primitives it uses: the envelope id, part keys, opening one chunk,
@@ -93,7 +97,8 @@ extern crate alloc;
 extern crate std;
 
 #[cfg(any(feature = "seal", feature = "open"))]
-mod base32;
+pub mod base32;
+pub mod base64url;
 pub mod cbor;
 pub mod chunk;
 pub mod descriptor;
@@ -110,6 +115,7 @@ pub mod manifest;
 pub mod opening;
 #[cfg(feature = "open")]
 pub mod owner_key;
+pub mod owner_request;
 pub mod padme;
 #[cfg(any(feature = "seal", feature = "open"))]
 pub mod part_key;
@@ -142,7 +148,7 @@ pub use descriptor::{
 };
 pub use envelope::{Chunk, Envelope, PartChunks};
 #[cfg(any(feature = "seal", feature = "open"))]
-pub use envelope_id::EnvelopeId;
+pub use envelope_id::{ENVELOPE_ID_LEN, ENVELOPE_ID_TEXT_LEN, EnvelopeId};
 pub use error::Error;
 #[cfg(any(feature = "seal", feature = "open"))]
 pub use fingerprint::{FINGERPRINT_LEN, FINGERPRINT_TEXT_LEN, Fingerprint};
@@ -156,6 +162,14 @@ pub use manifest::{Manifest, PartEntry, PartNo};
 pub use opening::{Opened, RecipientKey, open};
 #[cfg(feature = "open")]
 pub use owner_key::{OWNER_SEED_LEN, OwnerKeyPair, OwnerPrivateKey, generate_owner_keys};
+#[cfg(feature = "open")]
+pub use owner_request::sign_owner_request;
+pub use owner_request::{
+    AUTHORIZATION_MAX_LEN, AUTHORIZATION_SCHEME, OwnerAuth, OwnerRequest, REQUEST_CONTEXT,
+    REQUEST_NONCE_LEN, REQUEST_WINDOW, ReceivedRequest, RequestParts,
+};
+#[cfg(any(feature = "seal", feature = "open"))]
+pub use owner_request::{body_hash, verify_authorization, verify_owner_auth};
 pub use padme::padme;
 #[cfg(any(feature = "seal", feature = "open"))]
 pub use part_key::{PART_INFO, PartKey, Prk};
