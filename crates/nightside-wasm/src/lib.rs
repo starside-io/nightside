@@ -1,45 +1,57 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-//! Sender and owner WebAssembly builds.
+//! Sender, owner and drop WebAssembly builds.
 //!
-//! A thin export layer over `nightside-core` for `@nightside/js`. All
-//! cryptography and all wire encoding stay in the core; this crate reads
-//! and writes the small byte layouts below and applies the selection
-//! rules of `nightside seal` (in [`sender`]).
+//! A thin export layer over `nightside-core` and `nightside-carriers` for
+//! `@nightside/js` and `@nightside/drop`. All cryptography, all wire
+//! encoding and every rule of the HTTP carrier stay in those crates; this
+//! crate reads and writes the small byte layouts below and applies the
+//! selection rules of `nightside seal` (in [`sender`]).
 //!
 //! # Builds
 //!
-//! - `sender`: `describe` and `seal`. No opening code is compiled in.
-//! - `owner`: `sender`, plus `open`.
+//! - `sender`: `describe` and `seal`, and the sender side of the HTTP
+//!   carrier: `descriptor_url`, `read_descriptor`, `send_request`,
+//!   `read_send`. No opening or signing code is compiled in: the carrier
+//!   parts come from the featureless half of nightside-carriers.
+//! - `owner`: `sender`, plus `open`, and the owner side of the HTTP
+//!   carrier: `owner_request` (signs), `read_inbox`, `read_fetch`,
+//!   `read_ack`.
+//! - `drop`: the drop's request handler, the class `DropHandler`. No
+//!   sealing, opening or signing code: only what descriptor and owner
+//!   request verification needs.
 //!
 //! The `wasm-bindgen` exports exist only on `wasm32`. On other targets the
 //! crate is plain Rust, so its tests run natively.
 //!
-//! # Randomness
+//! # Randomness and time
 //!
-//! This crate reads no random number generator and does not link
-//! `getrandom`. The JavaScript wrapper reads 32 bytes from
-//! `crypto.getRandomValues` for each `seal` and passes them in.
+//! This crate reads no random number generator and no clock, and does not
+//! link `getrandom`. The JavaScript wrapper reads 32 bytes from
+//! `crypto.getRandomValues` for each `seal` and each signed owner request
+//! and passes them in, with the time.
 //!
 //! # Errors
 //!
 //! A failed call throws a JavaScript `Error`. Its message is the core
 //! error's `Display` text when the core rejected the input, or one
-//! sentence naming the selection rule that failed. No message holds a
-//! secret.
+//! sentence naming the rule that failed. No message holds a secret.
 //!
 //! # Byte layouts
 //!
-//! Field forms ([`layout`]): `u32` is four bytes little-endian; `bytes` is
-//! a `u32` length then the bytes; `text` is `bytes` holding UTF-8; `opt`
-//! is the `u32` `0xffffffff` for no value, else as `bytes`.
+//! Field forms ([`layout`]): `u32` is four bytes little-endian; `u64` is
+//! eight bytes little-endian; `bytes` is a `u32` length then the bytes;
+//! `text` is `bytes` holding UTF-8; `opt` is the `u32` `0xffffffff` for no
+//! value, else as `bytes`. `list` is a `u32` count then that many `text`.
 //!
 //! `describe(descriptor) -> out`:
 //!
 //! ```text
 //! out = fingerprint (52 ASCII bytes, lowercase base32)
-//!       u32 n, n x text   suite names, in the owner's order
-//!       u32 n, n x text   accepted message types, in descriptor order
-//!       u32 n, n x text   profile names, in wire id order
+//!       list   suite names, in the owner's order
+//!       list   accepted message types, in descriptor order
+//!       list   profile names, in wire id order
+//!       list   addresses of the http and onion carriers that are well
+//!              formed (spec/carriers/http.md H2), in descriptor order
 //! ```
 //!
 //! `seal(descriptor, request, entropy) -> out`, `entropy` exactly 32
@@ -66,32 +78,129 @@
 //!        u32 n, n x (text kind, opt text name, opt text media, bytes data)
 //! ```
 //!
+//! ## HTTP carrier, client side
+//!
+//! A request to send, and the result of reading a response:
+//!
+//! ```text
+//! request = text method, text url,
+//!           u32 n, n x (text name, text value)   header fields
+//! result  = u32 0, then the reader's payload     the endpoint's success
+//!         | u32 1, opt text code                 any other status; the
+//!                                                H4 error code name when
+//!                                                the body decodes as an
+//!                                                `error`, else absent
+//! ```
+//!
+//! A response that has the success status but fails a check (a bad
+//! signature, a wrong fingerprint, a malformed body, an id mismatch)
+//! throws instead.
+//!
+//! - `descriptor_url(location) -> text`: `/.well-known/nightside` on the
+//!   origin of a carrier address or origin, which must be `https`, or
+//!   `http` with a `.onion` host (H2, H15).
+//! - `read_descriptor(status, body, opt pin) -> result`: success is 200
+//!   with a descriptor whose signatures verify and whose fingerprint is
+//!   the pinned one; the payload is the `describe` layout.
+//! - `send_request(descriptor, envelope, opt address) -> out`:
+//!   `out = envelope id (32 bytes), text id (52 characters), request`.
+//!   Verifies the descriptor, picks the address (the one given if the
+//!   descriptor lists it, else the first `http` address), refuses an
+//!   envelope over the compact cap. The body is the envelope.
+//! - `read_send(status, body) -> result`: any 2xx, empty payload.
+//!
+//! Owner build only:
+//!
+//! - `owner_request(descriptor, call, seeds, entropy) -> out`, `seeds` the
+//!   Ed25519 seed then the ML-DSA-87 seed (64 bytes), `entropy` 32 bytes:
+//!
+//!   ```text
+//!   call = u32 kind (0 inbox, 1 fetch, 2 ack), opt text address, u64 time,
+//!          then for inbox:  opt cursor
+//!               for fetch:  bytes id
+//!               for ack:    u32 n, n x bytes id
+//!   out  = request, bytes body (empty for none)
+//!   ```
+//!
+//!   An id is its 32 bytes or its 52-character text.
+//! - `read_inbox(status, body) -> result`, payload
+//!   `u32 n, n x (id (32 bytes), id text (52 bytes), u64 size, u64 time),
+//!   bytes next, u32 more (0 or 1)`.
+//! - `read_fetch(status, body, id) -> result`: the computed id must equal
+//!   `id`; empty payload, the envelope is the body.
+//! - `read_ack(status, body) -> result`: 204, empty payload.
+//!
+//! ## Drop handler
+//!
+//! `new DropHandler(descriptor, retry_after)` refuses a descriptor a drop
+//! must not start with. `body_limit(method, target, via)` is the most body
+//! bytes a request may carry (read at most one more). `start(request)`
+//! and `resume(reply)` return a step; see [`handler`] for why the waiting
+//! state stays inside the module under a handle. `abort(handle)` forgets
+//! a waiting request; `pending()` counts them.
+//!
+//! ```text
+//! request = text method, text target (exactly as received),
+//!           list Authorization values, list Content-Type values,
+//!           opt Content-Length (8 bytes, little-endian),
+//!           bytes body (at most body_limit + 1 bytes),
+//!           opt text via (the carrier address, when the host knows it),
+//!           u64 now
+//! step    = u32 0, u32 status, u32 n, n x (text name, text value), bytes body
+//!         | u32 1, u32 handle, op
+//! op      = u32 0, bytes key, bytes value, u64 expiry     put
+//!         | u32 1, bytes key                              get
+//!         | u32 2, bytes prefix, bytes start, u32 limit   list
+//!         | u32 3, bytes key                              delete
+//!         | u32 4, u64 bytes                              hasRoom
+//! reply   = u32 handle, then
+//!           u32 0, u32 existed (0 or 1)                   put
+//!         | u32 1, opt value                              get
+//!         | u32 2, u32 n, n x bytes key                   list
+//!         | u32 3                                         delete
+//!         | u32 4, u32 room (0 or 1)                      hasRoom
+//!         | u32 5                                         failed
+//! ```
+//!
 //! # Wiping
 //!
-//! Arguments that hold secrets (`request`, `entropy`, `keys`) are wiped
-//! before each call returns. In the WebAssembly build the global allocator
-//! zeroes every block it frees, so plaintext and keys left in WebAssembly
-//! memory (including the copy of a result the glue has read out) do not
-//! outlive their allocation.
+//! Arguments that hold secrets (`request` and `entropy` of `seal`, `keys`,
+//! `seeds` and `entropy` of `owner_request`) are wiped before each call
+//! returns. In the WebAssembly build the global allocator zeroes every
+//! block it frees, so plaintext and keys left in WebAssembly memory
+//! (including the copy of a result the glue has read out) do not outlive
+//! their allocation.
 
 #![deny(unsafe_code)]
 
 extern crate alloc;
 
+#[cfg(feature = "sender")]
+pub mod carrier;
 pub mod error;
+#[cfg(feature = "drop")]
+pub mod handler;
 pub mod layout;
 #[cfg(feature = "owner")]
 pub mod owner;
+#[cfg(feature = "owner")]
+pub mod owner_carrier;
 #[cfg(feature = "sender")]
 pub mod sender;
 
-#[cfg(all(target_arch = "wasm32", feature = "sender"))]
+#[cfg(all(target_arch = "wasm32", any(feature = "sender", feature = "drop")))]
 mod bindings;
 
 #[cfg(all(test, feature = "sender"))]
 mod tests;
 
-#[cfg(all(target_arch = "wasm32", feature = "sender"))]
+#[cfg(all(test, feature = "drop"))]
+mod handler_tests;
+
+#[cfg(all(test, feature = "sender"))]
+mod carrier_tests;
+
+#[cfg(all(target_arch = "wasm32", any(feature = "sender", feature = "drop")))]
 #[allow(unsafe_code)]
 mod wipe_alloc {
     //! A global allocator that zeroes each block before freeing it.

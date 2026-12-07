@@ -1,6 +1,6 @@
 [package]
 name = "nightside-wasm"
-description = "Sender and owner WebAssembly builds"
+description = "Sender, owner and drop WebAssembly builds"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,6 +12,10 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 nightside-core.workspace = true
+# The HTTP carrier (spec/carriers/http.md): the sender build uses only its
+# featureless parts, the owner build its `client` feature, the drop build
+# its `drop` feature.
+nightside-carriers = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
 
 # The JavaScript boundary exists only in the WebAssembly build, so native
@@ -23,8 +27,14 @@ wasm-bindgen.workspace = true
 # SHA-256 of the documented seed labels of the signed vector recipients
 # (tests only). Already in the tree through nightside-core.
 libcrux-sha2.workspace = true
+# The in-memory store of the handler tests (feature `test-util`, which
+# enables no dependency).
+nightside-carriers = { workspace = true, features = ["test-util"] }
 
 [features]
 default = []
-sender = ["nightside-core/seal", "dep:zeroize"]
-owner = ["sender", "nightside-core/open"]
+sender = ["nightside-core/seal", "dep:nightside-carriers", "dep:zeroize"]
+owner = ["sender", "nightside-core/open", "nightside-carriers/client"]
+# The drop's request handler. nightside-carriers' `drop` enables
+# nightside-core's `seal`, for signature verification only.
+drop = ["nightside-carriers/drop", "dep:zeroize"]

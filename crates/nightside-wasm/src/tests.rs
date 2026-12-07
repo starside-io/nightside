@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use std::path::PathBuf;
 
-use nightside_core::{Descriptor, Entropy, ProfileId, SuiteId};
+use nightside_core::{CarrierKind, Descriptor, Entropy, ProfileId, SuiteId};
 
 use crate::error::Error;
 use crate::layout::{ABSENT, Reader, Writer};
@@ -95,6 +95,15 @@ fn describe_reports_every_valid_signed_vector() {
         let suites = list();
         let accepts = list();
         let profiles = list();
+        let addresses = list();
+        assert_eq!(
+            addresses,
+            d.carriers
+                .iter()
+                .filter(|c| matches!(c.kind, CarrierKind::Http | CarrierKind::Onion))
+                .flat_map(|c| c.addrs.clone())
+                .collect::<Vec<_>>()
+        );
         assert_eq!(
             suites,
             d.suites.iter().map(|s| s.name()).collect::<Vec<_>>()

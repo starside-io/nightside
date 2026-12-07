@@ -2,9 +2,10 @@
 //! The byte layouts that cross the JavaScript boundary (see the crate
 //! documentation for each one).
 //!
-//! Three field forms, nothing else:
+//! Four field forms, nothing else:
 //!
 //! - `u32`: four bytes, little-endian.
+//! - `u64`: eight bytes, little-endian (times, sizes and expiries).
 //! - `bytes`: a `u32` length, then that many bytes. `text` is `bytes`
 //!   holding UTF-8.
 //! - `opt`: the `u32` [`ABSENT`] for no value, else as `bytes`.
@@ -34,11 +35,33 @@ impl<'a> Reader<'a> {
         Ok(head)
     }
 
+    /// `len` raw bytes with no length prefix.
+    pub fn raw(&mut self, len: usize) -> Result<&'a [u8], Error> {
+        self.take(len)
+    }
+
     /// A `u32` field.
     pub fn u32(&mut self) -> Result<u32, Error> {
         let bytes = self.take(4)?;
         let array = <[u8; 4]>::try_from(bytes).map_err(|_| Error::Layout)?;
         Ok(u32::from_le_bytes(array))
+    }
+
+    /// A `u64` field.
+    pub fn u64(&mut self) -> Result<u64, Error> {
+        let bytes = self.take(8)?;
+        let array = <[u8; 8]>::try_from(bytes).map_err(|_| Error::Layout)?;
+        Ok(u64::from_le_bytes(array))
+    }
+
+    /// A `u32` count followed by that many `text` fields.
+    pub fn text_list(&mut self) -> Result<Vec<&'a str>, Error> {
+        let count = self.u32()?;
+        let mut out = Vec::new();
+        for _ in 0..count {
+            out.push(self.text()?);
+        }
+        Ok(out)
     }
 
     /// A `bytes` field.
@@ -106,6 +129,11 @@ impl Writer {
         self.out.extend_from_slice(&value.to_le_bytes());
     }
 
+    /// A `u64` field.
+    pub fn u64(&mut self, value: u64) {
+        self.out.extend_from_slice(&value.to_le_bytes());
+    }
+
     /// A count or length as a `u32` field.
     pub fn len(&mut self, len: usize) -> Result<(), Error> {
         let value = u32::try_from(len)
@@ -126,6 +154,17 @@ impl Writer {
     /// A `text` field.
     pub fn text(&mut self, text: &str) -> Result<(), Error> {
         self.bytes(text.as_bytes())
+    }
+
+    /// An `opt` field.
+    pub fn opt_bytes(&mut self, bytes: Option<&[u8]>) -> Result<(), Error> {
+        match bytes {
+            Some(b) => self.bytes(b),
+            None => {
+                self.u32(ABSENT);
+                Ok(())
+            }
+        }
     }
 
     /// An `opt` field holding text.

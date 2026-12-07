@@ -9,9 +9,12 @@
 
 use alloc::boxed::Box;
 use alloc::string::ToString;
+use alloc::vec::Vec;
 
+#[cfg(feature = "sender")]
 use nightside_core::Entropy;
 use wasm_bindgen::prelude::{JsError, wasm_bindgen};
+#[cfg(feature = "sender")]
 use zeroize::Zeroize;
 
 use crate::error::Error;
@@ -20,42 +23,133 @@ fn thrown(e: &Error) -> JsError {
     JsError::new(&e.to_string())
 }
 
-/// Decodes and verifies a descriptor; returns its fingerprint, suites,
-/// accepted types and profiles (layout in the crate documentation).
-#[wasm_bindgen]
-pub fn describe(descriptor: &[u8]) -> Result<Box<[u8]>, JsError> {
-    crate::sender::describe(descriptor)
-        .map(alloc::vec::Vec::into_boxed_slice)
-        .map_err(|e| thrown(&e))
+fn boxed(result: Result<Vec<u8>, Error>) -> Result<Box<[u8]>, JsError> {
+    result.map(Vec::into_boxed_slice).map_err(|e| thrown(&e))
 }
 
-/// Verifies the descriptor, applies the selection rules and seals the
-/// request (layout in the crate documentation) with 32 bytes of entropy.
-/// Wipes `request` and `entropy` before returning. Returns the envelope
-/// id, then the envelope.
-#[wasm_bindgen]
-pub fn seal(
-    descriptor: &[u8],
-    request: &mut [u8],
-    entropy: &mut [u8],
-) -> Result<Box<[u8]>, JsError> {
+/// Takes exactly 32 bytes of caller entropy and wipes the argument, which
+/// the glue copies back over the caller's buffer.
+#[cfg(feature = "sender")]
+fn take_entropy(entropy: &mut [u8]) -> Result<Entropy, Error> {
     let mut seed = [0u8; 32];
     let sized = entropy.len() == seed.len();
     if sized {
         seed.copy_from_slice(entropy);
     }
     entropy.zeroize();
-    let result = if sized {
-        let fresh = Entropy::new(seed);
-        seed.zeroize();
-        crate::sender::seal(descriptor, request, fresh)
-    } else {
-        Err(Error::Layout)
-    };
+    if !sized {
+        return Err(Error::Layout);
+    }
+    let fresh = Entropy::new(seed);
+    seed.zeroize();
+    Ok(fresh)
+}
+
+/// Decodes and verifies a descriptor; returns its fingerprint, suites,
+/// accepted types, profiles and carrier addresses (layout in the crate
+/// documentation).
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn describe(descriptor: &[u8]) -> Result<Box<[u8]>, JsError> {
+    boxed(crate::sender::describe(descriptor))
+}
+
+/// Verifies the descriptor, applies the selection rules and seals the
+/// request (layout in the crate documentation) with 32 bytes of entropy.
+/// Wipes `request` and `entropy` before returning. Returns the envelope
+/// id, then the envelope.
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn seal(
+    descriptor: &[u8],
+    request: &mut [u8],
+    entropy: &mut [u8],
+) -> Result<Box<[u8]>, JsError> {
+    let result =
+        take_entropy(entropy).and_then(|fresh| crate::sender::seal(descriptor, request, fresh));
     request.zeroize();
-    result
-        .map(alloc::vec::Vec::into_boxed_slice)
-        .map_err(|e| thrown(&e))
+    boxed(result)
+}
+
+/// The descriptor URL for a carrier address or origin (H2, H5).
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn descriptor_url(location: &str) -> Result<alloc::string::String, JsError> {
+    crate::carrier::descriptor_url(location).map_err(|e| thrown(&e))
+}
+
+/// Reads a descriptor response (layout in the crate documentation).
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn read_descriptor(
+    status: u16,
+    body: &[u8],
+    pin: Option<alloc::string::String>,
+) -> Result<Box<[u8]>, JsError> {
+    boxed(crate::carrier::read_descriptor(
+        status,
+        body,
+        pin.as_deref(),
+    ))
+}
+
+/// Builds `POST {addr}/messages` (layout in the crate documentation).
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn send_request(
+    descriptor: &[u8],
+    envelope: &[u8],
+    address: Option<alloc::string::String>,
+) -> Result<Box<[u8]>, JsError> {
+    boxed(crate::carrier::send_request(
+        descriptor,
+        envelope,
+        address.as_deref(),
+    ))
+}
+
+/// Reads a `POST {addr}/messages` response.
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn read_send(status: u16, body: &[u8]) -> Result<Box<[u8]>, JsError> {
+    boxed(crate::carrier::read_send(status, body))
+}
+
+/// Builds and signs one owner request (layout in the crate
+/// documentation). Wipes `seeds` and `entropy` before returning.
+#[cfg(feature = "owner")]
+#[wasm_bindgen]
+pub fn owner_request(
+    descriptor: &[u8],
+    call: &[u8],
+    seeds: &mut [u8],
+    entropy: &mut [u8],
+) -> Result<Box<[u8]>, JsError> {
+    let result = take_entropy(entropy)
+        .and_then(|fresh| crate::owner_carrier::owner_request(descriptor, call, seeds, fresh));
+    seeds.zeroize();
+    boxed(result)
+}
+
+/// Reads an inbox response.
+#[cfg(feature = "owner")]
+#[wasm_bindgen]
+pub fn read_inbox(status: u16, body: &[u8]) -> Result<Box<[u8]>, JsError> {
+    boxed(crate::owner_carrier::read_inbox(status, body))
+}
+
+/// Reads a fetch response and checks the envelope's id.
+#[cfg(feature = "owner")]
+#[wasm_bindgen]
+pub fn read_fetch(status: u16, body: &[u8], id: &[u8]) -> Result<Box<[u8]>, JsError> {
+    boxed(crate::owner_carrier::read_fetch(status, body, id))
+}
+
+/// Reads an ack response.
+#[cfg(feature = "owner")]
+#[wasm_bindgen]
+pub fn read_ack(status: u16, body: &[u8]) -> Result<Box<[u8]>, JsError> {
+    boxed(crate::owner_carrier::read_ack(status, body))
 }
 
 /// Opens an envelope with the keys (layout in the crate documentation)
@@ -70,5 +164,58 @@ pub fn open(envelope: &[u8], keys: &mut [u8]) -> Result<Box<[u8]>, JsError> {
         // wipes it when the glue frees it.
         Ok(mut out) => Ok(core::mem::take(&mut *out).into_boxed_slice()),
         Err(e) => Err(thrown(&e)),
+    }
+}
+
+/// A drop's request handler (see [`crate::handler`]).
+#[cfg(feature = "drop")]
+#[wasm_bindgen]
+pub struct DropHandler {
+    inner: crate::handler::Handler,
+}
+
+#[cfg(feature = "drop")]
+#[wasm_bindgen]
+impl DropHandler {
+    /// A handler for the signed descriptor; throws if a drop must not
+    /// start with it. `retry_after` is the `Retry-After` of 503 `full`, in
+    /// seconds; absent keeps the handler's default.
+    #[wasm_bindgen(constructor)]
+    pub fn new(descriptor: &[u8], retry_after: Option<u32>) -> Result<DropHandler, JsError> {
+        crate::handler::Handler::new(descriptor, retry_after.map(u64::from))
+            .map(|inner| DropHandler { inner })
+            .map_err(|e| thrown(&e))
+    }
+
+    /// The most body bytes this request may carry, as a number (exact up
+    /// to 2^53).
+    pub fn body_limit(
+        &self,
+        method: &str,
+        target: &str,
+        via: Option<alloc::string::String>,
+    ) -> f64 {
+        self.inner.body_limit(method, target, via.as_deref()) as f64
+    }
+
+    /// Starts a request; returns the first step.
+    pub fn start(&mut self, request: &[u8]) -> Result<Box<[u8]>, JsError> {
+        boxed(self.inner.start(request))
+    }
+
+    /// Resumes a waiting request with its store reply; returns the next
+    /// step.
+    pub fn resume(&mut self, reply: &[u8]) -> Result<Box<[u8]>, JsError> {
+        boxed(self.inner.resume(reply))
+    }
+
+    /// Forgets a waiting request.
+    pub fn abort(&mut self, handle: u32) {
+        self.inner.abort(handle);
+    }
+
+    /// The number of waiting requests.
+    pub fn pending(&self) -> u32 {
+        u32::try_from(self.inner.pending()).unwrap_or(u32::MAX)
     }
 }

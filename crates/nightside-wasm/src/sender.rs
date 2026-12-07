@@ -30,8 +30,16 @@ pub fn verified(bytes: &[u8]) -> Result<Descriptor, Error> {
 /// documentation.
 pub fn describe(bytes: &[u8]) -> Result<Vec<u8>, Error> {
     let descriptor = verified(bytes)?;
-    let fingerprint = descriptor.fingerprint()?.to_base32();
     let mut w = Writer::with_capacity(256);
+    write_description(&descriptor, &mut w)?;
+    Ok(w.finish())
+}
+
+/// Writes the `describe` layout of a verified descriptor: the fingerprint,
+/// suites, accepted types, profiles, then the well-formed addresses of
+/// its `http` and `onion` carriers (spec/carriers/http.md H2).
+pub fn write_description(descriptor: &Descriptor, w: &mut Writer) -> Result<(), Error> {
+    let fingerprint = descriptor.fingerprint()?.to_base32();
     w.raw(fingerprint.as_bytes());
     w.len(descriptor.suites.len())?;
     for suite in &descriptor.suites {
@@ -45,7 +53,14 @@ pub fn describe(bytes: &[u8]) -> Result<Vec<u8>, Error> {
     for profile in descriptor.profiles.keys() {
         w.text(profile.name())?;
     }
-    Ok(w.finish())
+    let addresses: Vec<&str> = crate::carrier::addresses(descriptor)
+        .map(|(addr, _)| addr)
+        .collect();
+    w.len(addresses.len())?;
+    for addr in addresses {
+        w.text(addr)?;
+    }
+    Ok(())
 }
 
 /// A seal request, read from its layout. Every slice borrows the request
