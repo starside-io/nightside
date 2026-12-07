@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Measures the gzip size of each WebAssembly build and each @nightside/js
-# entry point with size/measure.mjs. Budgets live in size/budgets.json and
+# Measures the gzip size of each WebAssembly build (sender, owner, drop) and
+# each JavaScript entry point with size/measure.mjs. Budgets live in size/budgets.json and
 # are all null until 0.1, so this workflow only reports sizes for now.
 
 name: size
@@ -53,9 +53,10 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      # packages/js/scripts/build-wasm.mjs builds both WebAssembly builds
-      # (cargo, wasm-bindgen, wasm-opt -Oz) into packages/js/dist/wasm/,
-      # then TypeScript compiles the entry points.
+      # packages/js/scripts/build-wasm.mjs builds the sender and owner
+      # WebAssembly builds (cargo, wasm-bindgen, wasm-opt -Oz) into
+      # packages/js/dist/wasm/ and the drop build into
+      # packages/drop/dist/wasm/, then TypeScript compiles the entry points.
       - name: Build
         run: pnpm build
 

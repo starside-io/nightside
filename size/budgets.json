@@ -4,9 +4,14 @@
     { "id": "@nightside/js", "kind": "js", "gzipBytes": null },
     { "id": "@nightside/js/seal", "kind": "js", "gzipBytes": null },
     { "id": "@nightside/js/open", "kind": "js", "gzipBytes": null },
+    { "id": "@nightside/js/carrier", "kind": "js", "gzipBytes": null },
     { "id": "@nightside/js/discovery", "kind": "js", "gzipBytes": null },
     { "id": "@nightside/js/armor", "kind": "js", "gzipBytes": null },
+    { "id": "@nightside/carrier-http", "kind": "js", "gzipBytes": null },
+    { "id": "@nightside/drop", "kind": "js", "gzipBytes": null },
+    { "id": "@nightside/drop/file-store", "kind": "js", "gzipBytes": null },
     { "id": "nightside-wasm/sender", "kind": "wasm", "gzipBytes": null },
-    { "id": "nightside-wasm/owner", "kind": "wasm", "gzipBytes": null }
+    { "id": "nightside-wasm/owner", "kind": "wasm", "gzipBytes": null },
+    { "id": "nightside-wasm/drop", "kind": "wasm", "gzipBytes": null }
   ]
 }

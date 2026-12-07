@@ -1,19 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Prints the raw and gzip size of each WebAssembly build and each
-// @nightside/js entry point, and fails when a non-null budget in
-// budgets.json is exceeded. Run `pnpm build` first. No dependencies.
+// JavaScript entry point, and fails when a non-null budget in budgets.json
+// is exceeded. Run `pnpm build` first. No dependencies.
 //
-// - A WebAssembly build is its module after wasm-opt -Oz.
+// - A WebAssembly build is its module after wasm-opt -Oz: sender and owner
+//   in packages/js/dist/wasm, drop in packages/drop/dist/wasm.
 // - A JS entry point is its dist file plus every module it imports,
-//   statically or dynamically (the wasm-bindgen glue included, not the
-//   .wasm). raw is the sum of the file sizes; gzip is the sum of each file
-//   gzipped at level 9 on its own, as an unbundled page fetches them.
+//   statically or dynamically, other @nightside packages included (the
+//   wasm-bindgen glue included, not the .wasm; node: built-ins excluded).
+//   raw is the sum of the file sizes; gzip is the sum of each file gzipped
+//   at level 9 on its own, as an unbundled page fetches them.
 
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 
 const root = new URL("../", import.meta.url);
-const dist = new URL("packages/js/dist/", root);
+/** The dist directory of each measured package. */
+const dists = {
+  "@nightside/js": new URL("packages/js/dist/", root),
+  "@nightside/drop": new URL("packages/drop/dist/", root),
+  "@nightside/carrier-http": new URL("packages/carrier-http/dist/", root),
+};
+const wasmBuilds = {
+  sender: new URL("wasm/sender/", dists["@nightside/js"]),
+  owner: new URL("wasm/owner/", dists["@nightside/js"]),
+  drop: new URL("wasm/drop/", dists["@nightside/drop"]),
+};
 const { budgets } = JSON.parse(readFileSync(new URL("size/budgets.json", root), "utf8"));
 
 function file(url) {
@@ -29,7 +41,18 @@ function gzip(bytes) {
   return gzipSync(bytes, { level: 9 }).length;
 }
 
-/** The entry file and every relative module it imports, once each. */
+/** The dist file of a package entry point such as @nightside/js/seal. */
+function entryUrl(id) {
+  const name = Object.keys(dists).find((p) => id === p || id.startsWith(`${p}/`));
+  if (name === undefined) {
+    console.error(`size: unknown entry point ${id}`);
+    process.exit(1);
+  }
+  const sub = id === name ? "index" : id.slice(name.length + 1);
+  return new URL(`${sub}.js`, dists[name]);
+}
+
+/** The entry file and every module it imports, once each. */
 function graph(entry) {
   const seen = new Map();
   const visit = (url) => {
@@ -38,8 +61,12 @@ function graph(entry) {
     }
     const bytes = file(url);
     seen.set(url.href, bytes);
-    for (const m of bytes.toString("utf8").matchAll(/(?:from|import\()\s*["'](\.[^"']+)["']/g)) {
-      visit(new URL(m[1], url));
+    for (const m of bytes.toString("utf8").matchAll(/(?:from|import\()\s*["']([^"']+)["']/g)) {
+      if (m[1].startsWith(".")) {
+        visit(new URL(m[1], url));
+      } else if (m[1].startsWith("@nightside/")) {
+        visit(entryUrl(m[1]));
+      }
     }
   };
   visit(entry);
@@ -48,12 +75,11 @@ function graph(entry) {
 
 function measure({ id, kind }) {
   if (kind === "wasm") {
-    const build = id.slice("nightside-wasm/".length);
-    const bytes = file(new URL(`wasm/${build}/nightside_wasm_bg.wasm`, dist));
+    const build = wasmBuilds[id.slice("nightside-wasm/".length)];
+    const bytes = file(new URL("nightside_wasm_bg.wasm", build));
     return { raw: bytes.length, gzip: gzip(bytes) };
   }
-  const entry = id === "@nightside/js" ? "index" : id.slice("@nightside/js/".length);
-  const files = graph(new URL(`${entry}.js`, dist));
+  const files = graph(entryUrl(id));
   return {
     raw: files.reduce((sum, b) => sum + b.length, 0),
     gzip: files.reduce((sum, b) => sum + gzip(b), 0),

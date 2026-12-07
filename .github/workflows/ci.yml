@@ -45,6 +45,15 @@ jobs:
       - name: Clippy (nightside-core, open)
         run: cargo clippy -p nightside-core --all-targets --features open -- -D warnings
 
+      - name: Clippy (nightside-carriers, no features)
+        run: cargo clippy -p nightside-carriers --all-targets --no-default-features -- -D warnings
+
+      - name: Clippy (nightside-carriers, drop)
+        run: cargo clippy -p nightside-carriers --all-targets --no-default-features --features drop -- -D warnings
+
+      - name: Clippy (nightside-carriers, client)
+        run: cargo clippy -p nightside-carriers --all-targets --no-default-features --features client -- -D warnings
+
       - name: Test (default features)
         run: cargo test --workspace
 
@@ -65,6 +74,12 @@ jobs:
 
       - name: Build nightside-core for wasm32 with open
         run: cargo build -p nightside-core --no-default-features --features open --target wasm32-unknown-unknown
+
+      - name: Build nightside-carriers for wasm32 with drop
+        run: cargo build -p nightside-carriers --no-default-features --features drop --target wasm32-unknown-unknown
+
+      - name: Build nightside-carriers for wasm32 with client
+        run: cargo build -p nightside-carriers --no-default-features --features client --target wasm32-unknown-unknown
 
       # Placeholder: "no unsafe in the core" (RELEASING.md, step 2) is not checked yet.
 
