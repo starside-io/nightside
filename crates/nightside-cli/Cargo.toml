@@ -7,6 +7,15 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[lib]
+name = "nightside_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "nightside"
 path = "src/main.rs"
+
+[dependencies]
+nightside-core = { workspace = true, features = ["seal", "open", "std"] }
+getrandom.workspace = true
+zeroize.workspace = true
