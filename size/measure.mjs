@@ -4,7 +4,9 @@
 // is exceeded. Run `pnpm build` first. No dependencies.
 //
 // - A WebAssembly build is its module after wasm-opt -Oz: sender and owner
-//   in packages/js/dist/wasm, drop in packages/drop/dist/wasm.
+//   in packages/js/dist/wasm, drop in packages/drop/dist/wasm, and form, the
+//   copy of the sender module next to the one-file form script in
+//   packages/form/dist.
 // - A JS entry point is its dist file plus every module it imports,
 //   statically or dynamically, other @nightside packages included (the
 //   wasm-bindgen glue included, not the .wasm; node: built-ins excluded).
@@ -20,11 +22,13 @@ const dists = {
   "@nightside/js": new URL("packages/js/dist/", root),
   "@nightside/drop": new URL("packages/drop/dist/", root),
   "@nightside/carrier-http": new URL("packages/carrier-http/dist/", root),
+  "@nightside/form": new URL("packages/form/dist/", root),
 };
 const wasmBuilds = {
-  sender: new URL("wasm/sender/", dists["@nightside/js"]),
-  owner: new URL("wasm/owner/", dists["@nightside/js"]),
-  drop: new URL("wasm/drop/", dists["@nightside/drop"]),
+  sender: new URL("wasm/sender/nightside_wasm_bg.wasm", dists["@nightside/js"]),
+  owner: new URL("wasm/owner/nightside_wasm_bg.wasm", dists["@nightside/js"]),
+  drop: new URL("wasm/drop/nightside_wasm_bg.wasm", dists["@nightside/drop"]),
+  form: new URL("nightside-form.wasm", dists["@nightside/form"]),
 };
 const { budgets } = JSON.parse(readFileSync(new URL("size/budgets.json", root), "utf8"));
 
@@ -75,8 +79,7 @@ function graph(entry) {
 
 function measure({ id, kind }) {
   if (kind === "wasm") {
-    const build = wasmBuilds[id.slice("nightside-wasm/".length)];
-    const bytes = file(new URL("nightside_wasm_bg.wasm", build));
+    const bytes = file(wasmBuilds[id.slice("nightside-wasm/".length)]);
     return { raw: bytes.length, gzip: gzip(bytes) };
   }
   const files = graph(entryUrl(id));
@@ -86,7 +89,7 @@ function measure({ id, kind }) {
   };
 }
 
-const row = (a, b, c) => console.log(`${a.padEnd(28)} ${String(b).padStart(10)} ${String(c).padStart(10)}`);
+const row = (a, b, c) => console.log(`${a.padEnd(32)} ${String(b).padStart(10)} ${String(c).padStart(10)}`);
 const over = [];
 row("id", "raw", "gzip");
 for (const budget of budgets) {

@@ -10,8 +10,11 @@
     { "id": "@nightside/carrier-http", "kind": "js", "gzipBytes": null },
     { "id": "@nightside/drop", "kind": "js", "gzipBytes": null },
     { "id": "@nightside/drop/file-store", "kind": "js", "gzipBytes": null },
+    { "id": "@nightside/form", "kind": "js", "gzipBytes": null },
+    { "id": "@nightside/form/nightside-form", "kind": "js", "gzipBytes": null },
     { "id": "nightside-wasm/sender", "kind": "wasm", "gzipBytes": null },
     { "id": "nightside-wasm/owner", "kind": "wasm", "gzipBytes": null },
-    { "id": "nightside-wasm/drop", "kind": "wasm", "gzipBytes": null }
+    { "id": "nightside-wasm/drop", "kind": "wasm", "gzipBytes": null },
+    { "id": "nightside-wasm/form", "kind": "wasm", "gzipBytes": null }
   ]
 }
