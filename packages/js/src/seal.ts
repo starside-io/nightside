@@ -17,6 +17,8 @@ export {
   send,
 } from "./carrier/sender.js";
 export { type CallOptions, CarrierError } from "./internal/http.js";
+export type { WasmSource } from "./internal/load.js";
+export { setSenderWasm } from "./internal/sender-wasm.js";
 export type { Drop };
 
 /** A file to seal, when it is not a `Blob`. */
