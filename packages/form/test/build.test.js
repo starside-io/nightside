@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+// The one-file script: deterministic, self-contained, its hashes right, and
+// free of browser storage and other origins. And the library entry
+// registers nothing on import.
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const pkg = fileURLToPath(new URL("..", import.meta.url));
+const dist = new URL("../dist/", import.meta.url);
+const dirs = [];
+after(() => {
+  for (const dir of dirs) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function buildInto() {
+  const dir = mkdtempSync(join(tmpdir(), "nightside-form-"));
+  dirs.push(dir);
+  execFileSync(process.execPath, ["scripts/build-script.mjs", "--out", dir], { cwd: pkg });
+  return dir;
+}
+
+const NAMES = ["nightside-form.js", "nightside-form.json", "nightside-form.wasm"];
+
+test("two builds from the same tree are byte-identical, and match dist", () => {
+  const a = buildInto();
+  const b = buildInto();
+  assert.deepEqual(readdirSync(a).sort(), NAMES);
+  for (const name of NAMES) {
+    const bytes = readFileSync(join(a, name));
+    assert.ok(bytes.equals(readFileSync(join(b, name))), name);
+    assert.ok(bytes.equals(readFileSync(new URL(name, dist))), `${name} differs from dist`);
+  }
+});
+
+test("the json holds the SHA-256 of the script and of the module", () => {
+  const script = readFileSync(new URL("nightside-form.js", dist));
+  const wasm = readFileSync(new URL("nightside-form.wasm", dist));
+  const sender = readFileSync(
+    new URL("wasm/sender/nightside_wasm_bg.wasm", import.meta.resolve("@nightside/js/seal")),
+  );
+  const info = JSON.parse(readFileSync(new URL("nightside-form.json", dist), "utf8"));
+  const digest = createHash("sha256").update(script).digest();
+  assert.equal(info.sha256, digest.toString("hex"));
+  assert.equal(info.integrity, `sha256-${digest.toString("base64")}`);
+  assert.ok(wasm.equals(sender), "the module is a copy of the sender build");
+  const wasmHash = createHash("sha256").update(wasm).digest("hex");
+  assert.equal(info.wasmSha256, wasmHash);
+  // The script carries the module hash it checks.
+  assert.ok(script.toString("utf8").includes(`"${wasmHash}"`));
+});
+
+test("the script is one file: no import of another module, no storage, no other origin", () => {
+  const text = readFileSync(new URL("nightside-form.js", dist), "utf8");
+  const code = text.replace(/^\/\/.*$/gm, "");
+  assert.doesNotMatch(code, /\bimport\s*[\s{*"'(]/, "a static or dynamic import");
+  assert.doesNotMatch(code, /\brequire\s*\(/);
+  for (const forbidden of [
+    "localStorage",
+    "sessionStorage",
+    "indexedDB",
+    "document.cookie",
+    "caches.",
+    "innerHTML",
+    "outerHTML",
+    "insertAdjacentHTML",
+    "document.write",
+    "eval(",
+  ]) {
+    assert.ok(!code.includes(forbidden), forbidden);
+  }
+  assert.doesNotMatch(code, /(?:https?|wss?):\/\//, "an absolute URL");
+});
+
+// A fresh process with a stand-in for the two DOM globals the module uses
+// at load: what it registers, and that it fetches nothing on load.
+const probe = `
+const defined = [];
+let fetched = 0;
+globalThis.HTMLElement = class {};
+globalThis.customElements = { get: () => undefined, define: (name, c) => defined.push([name, typeof c]) };
+globalThis.fetch = async () => { fetched++; throw new Error("no fetch at load"); };
+await import(process.argv[1]);
+console.log(JSON.stringify({ defined, fetched }));
+`;
+
+function load(file) {
+  const out = execFileSync(
+    process.execPath,
+    ["--input-type=module", "-e", probe, fileURLToPath(new URL(file, dist))],
+    { cwd: pkg, encoding: "utf8" },
+  );
+  return JSON.parse(out);
+}
+
+test("the one-file script registers <nightside-form> when it runs, and fetches nothing", () => {
+  assert.deepEqual(load("nightside-form.js"), {
+    defined: [["nightside-form", "function"]],
+    fetched: 0,
+  });
+});
+
+test("importing the library entry registers nothing", () => {
+  assert.deepEqual(load("index.js"), { defined: [], fetched: 0 });
+});

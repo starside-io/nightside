@@ -1,23 +1,35 @@
 {
   "name": "@nightside/form",
   "version": "0.0.0",
-  "description": "Nightside web component and no-script paste page.",
+  "description": "Nightside web component: <nightside-form> seals in the browser and sends to a drop.",
   "license": "Apache-2.0 OR MIT",
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./dist/nightside-form.js"
+  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    }
+    },
+    "./nightside-form.js": "./dist/nightside-form.js",
+    "./nightside-form.wasm": "./dist/nightside-form.wasm",
+    "./nightside-form.json": "./dist/nightside-form.json"
   },
   "files": [
     "dist"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/build-script.mjs",
     "lint": "biome check .",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test"
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@nightside/js": "workspace:*"
+  },
+  "devDependencies": {
+    "@nightside/drop": "workspace:*",
+    "esbuild": "0.28.2"
   }
 }

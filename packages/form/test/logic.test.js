@@ -1,0 +1,388 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+// The DOM-free logic of <nightside-form> with fake getDescriptor, seal and
+// send: attribute checks, states, every refusal and every failure message.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { CarrierError } from "@nightside/js/seal";
+import {
+  checkDrop,
+  classify,
+  DEFAULT_PROFILE,
+  DEFAULT_TYPE,
+  FormFailure,
+  messageFor,
+  next,
+  readConfig,
+  Sender,
+} from "../dist/logic.js";
+import { defaultStrings } from "../dist/strings.js";
+import { IntegrityError } from "../dist/wasm.js";
+
+const FP = "rr6gbckj44s6mx7eo5bwzfzaeykj4q43q2xi5fsqnzlib3wadfhq";
+const OTHER_FP = "a".repeat(52);
+const TO = "https://drop.example.com/v1";
+
+function attrs(overrides = {}) {
+  return { to: TO, fingerprint: null, profile: null, type: null, ...overrides };
+}
+
+function fakeDrop(overrides = {}) {
+  return {
+    fingerprint: FP,
+    suites: ["xwing"],
+    accepts: ["contact/v1", "tip/v1"],
+    profiles: ["tip", "contact"],
+    addresses: [TO, "http://exampleabcxyz.onion/v1"],
+    bytes: new Uint8Array([1]),
+    ...overrides,
+  };
+}
+
+/** Fake calls that record what they get. Each step may be replaced. */
+function fakeCalls(steps = {}) {
+  const log = { getDescriptor: [], seal: [], send: [], envelopes: [] };
+  const calls = {
+    async getDescriptor(where, options) {
+      log.getDescriptor.push({ where, options });
+      if (steps.getDescriptor) {
+        return steps.getDescriptor(where, options);
+      }
+      return fakeDrop(steps.drop);
+    },
+    async seal(drop, options) {
+      log.seal.push({ drop, options });
+      if (steps.seal) {
+        return steps.seal(drop, options);
+      }
+      const sealed = { envelope: new Uint8Array([7, 7, 7]), id: new Uint8Array(32) };
+      log.envelopes.push(sealed.envelope);
+      return sealed;
+    },
+    async send(drop, sealed, options) {
+      log.send.push({ drop, sealed, options });
+      if (steps.send) {
+        return steps.send(drop, sealed, options);
+      }
+      return { id: sealed.id, idText: "x".repeat(52) };
+    },
+  };
+  return { calls, log };
+}
+
+const input = { message: "hello", files: [] };
+
+async function failure(promise) {
+  try {
+    await promise;
+  } catch (e) {
+    assert.ok(e instanceof FormFailure, `not a FormFailure: ${e}`);
+    return e;
+  }
+  assert.fail("did not reject");
+}
+
+test("readConfig refuses a missing to, a bad scheme and a bad fingerprint", () => {
+  assert.equal(readConfig(attrs({ to: null })).reason, "toMissing");
+  assert.equal(readConfig(attrs({ to: "  " })).reason, "toMissing");
+  for (const to of [
+    "drop.example.com",
+    "tips@example.com",
+    "http://drop.example.com/v1",
+    "ftp://drop.example.com",
+    "javascript:alert(1)",
+    "https://user:pass@drop.example.com/v1",
+    "http://onion.example.com",
+  ]) {
+    assert.equal(readConfig(attrs({ to })).reason, "toInvalid", to);
+  }
+  for (const fingerprint of ["abc", FP.toUpperCase(), `${FP}a`, `${FP.slice(0, 51)}1`]) {
+    assert.equal(readConfig(attrs({ fingerprint })).reason, "fingerprintInvalid", fingerprint);
+  }
+});
+
+test("readConfig takes https, http on .onion, and the defaults", () => {
+  assert.deepEqual(readConfig(attrs()), { to: TO, profile: "contact", type: "contact/v1" });
+  assert.equal(DEFAULT_PROFILE, "contact");
+  assert.equal(DEFAULT_TYPE, "contact/v1");
+  assert.equal(readConfig(attrs({ to: "http://exampleabcxyz.onion/v1" })).to.endsWith("/v1"), true);
+  assert.equal(
+    readConfig(attrs({ to: "https://drop.example.com" })).to,
+    "https://drop.example.com",
+  );
+  assert.deepEqual(readConfig(attrs({ fingerprint: FP, profile: "tip", type: "tip/v1" })), {
+    to: TO,
+    fingerprint: FP,
+    profile: "tip",
+    type: "tip/v1",
+  });
+  assert.equal(readConfig(attrs({ profile: "", type: "" })).profile, "contact");
+});
+
+test("the states move only as the table says", () => {
+  assert.equal(next("idle", "submit"), "working");
+  assert.equal(next("working", "submit"), undefined, "no second submit while working");
+  assert.equal(next("working", "edit"), undefined);
+  assert.equal(next("working", "done"), "sent");
+  assert.equal(next("working", "fail"), "failed");
+  assert.equal(next("sent", "edit"), "idle");
+  assert.equal(next("failed", "edit"), "idle");
+  assert.equal(next("failed", "submit"), "working");
+  assert.equal(next("sent", "submit"), "working");
+  assert.equal(next("idle", "done"), undefined);
+  assert.equal(next("idle", "fail"), "failed");
+});
+
+test("every cause has a message, and refused names the drop's code", () => {
+  for (const reason of [
+    "toMissing",
+    "toInvalid",
+    "fingerprintInvalid",
+    "wasmInvalid",
+    "messageMissing",
+    "unreachable",
+    "descriptor",
+    "fingerprint",
+    "profile",
+    "type",
+    "tooLarge",
+    "refused",
+    "busy",
+    "full",
+    "integrity",
+    "failed",
+  ]) {
+    const text = messageFor(new FormFailure(reason), defaultStrings);
+    assert.ok(text.length > 0 && !text.includes("{code}"), reason);
+  }
+  assert.equal(
+    messageFor(new FormFailure("refused", "suite"), defaultStrings),
+    "The drop refused the message (suite). Nothing was stored.",
+  );
+  assert.equal(
+    messageFor(new FormFailure("busy"), { ...defaultStrings, busy: "Occupied." }),
+    "Occupied.",
+  );
+});
+
+test("no visible string has an en or em dash", () => {
+  for (const text of Object.values(defaultStrings)) {
+    for (const dash of [0x2013, 0x2014]) {
+      assert.ok(!text.includes(String.fromCharCode(dash)), text);
+    }
+  }
+});
+
+test("checkDrop refuses another fingerprint, a profile not offered and a type not accepted", () => {
+  const config = { to: TO, profile: "contact", type: "contact/v1" };
+  assert.equal(checkDrop(fakeDrop(), config), undefined);
+  assert.equal(checkDrop(fakeDrop(), { ...config, fingerprint: FP }), undefined);
+  assert.equal(checkDrop(fakeDrop(), { ...config, fingerprint: OTHER_FP }).reason, "fingerprint");
+  assert.equal(checkDrop(fakeDrop({ profiles: ["tip"] }), config).reason, "profile");
+  assert.equal(checkDrop(fakeDrop({ accepts: ["tip/v1"] }), config).reason, "type");
+});
+
+test("a profile not offered, a type not accepted or another fingerprint seals nothing", async () => {
+  for (const [drop, reason, fingerprint] of [
+    [{ profiles: ["tip"] }, "profile"],
+    [{ accepts: ["tip/v1"] }, "type"],
+    [{ fingerprint: OTHER_FP }, "fingerprint", FP],
+  ]) {
+    const { calls, log } = fakeCalls({ drop });
+    const config = readConfig(attrs({ fingerprint: fingerprint ?? null }));
+    const e = await failure(new Sender(config, calls).submit(input));
+    assert.equal(e.reason, reason);
+    assert.equal(log.seal.length, 0);
+    assert.equal(log.send.length, 0);
+  }
+});
+
+test("the pinned fingerprint goes to getDescriptor and seal, and its refusal maps", async () => {
+  const { calls, log } = fakeCalls();
+  await new Sender(readConfig(attrs({ fingerprint: FP })), calls).submit(input);
+  assert.equal(log.getDescriptor[0].options.fingerprint, FP);
+  assert.equal(log.seal[0].options.fingerprint, FP);
+  assert.equal(log.seal[0].options.profile, "contact");
+  assert.equal(log.seal[0].options.type, "contact/v1");
+  const refusing = fakeCalls({
+    getDescriptor: () => {
+      throw new Error("the descriptor's owner fingerprint is not the pinned fingerprint");
+    },
+  });
+  const e = await failure(
+    new Sender(readConfig(attrs({ fingerprint: FP })), refusing.calls).submit(input),
+  );
+  assert.equal(e.reason, "fingerprint");
+});
+
+test("an empty message is refused before anything is fetched", async () => {
+  const { calls, log } = fakeCalls();
+  const e = await failure(
+    new Sender(readConfig(attrs()), calls).submit({ message: " \n", files: [] }),
+  );
+  assert.equal(e.reason, "messageMissing");
+  assert.equal(log.getDescriptor.length, 0);
+});
+
+test("an envelope over the compact cap is refused before it is sent", async () => {
+  let fetched = 0;
+  const { calls } = fakeCalls({
+    send: () => {
+      throw new Error(
+        "the envelope is 2048 bytes, over the drop's compact cap of 1024 bytes; nothing sent",
+      );
+    },
+  });
+  const sender = new Sender(readConfig(attrs()), calls, async () => {
+    fetched++;
+    return new Response(null, { status: 204 });
+  });
+  assert.equal((await failure(sender.submit(input))).reason, "tooLarge");
+  assert.equal(fetched, 0);
+  // And a drop that answers 413 itself.
+  const drop413 = fakeCalls({
+    send: () => {
+      throw new CarrierError("send: the drop answered 413 too-large", 413, "too-large");
+    },
+  });
+  assert.equal(
+    (await failure(new Sender(readConfig(attrs()), drop413.calls).submit(input))).reason,
+    "tooLarge",
+  );
+});
+
+test("each failure of the drop maps to its own message", async () => {
+  const cases = [
+    [new CarrierError("x", 429, "busy"), "busy", "busy"],
+    [new CarrierError("x", 503, "full"), "full", "full"],
+    [new CarrierError("x", 422, "suite"), "refused", "suite"],
+    [new CarrierError("x", 422, "recipient"), "refused", "recipient"],
+    [new CarrierError("x", 400, "malformed"), "refused", "malformed"],
+    [new CarrierError("x", 500), "refused", "500"],
+    [new Error("something else"), "failed", undefined],
+  ];
+  for (const [error, reason, code] of cases) {
+    const { calls } = fakeCalls({
+      send: () => {
+        throw error;
+      },
+    });
+    const e = await failure(new Sender(readConfig(attrs()), calls).submit(input));
+    assert.equal(e.reason, reason, error.message);
+    assert.equal(e.code, code);
+  }
+});
+
+test("the descriptor step: unreachable, not verifying, busy, full, not found", async () => {
+  const network = fakeCalls({
+    getDescriptor: async (where, options) =>
+      options.fetch(`${new URL(where).origin}/.well-known/nightside`),
+  });
+  const down = new Sender(readConfig(attrs()), network.calls, async () => {
+    throw new TypeError("fetch failed");
+  });
+  assert.equal((await failure(down.submit(input))).reason, "unreachable");
+
+  for (const [error, reason] of [
+    [new Error("signature does not verify"), "descriptor"],
+    [new CarrierError("x", 404, "not-found"), "descriptor"],
+    [new CarrierError("x", 429, "busy"), "busy"],
+    [new CarrierError("x", 503, "full"), "full"],
+    [new IntegrityError(), "integrity"],
+  ]) {
+    const { calls, log } = fakeCalls({
+      getDescriptor: () => {
+        throw error;
+      },
+    });
+    const e = await failure(new Sender(readConfig(attrs()), calls).submit(input));
+    assert.equal(e.reason, reason, error.message);
+    assert.equal(log.seal.length, 0);
+  }
+});
+
+test("a send that cannot reach the drop is unreachable", async () => {
+  const { calls } = fakeCalls({
+    send: async (drop, _sealed, options) => options.fetch(`${drop.addresses[0]}/messages`),
+  });
+  const sender = new Sender(readConfig(attrs()), calls, async () => {
+    throw new TypeError("fetch failed");
+  });
+  assert.equal((await failure(sender.submit(input))).reason, "unreachable");
+});
+
+test("requests go only to the origin of to and of the descriptor's addresses", async () => {
+  const seen = [];
+  const base = async (url) => {
+    seen.push(String(url));
+    return new Response(null, { status: 204 });
+  };
+  const elsewhere = fakeCalls({
+    getDescriptor: async (_where, options) => {
+      await options.fetch("https://tracker.example.net/pixel");
+      return fakeDrop();
+    },
+  });
+  const e = await failure(new Sender(readConfig(attrs()), elsewhere.calls, base).submit(input));
+  assert.equal(e.reason, "failed");
+  assert.deepEqual(seen, []);
+
+  const allowed = fakeCalls({
+    send: async (drop, sealed, options) => {
+      await options.fetch(`${drop.addresses[0]}/messages`);
+      await options.fetch("http://exampleabcxyz.onion/v1/messages");
+      await assert.rejects(options.fetch("https://other.example.org/v1/messages"));
+      return { id: sealed.id, idText: "" };
+    },
+  });
+  await new Sender(readConfig(attrs()), allowed.calls, base).submit(input);
+  assert.deepEqual(seen, [
+    "https://drop.example.com/v1/messages",
+    "http://exampleabcxyz.onion/v1/messages",
+  ]);
+});
+
+test("the descriptor is fetched once, and again only after a failure", async () => {
+  let fail = false;
+  const { calls, log } = fakeCalls({
+    send: () => {
+      if (fail) {
+        throw new CarrierError("x", 422, "recipient");
+      }
+      return { id: new Uint8Array(32), idText: "" };
+    },
+  });
+  const sender = new Sender(readConfig(attrs()), calls);
+  await sender.descriptor();
+  await sender.descriptor();
+  await sender.submit(input);
+  await sender.submit(input);
+  assert.equal(log.getDescriptor.length, 1);
+  fail = true;
+  await failure(sender.submit(input));
+  fail = false;
+  await sender.submit(input);
+  assert.equal(log.getDescriptor.length, 2);
+});
+
+test("the sealed envelope is wiped once sent, and on failure too", async () => {
+  const ok = fakeCalls();
+  await new Sender(readConfig(attrs()), ok.calls).submit({
+    message: "m",
+    files: [new Blob(["f"])],
+  });
+  assert.deepEqual([...ok.log.envelopes[0]], [0, 0, 0]);
+  assert.equal(ok.log.seal[0].options.files.length, 1);
+  const bad = fakeCalls({
+    send: () => {
+      throw new CarrierError("x", 503, "full");
+    },
+  });
+  await failure(new Sender(readConfig(attrs()), bad.calls).submit(input));
+  assert.deepEqual([...bad.log.envelopes[0]], [0, 0, 0]);
+});
+
+test("classify keeps a FormFailure as it is", () => {
+  const f = new FormFailure("profile");
+  assert.equal(classify(f, "descriptor", true), f);
+});

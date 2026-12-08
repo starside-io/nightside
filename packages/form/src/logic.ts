@@ -1,0 +1,358 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+// Everything <nightside-form> does that is not DOM: reading its attributes,
+// its states, the flow getDescriptor, seal, send (spec/carriers/http.md H16)
+// and the message for each way it can fail. No DOM access here, so all of
+// it runs under `node --test`.
+
+import {
+  CarrierError,
+  type DescriptorOptions,
+  type Drop,
+  getDescriptor,
+  type Sealed,
+  type SealOptions,
+  type SendOptions,
+  type SendResult,
+  seal,
+  send,
+} from "@nightside/js/seal";
+import type { Strings } from "./strings.js";
+import { IntegrityError } from "./wasm.js";
+
+/** The attributes of the element, checked. */
+export interface Config {
+  /** The drop URL (H16, decision 32). */
+  to: string;
+  /** The owner fingerprint, 52 characters, when the page pins one. */
+  fingerprint?: string;
+  profile: string;
+  type: string;
+}
+
+export const DEFAULT_PROFILE = "contact";
+export const DEFAULT_TYPE = "contact/v1";
+
+/** Every reason the form refuses or fails, by its key in the strings table. */
+export type Cause =
+  | "toMissing"
+  | "toInvalid"
+  | "fingerprintInvalid"
+  | "wasmInvalid"
+  | "messageMissing"
+  | "unreachable"
+  | "descriptor"
+  | "fingerprint"
+  | "profile"
+  | "type"
+  | "tooLarge"
+  | "refused"
+  | "busy"
+  | "full"
+  | "integrity"
+  | "failed";
+
+/** Why the form refused or failed, and the drop's error code (H4) when it gave one. */
+export class FormFailure extends Error {
+  readonly reason: Cause;
+  readonly code: string | undefined;
+
+  constructor(reason: Cause, code?: string, options?: { cause?: unknown }) {
+    super(code === undefined ? reason : `${reason} (${code})`, options);
+    this.name = "FormFailure";
+    this.reason = reason;
+    this.code = code;
+  }
+}
+
+const FINGERPRINT = /^[a-z2-7]{52}$/;
+
+/** The attribute values as the element reads them; `null` when absent. */
+export interface Attributes {
+  to: string | null;
+  fingerprint: string | null;
+  profile: string | null;
+  type: string | null;
+}
+
+/**
+ * Checks the attributes before anything is fetched: `to` is an `https`
+ * URL, or `http` on a `.onion` host, with no user information (H2, H16);
+ * `fingerprint`, when present, is 52 characters of lowercase base32
+ * (schema decision 11). An empty `profile` or `type` means the default.
+ */
+export function readConfig(attributes: Attributes): Config | FormFailure {
+  const to = attributes.to?.trim() ?? "";
+  if (to === "") {
+    return new FormFailure("toMissing");
+  }
+  let url: URL;
+  try {
+    url = new URL(to);
+  } catch {
+    return new FormFailure("toInvalid");
+  }
+  const onion = url.protocol === "http:" && url.hostname.endsWith(".onion");
+  if ((url.protocol !== "https:" && !onion) || url.username !== "" || url.password !== "") {
+    return new FormFailure("toInvalid");
+  }
+  const config: Config = {
+    to,
+    profile: attributes.profile?.trim() || DEFAULT_PROFILE,
+    type: attributes.type?.trim() || DEFAULT_TYPE,
+  };
+  const fingerprint = attributes.fingerprint?.trim() ?? "";
+  if (fingerprint !== "") {
+    if (!FINGERPRINT.test(fingerprint)) {
+      return new FormFailure("fingerprintInvalid");
+    }
+    config.fingerprint = fingerprint;
+  }
+  return config;
+}
+
+/** The states of the form. */
+export type State = "idle" | "working" | "sent" | "failed";
+
+/** What happens to the form. */
+export type Event = "submit" | "done" | "fail" | "edit";
+
+const transitions: Record<State, Partial<Record<Event, State>>> = {
+  idle: { submit: "working", fail: "failed" },
+  working: { done: "sent", fail: "failed" },
+  sent: { submit: "working", edit: "idle", fail: "failed" },
+  failed: { submit: "working", edit: "idle", fail: "failed" },
+};
+
+/** The state after `event`, or `undefined` when `event` is ignored in `state`. */
+export function next(state: State, event: Event): State | undefined {
+  return transitions[state][event];
+}
+
+/** The text shown for a failure. */
+export function messageFor(failure: FormFailure, strings: Strings): string {
+  return strings[failure.reason].replace("{code}", failure.code ?? "");
+}
+
+/**
+ * Refuses a verified descriptor that does not fit the form: another owner
+ * fingerprint than the pinned one, a profile it does not offer, a type it
+ * does not accept. Nothing is sealed for such a drop.
+ */
+export function checkDrop(drop: Drop, config: Config): FormFailure | undefined {
+  if (config.fingerprint !== undefined && drop.fingerprint !== config.fingerprint) {
+    return new FormFailure("fingerprint");
+  }
+  if (!drop.profiles.includes(config.profile)) {
+    return new FormFailure("profile");
+  }
+  if (!drop.accepts.includes(config.type)) {
+    return new FormFailure("type");
+  }
+  return undefined;
+}
+
+/** The calls the form makes, as in @nightside/js/seal. Tests pass fakes. */
+export interface Calls {
+  getDescriptor(where: string, options: DescriptorOptions): Promise<Drop>;
+  seal(drop: Drop, options: SealOptions): Promise<Sealed>;
+  send(drop: Drop, sealed: Sealed, options: SendOptions): Promise<SendResult>;
+}
+
+const realCalls: Calls = { getDescriptor, seal, send };
+
+/** What the sender typed. */
+export interface Input {
+  message: string;
+  files: readonly Blob[];
+}
+
+/** The form tried to reach an origin H16 does not allow. Never expected. */
+class OriginRefused extends Error {}
+
+function originOf(address: string): string | undefined {
+  try {
+    return new URL(address).origin;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A fetch that refuses every origin not in `allowed` (H16, "Nothing kept,
+ * nothing else contacted") and records whether the network failed.
+ */
+function guardedFetch(base: () => typeof fetch, allowed: ReadonlySet<string>) {
+  const track = { threw: false };
+  const guarded = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const origin = originOf(url);
+    if (origin === undefined || !allowed.has(origin)) {
+      throw new OriginRefused(`refused a request to ${origin ?? "an invalid URL"}`);
+    }
+    try {
+      return await base()(input, init);
+    } catch (e) {
+      track.threw = true;
+      throw e;
+    }
+  };
+  return { fetch: guarded as typeof fetch, track };
+}
+
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/**
+ * Maps an error of the descriptor step (`stage` "descriptor"), the seal
+ * step or the send step to a failure. The wasm build reports rule failures
+ * as an Error whose text is all there is to tell them apart: "pinned" (a
+ * descriptor whose fingerprint is not the pinned one) and "compact cap" (an
+ * envelope `send` refused before sending, crates/nightside-wasm).
+ */
+export function classify(
+  e: unknown,
+  stage: "descriptor" | "seal" | "send",
+  networkFailed: boolean,
+): FormFailure {
+  if (e instanceof FormFailure) {
+    return e;
+  }
+  if (e instanceof IntegrityError) {
+    return new FormFailure("integrity", undefined, { cause: e });
+  }
+  if (networkFailed) {
+    return new FormFailure("unreachable", undefined, { cause: e });
+  }
+  if (e instanceof CarrierError) {
+    if (e.status === 429) {
+      return new FormFailure("busy", e.code, { cause: e });
+    }
+    if (e.status === 503) {
+      return new FormFailure("full", e.code, { cause: e });
+    }
+    if (stage === "descriptor") {
+      return new FormFailure("descriptor", e.code, { cause: e });
+    }
+    if (e.status === 413) {
+      return new FormFailure("tooLarge", e.code, { cause: e });
+    }
+    return new FormFailure("refused", e.code ?? String(e.status), { cause: e });
+  }
+  const text = message(e);
+  if (stage === "descriptor" && !(e instanceof OriginRefused)) {
+    return new FormFailure(/pinned/.test(text) ? "fingerprint" : "descriptor", undefined, {
+      cause: e,
+    });
+  }
+  if (stage === "seal" && /expected fingerprint/.test(text)) {
+    return new FormFailure("fingerprint", undefined, { cause: e });
+  }
+  if (stage === "send" && /compact cap/.test(text)) {
+    return new FormFailure("tooLarge", undefined, { cause: e });
+  }
+  return new FormFailure("failed", undefined, { cause: e });
+}
+
+/**
+ * The flow of one form: the verified descriptor, fetched once and kept
+ * until a failure, then seal and send. Holds no plaintext between calls.
+ */
+export class Sender {
+  readonly config: Config;
+  readonly #calls: Calls;
+  readonly #fetch: () => typeof fetch;
+  #drop: Promise<Drop> | undefined;
+
+  constructor(config: Config, calls: Calls = realCalls, fetchImpl?: typeof fetch) {
+    this.config = config;
+    this.#calls = calls;
+    this.#fetch = () => fetchImpl ?? globalThis.fetch;
+  }
+
+  /**
+   * The drop's descriptor, fetched from the origin of `to` and verified
+   * (both owner signatures, and the pinned fingerprint when there is one),
+   * then checked against the form's profile and type. Fetched once; a
+   * failure is forgotten, so the next call fetches again.
+   */
+  descriptor(): Promise<Drop> {
+    if (this.#drop === undefined) {
+      const pending = this.#fetchDescriptor();
+      this.#drop = pending;
+      pending.catch(() => {
+        if (this.#drop === pending) {
+          this.#drop = undefined;
+        }
+      });
+    }
+    return this.#drop;
+  }
+
+  async #fetchDescriptor(): Promise<Drop> {
+    const { config } = this;
+    const allowed = new Set([originOf(config.to) ?? ""]);
+    const { fetch, track } = guardedFetch(this.#fetch, allowed);
+    let drop: Drop;
+    try {
+      const options: DescriptorOptions = { fetch };
+      if (config.fingerprint !== undefined) {
+        options.fingerprint = config.fingerprint;
+      }
+      drop = await this.#calls.getDescriptor(config.to, options);
+    } catch (e) {
+      throw classify(e, "descriptor", track.threw);
+    }
+    const refused = checkDrop(drop, config);
+    if (refused !== undefined) {
+      throw refused;
+    }
+    return drop;
+  }
+
+  /**
+   * Seals what the sender typed to the drop and sends it. Resolves once the
+   * drop answered 2xx; rejects with a FormFailure. A failure forgets the
+   * descriptor, so the next try fetches it again.
+   */
+  async submit(input: Input): Promise<void> {
+    if (input.message.trim() === "") {
+      throw new FormFailure("messageMissing");
+    }
+    try {
+      await this.#submit(input);
+    } catch (e) {
+      this.#drop = undefined;
+      throw e;
+    }
+  }
+
+  async #submit(input: Input): Promise<void> {
+    const { config } = this;
+    const drop = await this.descriptor();
+    let sealed: Sealed;
+    try {
+      const options: SealOptions = {
+        message: input.message,
+        files: input.files,
+        type: config.type,
+        profile: config.profile,
+      };
+      if (config.fingerprint !== undefined) {
+        options.fingerprint = config.fingerprint;
+      }
+      sealed = await this.#calls.seal(drop, options);
+    } catch (e) {
+      throw classify(e, "seal", false);
+    }
+    const allowed = new Set([config.to, ...drop.addresses].map((a) => originOf(a) ?? ""));
+    const { fetch, track } = guardedFetch(this.#fetch, allowed);
+    try {
+      await this.#calls.send(drop, sealed, { fetch });
+    } catch (e) {
+      throw classify(e, "send", track.threw);
+    } finally {
+      sealed.envelope.fill(0);
+    }
+  }
+}
