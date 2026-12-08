@@ -59,6 +59,8 @@ Every package is split by job, and every job is opt-in. A contact form that only
 | A Rust or Tauri app | `nightside-protocol` crate | `nightside::seal(&drop, msg)`, imported under the short name |
 | Scripts or a terminal | The CLI | `nightside send`, `nightside inbox` |
 
+In 0.1 the form's `to` is a drop URL, and the no-script paste page arrives at 0.2 ([spec/carriers/http.md, H16](../../spec/carriers/http.md#browser-form-in-01-h16)).
+
 ### Decided
 
 | Item | Decision |

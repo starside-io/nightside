@@ -137,7 +137,7 @@ profile-rules = {
 | 6 | limits | limits | yes | Size limits in bytes. |
 | 7 | accepts | [+ msg-type] | yes | Message types the owner takes. |
 | 8 | profiles | profiles | yes | Profiles the drop offers, with optional ttl and archive overrides. |
-| 9 | form | sha256 | no | Hash of the form bundle the drop serves. |
+| 9 | form | sha256 | no | SHA-256 of the published form script file, its SRI digest ([spec/carriers/http.md, H16](carriers/http.md#browser-form-in-01-h16)). |
 | 10 | sig | owner-sig | yes | Owner signatures. |
 
 Recipient: 1 `kid`, 2 `keys`. Carrier: 1 `kind`, 2 `addrs`, 3 `max`. Limits: 1 `compact`, 2 `message`. Profile rules: 1 `ttl`, 2 `archive`.
@@ -408,7 +408,7 @@ The owner accepted every decision below as proposed for wire version 1.
 | 15 | Carrier shape | One shape: `kind`, `addrs` list, optional `max` | Per-kind maps (`url`, `zone`, `urls`) | One shape is simpler to decode; dns puts its zone in `addrs`. |
 | 16 | Chunk size | Fixed by wire version 1 at 1,048,576 plaintext bytes, 1,048,592 sealed (spec/sealing.md, S5); `limits.chunk` dropped | Keep it in the descriptor; carry it in the header | A per-drop value would have to travel with every message for relays and archives. |
 | 17 | Per-profile overrides | Only `ttl` and `archive` | Full override set; none | `thirdParty` is fixed by the profile table and loosening it in a descriptor weakens a privacy rule. |
-| 18 | Form pin | Kept as one SHA-256; `noscript` dropped | Drop `form` until the form ships | THREAT_MODEL relies on the pinned form hash; which no-JS path a page offers is not a wire concern. Which bytes it covers is set with the form build. |
+| 18 | Form pin | Kept as one SHA-256; `noscript` dropped | Drop `form` until the form ships | THREAT_MODEL relies on the pinned form hash; which no-JS path a page offers is not a wire concern. It covers the bytes of the one published form script file, which checks the WebAssembly module it loads (spec/carriers/http.md, H16, decision 31). |
 | 19 | Descriptor freshness | No serial or expiry | Add a serial number or an expiry | Left out for size. A hostile host can replay an older signed descriptor with a revoked key until one is added. |
 | 20 | Envelope id | Computed: SHA-256 of the header | Hash of the whole ciphertext | `POST /v1/uploads` returns the id before any chunk exists, so only the header can be hashed. Resolves the conflict between nightside.md (Receipt row) and archive.md (item 1); those files are not edited yet. |
 | 21 | Receipt id presence | Optional in the header | Required | Profiles without receipts (hook, secret) have nothing to put there. |
@@ -430,7 +430,7 @@ The owner accepted every decision below as proposed for wire version 1.
 
 ## Deferred
 
-Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE parameters and content key wrapping (S1, S2), and the padding scheme (S6, S11, S14) are resolved in [spec/sealing.md](sealing.md#decisions).
+Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE parameters and content key wrapping (S1, S2), and the padding scheme (S6, S11, S14) are resolved in [spec/sealing.md](sealing.md#decisions). The bytes the form hash covers are resolved in [spec/carriers/http.md, H16](carriers/http.md#browser-form-in-01-h16).
 
 | What | Needed by |
 |---|---|
@@ -440,7 +440,6 @@ Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE
 | Proof of work algorithm and gate bytes, and the descriptor's `abuse` field (difficulty). Not in 0.1 ([spec/carriers/http.md](carriers/http.md#sender-gate-in-01-h12), decision 19). If the gate specification fixes difficulty per profile, the `abuse` field is not needed at all | A gate specification, before `contact` requires proof of work |
 | Invite token format | Before the `secret` profile ships |
 | Owner request signatures for reply calls. Inbox, fetch and ack are resolved by [spec/carriers/http.md, H7](carriers/http.md#owner-request-authentication-h7), which reply reuses | 0.4 |
-| Bytes covered by the form hash | 0.1 (form) |
 | Armor text block and its header lines | 0.2 |
 | Upload API request and response bodies | 0.3 |
 | `ref` part target format | 0.3 or later |

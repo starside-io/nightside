@@ -10,6 +10,7 @@ The HTTP API that the `http` carrier (carrier kind 1) and the `onion` carrier (k
 - `POST {addr}/messages`, one compact envelope per request, and every check a drop makes on it without any key (H6).
 - `GET {addr}/inbox`, `GET {addr}/messages/{id}` and `POST {addr}/inbox/ack`, the owner calls (H8 to H10), and how the owner authenticates them (H7).
 - Expiry, profiles and archive on a 0.1 drop (H11), the sender gate question (H12), the storage contract (H13), what a drop may store and log (H14), and transport rules (H15).
+- The 0.1 browser form (H16).
 
 Out of scope, and listed under [Deferred](#deferred): the no-JavaScript paths (`/v1/paste`, `/v1/file`), the service sealed form, the multi-part upload API, part and chunk fetch, receipts, replies, the armor text block, the DNS and relay carriers, discovery beyond the well-known location, and any proof of work algorithm.
 
@@ -606,6 +607,22 @@ The drop's front end (a reverse proxy, a platform) MUST let an `Authorization` f
 
 **Other response fields.** Every response carries `Date` (RFC 9110 requires it from a server with a clock) and `X-Content-Type-Options: nosniff`. Responses carry no `Server` version detail.
 
+## Browser form in 0.1 (H16)
+
+`@nightside/form` defines `<nightside-form>`, a web component that seals in the browser and posts one compact envelope as H6 describes. In 0.1:
+
+**Who serves it.** The website that embeds the form serves the form script file itself, from the npm package (decision 34). A drop does not serve the form bundle in 0.1.
+
+**Form hash.** The descriptor's `form` (spec/schema.md, field 9) is SHA-256 of the exact bytes of the one published form script file. It is the digest a Subresource Integrity attribute `integrity="sha256-..."` carries: SRI writes it in base64, the descriptor holds the raw 32 bytes. The form script contains the SHA-256 of the WebAssembly module it loads and MUST check the module's bytes against it before instantiating it, so the one hash covers the module too (decision 31).
+
+**`to`.** The `to` attribute is a drop URL: an `https` origin or any URL on it, or `http` when the host is a `.onion` address (decision 32). The form fetches the descriptor from `/.well-known/nightside` on that origin (H2, H5), MUST verify both owner signatures as H5 requires, and only then uses the addresses in it. The optional `fingerprint` attribute is the owner fingerprint in its 52-character text form (schema decision 11); when it is present, the form MUST refuse to seal if the descriptor's owner fingerprint differs. A key address such as `tips@example.com` is not a `to` in 0.1; key addresses arrive with discovery at 0.4.
+
+**Scripts off.** Without scripts the element shows its fallback content: a short note telling the sender to seal with the `nightside` CLI (decision 33). The no-script paste page arrives with `/v1/paste` and the armor block at 0.2.
+
+**Nothing kept, nothing else contacted.** The form MUST NOT store anything in browser storage (cookies, `localStorage`, `sessionStorage`, IndexedDB, the Cache API) and MUST NOT send a request to any origin other than the origin of `to`, the origins of the addresses in the verified descriptor, and the origin the form script was loaded from.
+
+**Success.** On a 2xx answer (H6) the form shows that the message was sent, and shows no receipt: receipts are 0.4.
+
 ## Decisions
 
 The owner answers by number.
@@ -644,6 +661,10 @@ The owner accepted every decision below as proposed for wire version 1.
 | 28 | Descriptor caching | `public, max-age=300`; everything else `no-store` | Longer, for fewer fetches; `no-cache` with `ETag` | A rotated or revoked key reaches senders within 5 minutes; the descriptor has no expiry of its own (schema decision 19) |
 | 29 | Registrations | Register nothing before 1.0: the well-known name `nightside` (not in the IANA registry today) and the `Nightside` authentication scheme stay unregistered | Request a provisional well-known registration now (RFC 8615, Specification Required) | The specification is still a draft; a registration should point at a stable document |
 | 30 | `Authorization` size cap | 7,168 characters, under nginx's default 8 KiB per header field | No cap; 16,384 | Two signatures fit with room for the longest target, and default proxies pass it |
+| 31 | Bytes the form hash covers | The one published form script file, as its SRI digest; the script checks the WebAssembly module's SHA-256 before instantiating it | A hash over a bundle of several files; a hash of the module alone | One file, one digest, usable as an SRI attribute as is; the module check inside the script extends it to the module |
+| 32 | `to` in 0.1 | A drop URL; descriptor from `/.well-known/nightside` on its origin; optional `fingerprint` attribute, checked when present | A key address such as `tips@example.com` | Uses only H2 and H5; key addresses need discovery, which is 0.4 |
+| 33 | Form with scripts off | Fallback content: a note to seal with the `nightside` CLI | A no-script paste page now | `/v1/paste` and the armor block are 0.2 |
+| 34 | Who serves the form in 0.1 | The embedding website, from the npm package | The drop serves the form bundle | No new drop endpoint in 0.1 |
 
 ## Deferred
 
@@ -652,6 +673,7 @@ The owner accepted every decision below as proposed for wire version 1.
 | `POST /v1/paste` and `POST /v1/file`, the no-JavaScript paths | 0.2 |
 | Armor text block and its header lines | 0.2 |
 | `POST /v1/form`, the service sealed form on the owner's own onion service | 0.2 (onion carrier) |
+| A drop serving the form bundle itself (decision 34) | 0.2 |
 | Onion-specific behavior beyond H15 (embedded Tor, Tor's onion proof of work) | 0.2 |
 | Multi-part upload API (`POST /v1/uploads`, `PUT /v1/uploads/{id}/{part}/{n}`, `POST /v1/uploads/{id}/seal`) | 0.3 |
 | `GET {addr}/messages/{id}/{part}/{n}`, part and chunk fetch | 0.3 |
@@ -688,6 +710,7 @@ Spec/schema.md is not edited by this document. No new field is needed in any obj
 | spec/carriers/onion.md | Abuse control native to Tor | "message proof of work runs in the browser when scripts are on, and in the CLI when they are off" | No message proof of work in 0.1 (decision 19) |
 | spec/armor.md | What the relay checks | The relay checks that the block "carries enough proof of work" | No proof of work check until a gate specification exists (decision 19) |
 | THREAT_MODEL.md | Threats, "Spam and floods" | "Proof of work computed on the sender's device, Tor's own onion proof of work, invite tokens, quotas" | 0.1 has quotas, size caps and rate limits only (decision 19) |
+| THREAT_MODEL.md | Threats, "Third parties" | "The form script, fonts and proof of work ship from the drop itself" | In 0.1 the embedding website serves the form script; a drop serving it is 0.2 (decision 34) |
 | spec/carriers/README.md | HTTP drops: functions and storage | Five storage operations, put, get, list, delete, expire, with no further contract | `put` is create if absent, expiry is absolute and hour-based, `list` is ordered (H13); a refinement rather than a contradiction |
 
 ## Sources
