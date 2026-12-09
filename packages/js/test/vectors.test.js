@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { test } from "node:test";
-import { open } from "@nightside/js/open";
+import { NightsideError, open } from "@nightside/js/open";
 import { readDescriptor } from "@nightside/js/seal";
 import { hex, read, readJson, ruleBytes, sha256, toHex, vectors } from "./helpers.js";
 
@@ -33,7 +33,10 @@ const invalidSigned = readdirSync(`${vectors}/signed/invalid`).filter((f) => f.e
 assert.equal(invalidSigned.length, signed.invalid.length);
 for (const file of invalidSigned) {
   test(`readDescriptor rejects signed/invalid/${file}`, async () => {
-    await assert.rejects(readDescriptor(read(`${vectors}/signed/invalid/${file}`)), Error);
+    await assert.rejects(
+      readDescriptor(read(`${vectors}/signed/invalid/${file}`)),
+      (e) => e instanceof NightsideError && e.code === "descriptor-invalid",
+    );
   });
 }
 
@@ -72,6 +75,7 @@ test("open returns the manifest fields of sealed/mlkem1024-p384-all-fields", asy
     keysOf(sidecar),
   );
   assert.equal(opened.type, "secret/v1");
+  assert.equal(opened.from, "Ana, desk 4");
   assert.equal(opened.body, 1);
   assert.deepEqual(
     opened.parts.map(({ kind, name, media }) => ({ kind, name, media })),
@@ -89,7 +93,10 @@ test("open returns the manifest fields of sealed/mlkem1024-p384-all-fields", asy
 for (const vector of sealed.invalid) {
   test(`open rejects sealed/${vector.file}`, async () => {
     const sidecar = readJson(`${vectors}/sealed/${vector.file.replace(/\.cbor$/, ".json")}`);
-    await assert.rejects(open(read(`${vectors}/sealed/${vector.file}`), keysOf(sidecar)), Error);
+    await assert.rejects(
+      open(read(`${vectors}/sealed/${vector.file}`), keysOf(sidecar)),
+      (e) => e instanceof NightsideError && e.code === "open-failed",
+    );
   });
 }
 

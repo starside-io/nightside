@@ -17,7 +17,8 @@ export {
   type OwnerCallOptions,
   type OwnerSigningKey,
 } from "./carrier/owner.js";
-export type { Drop } from "./internal/drop.js";
+export type { Drop, DropCarrier, DropLimits } from "./internal/drop.js";
+export { NightsideError } from "./internal/errors.js";
 export { type CallOptions, CarrierError } from "./internal/http.js";
 
 /** One of the owner's recipient keys. */
@@ -46,6 +47,8 @@ export interface Opened {
   id: Uint8Array;
   /** Manifest `type`. */
   type: string;
+  /** Manifest `from`: the sender details, if the sender typed them. */
+  from?: string;
   /** Manifest `body`: the number of the part shown as the body, if any. */
   body?: number;
   /** Parts 1 to N, in order. */
@@ -77,6 +80,7 @@ export async function open(envelope: Uint8Array, keys: ReadonlyArray<OwnerKey>):
     const r = new LayoutReader(out);
     const id = r.raw(32).slice();
     const type = r.text();
+    const from = r.optText();
     const body = r.u32();
     const count = r.u32();
     for (let i = 0; i < count; i++) {
@@ -93,7 +97,14 @@ export async function open(envelope: Uint8Array, keys: ReadonlyArray<OwnerKey>):
       parts.push(part);
     }
     r.finish();
-    return body === 0 ? { id, type, parts } : { id, type, body, parts };
+    const opened: Opened = { id, type, parts };
+    if (from !== undefined) {
+      opened.from = from;
+    }
+    if (body !== 0) {
+      opened.body = body;
+    }
+    return opened;
   } catch (e) {
     for (const part of parts) {
       part.bytes.fill(0);

@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { open } from "@nightside/js/open";
-import { readDescriptor, seal } from "@nightside/js/seal";
+import { NightsideError, readDescriptor, seal } from "@nightside/js/seal";
 import { read, readJson, signedKeys, vectors } from "./helpers.js";
 
 const minimal = read(`${vectors}/signed/minimal.cbor`);
@@ -82,37 +82,93 @@ test("two seals of the same input differ, and both open", async () => {
   }
 });
 
+/** A rejection that is a NightsideError with `code`, and whose message matches `text`. */
+const coded = (code, text) => (e) => {
+  assert.ok(e instanceof NightsideError, String(e));
+  assert.equal(e.code, code);
+  assert.match(e.message, text);
+  return true;
+};
+
+test("from round trips, and empty or blank means none", async () => {
+  for (const [from, expected] of [
+    ["Ada, ada@example.com", "Ada, ada@example.com"],
+    [" spaced\tout ", " spaced\tout "],
+    ["caf\u00e9 \u{1f319}", "caf\u00e9 \u{1f319}"],
+    ["", undefined],
+    [" \n\t ", undefined],
+    [undefined, undefined],
+  ]) {
+    const sealed = await seal(
+      minimal,
+      from === undefined ? { message: "m" } : { message: "m", from },
+    );
+    const opened = await open(sealed.envelope, signedKeys("minimal"));
+    assert.equal(opened.from, expected, JSON.stringify(from));
+    assert.equal("from" in opened, expected !== undefined);
+  }
+});
+
 test("seal re-verifies the descriptor, whatever the Drop says", async () => {
   const drop = await readDescriptor(minimal);
   const tampered = new Uint8Array(minimal);
   tampered[tampered.length - 1] ^= 1;
-  await assert.rejects(readDescriptor(tampered), /owner signature does not verify/);
-  await assert.rejects(seal(tampered, { message: "x" }), /owner signature does not verify/);
-  await assert.rejects(
-    seal({ ...drop, bytes: tampered }, { message: "x" }),
-    /owner signature does not verify/,
-  );
+  const invalid = coded("descriptor-invalid", /owner signature does not verify/);
+  await assert.rejects(readDescriptor(tampered), invalid);
+  await assert.rejects(seal(tampered, { message: "x" }), invalid);
+  await assert.rejects(seal({ ...drop, bytes: tampered }, { message: "x" }), invalid);
 });
 
 test("seal rejects a wrong or malformed fingerprint", async () => {
   const other = readJson(`${vectors}/signed/all-fields.json`).fingerprint_base32;
-  await assert.rejects(seal(minimal, { fingerprint: other }), /does not match.*nothing sealed/);
-  await assert.rejects(seal(minimal, { fingerprint: "abc" }), /52 characters/);
+  await assert.rejects(
+    seal(minimal, { fingerprint: other }),
+    coded("fingerprint-mismatch", /does not match.*nothing sealed/),
+  );
+  await assert.rejects(
+    seal(minimal, { fingerprint: "abc" }),
+    coded("fingerprint-invalid", /52 characters/),
+  );
   await seal(minimal, { fingerprint: minimalFingerprint });
 });
 
 test("seal rejects an unlisted type, profile or suite", async () => {
-  await assert.rejects(seal(minimal, { type: "tip/v2" }), /does not accept type 'tip\/v2'/);
-  await assert.rejects(seal(minimal, { profile: "secret" }), /does not offer profile secret/);
-  await assert.rejects(seal(minimal, { profile: "nope" }), /unknown profile 'nope'/);
-  await assert.rejects(seal(minimal, { suite: "mlkem1024-p384" }), /does not list suite/);
-  await assert.rejects(seal(minimal, { suite: "hqc" }), /reserved and not supported/);
-  await assert.rejects(seal(minimal, { suite: "nope" }), /unknown suite 'nope'/);
+  await assert.rejects(
+    seal(minimal, { type: "tip/v2" }),
+    coded("type-refused", /does not accept type 'tip\/v2'/),
+  );
+  await assert.rejects(
+    seal(minimal, { profile: "secret" }),
+    coded("profile-refused", /does not offer profile secret/),
+  );
+  await assert.rejects(
+    seal(minimal, { profile: "nope" }),
+    coded("profile-refused", /unknown profile 'nope'/),
+  );
+  await assert.rejects(
+    seal(minimal, { suite: "mlkem1024-p384" }),
+    coded("suite-refused", /does not list suite/),
+  );
+  await assert.rejects(
+    seal(minimal, { suite: "hqc" }),
+    coded("suite-refused", /reserved and not supported/),
+  );
+  await assert.rejects(
+    seal(minimal, { suite: "nope" }),
+    coded("suite-refused", /unknown suite 'nope'/),
+  );
+  await assert.rejects(
+    seal(minimal, { message: new Uint8Array([0xff]) }),
+    coded("text-invalid", /UTF-8/),
+  );
 });
 
 test("seal requires type and profile when several are offered", async () => {
-  await assert.rejects(seal(several, { profile: "tip" }), /several types/);
-  await assert.rejects(seal(several, { type: "tip/v1" }), /several profiles/);
+  await assert.rejects(seal(several, { profile: "tip" }), coded("type-refused", /several types/));
+  await assert.rejects(
+    seal(several, { type: "tip/v1" }),
+    coded("profile-refused", /several profiles/),
+  );
 });
 
 test("seal throws when crypto.getRandomValues is missing", async () => {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // The sender WebAssembly build, fetched and instantiated on the first call.
 
+import { coded } from "./errors.js";
 import { once, type WasmSource, wasmSource } from "./load.js";
 
 /** Where the module bytes come from, when the caller set it. */
@@ -13,7 +14,7 @@ export const senderWasm = once(async () => {
   const load =
     source ?? (() => wasmSource(new URL("../wasm/sender/nightside_wasm_bg.wasm", import.meta.url)));
   await glue.default({ module_or_path: load() });
-  return glue;
+  return coded(glue);
 });
 
 /**

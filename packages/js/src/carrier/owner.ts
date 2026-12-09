@@ -5,6 +5,7 @@
 // check of a response runs there too.
 
 import type { Drop } from "../internal/drop.js";
+import { NightsideError } from "../internal/errors.js";
 import {
   type CallOptions,
   checkResult,
@@ -79,7 +80,7 @@ async function signed(
 ): Promise<Outgoing> {
   const descriptor = drop instanceof Uint8Array ? drop : drop.bytes;
   if (owner.ed25519Seed.length !== 32 || owner.mlDsa87Seed.length !== 32) {
-    throw new Error("each owner seed is 32 bytes");
+    throw new NightsideError("each owner seed is 32 bytes", "key-invalid");
   }
   const glue = await ownerWasm();
   const w = new LayoutWriter();

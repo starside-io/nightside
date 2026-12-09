@@ -4,7 +4,7 @@
 // first call, never at import. All checks and all cryptography run in
 // WebAssembly.
 
-import { type Drop, readDrop } from "./internal/drop.js";
+import { type Drop, type DropCarrier, type DropLimits, readDrop } from "./internal/drop.js";
 import { LayoutReader, LayoutWriter } from "./internal/layout.js";
 import { entropy } from "./internal/load.js";
 import { senderWasm as wasm } from "./internal/sender-wasm.js";
@@ -16,10 +16,11 @@ export {
   type SendResult,
   send,
 } from "./carrier/sender.js";
+export { NightsideError } from "./internal/errors.js";
 export { type CallOptions, CarrierError } from "./internal/http.js";
 export type { WasmSource } from "./internal/load.js";
 export { setSenderWasm } from "./internal/sender-wasm.js";
-export type { Drop };
+export type { Drop, DropCarrier, DropLimits };
 
 /** A file to seal, when it is not a `Blob`. */
 export interface SealFile {
@@ -39,6 +40,12 @@ export interface SealOptions {
   profile?: string;
   /** Suite name. Default: the descriptor's first. */
   suite?: string;
+  /**
+   * Sender details, the manifest `from`: free text, sealed for the owner
+   * only. Empty or whitespace only means none, so the manifest has a
+   * `from` only when the sender typed one.
+   */
+  from?: string;
   /** The owner fingerprint you expect. If it differs, nothing is sealed. */
   fingerprint?: string;
 }
@@ -84,6 +91,8 @@ export async function seal(drop: Drop | Uint8Array, options: SealOptions): Promi
     w.optText(options.type);
     w.optText(options.profile);
     w.optText(options.suite);
+    const { from } = options;
+    w.optText(from === undefined || from.trim() === "" ? undefined : from);
     const { message } = options;
     if (typeof message === "string") {
       const encoded = new TextEncoder().encode(message);

@@ -7,6 +7,7 @@ test("@nightside/carrier-http is @nightside/js/carrier", async () => {
   const js = await import("@nightside/js/carrier");
   assert.deepEqual(Object.keys(carrier).sort(), [
     "CarrierError",
+    "NightsideError",
     "ack",
     "fetchMessage",
     "getDescriptor",

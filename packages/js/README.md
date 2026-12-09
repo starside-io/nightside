@@ -21,6 +21,7 @@ import { readDescriptor, seal } from "@nightside/js/seal";
 const drop = await readDescriptor(descriptorBytes); // verifies both owner signatures
 const { envelope, id } = await seal(drop, {
   message: "Meet at the north gate at nine.",
+  from: "Ada, ada@example.com", // optional sender details
   files: [file],
   fingerprint: "the owner fingerprint you were given",
 });
@@ -32,8 +33,26 @@ const { envelope, id } = await seal(drop, {
 - `suite` defaults to the descriptor's first. `type` and `profile` are required unless the descriptor offers exactly one; a value it does not list is rejected.
 - The message is sealed to every recipient with a key for the suite.
 - `message` is part 1 (kind `text`) and the manifest body. Each file is the next part (kind `file`), named after `File.name` or the given `name`.
+- `from` is the manifest `from`: the sender details, free text, sealed for the owner only. An empty or whitespace-only string means none, so the manifest has a `from` only when the sender typed one. The spec sets no length limit on it, and none is added here.
 
 Every seal reads 32 bytes from `crypto.getRandomValues`. If it is missing, `seal` throws; there is no fallback.
+
+## The Drop
+
+`readDescriptor` and `getDescriptor` return a frozen `Drop`, read from a descriptor whose owner signatures verified:
+
+| Field         | Holds                                                                                                                                                          |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fingerprint` | The owner fingerprint, 52 characters of lowercase base32                                                                                                       |
+| `suites`      | Suite names, in the owner's order of preference                                                                                                                |
+| `accepts`     | The message types the owner takes                                                                                                                              |
+| `profiles`    | Profile names                                                                                                                                                  |
+| `addresses`   | The well-formed addresses of the `http` and `onion` carriers, in descriptor order                                                                              |
+| `carriers`    | One `{ address, kind, max? }` per entry of `addresses`, in the same order: `kind` is `"http"` or `"onion"`, `max` the carrier's `max` in bytes when it has one |
+| `limits`      | `{ compact, message }`, the descriptor's `limits` in bytes                                                                                                     |
+| `bytes`       | The descriptor bytes, as read                                                                                                                                  |
+
+The compact cap of an address (spec/schema.md, "Compact cap") is the smaller of `limits.compact` and its carrier's `max`. `send` enforces it on the sealed envelope; a caller can compare the plaintext size against it first to refuse early, since the envelope is always larger than the plaintext. Sizes are numbers, exact up to 2^53.
 
 ## Send
 
@@ -74,10 +93,60 @@ Each owner call signs one request in WebAssembly with both owner keys, this devi
 ```js
 import { open } from "@nightside/js/open";
 
-const { id, type, body, parts } = await open(envelope, [{ kid, suite: "xwing", privateKey }]);
+const { id, type, from, body, parts } = await open(envelope, [{ kid, suite: "xwing", privateKey }]);
 ```
 
-Every part is opened and verified before anything is returned. Any failure rejects with one error and no plaintext.
+Every part is opened and verified before anything is returned. Any failure rejects with one error and no plaintext. `from` is the manifest's sender details, present only when the sender set them.
+
+## Errors
+
+A check that fails inside WebAssembly rejects with a `NightsideError` (exported by every entry point). Its `code` is stable and is what to branch on; its `message` is for people and may change.
+
+```js
+import { NightsideError, send } from "@nightside/js/seal";
+
+try {
+  await send(drop, sealed);
+} catch (e) {
+  if (e instanceof NightsideError && e.code === "over-compact-cap") {
+    // too large for this drop; nothing was sent
+  }
+}
+```
+
+| `code`                 | When                                                                                                           |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `descriptor-invalid`   | The descriptor does not decode strictly or its owner signatures do not verify                                  |
+| `fingerprint-invalid`  | A fingerprint given is not 52 characters of lowercase base32                                                   |
+| `fingerprint-mismatch` | The descriptor's owner fingerprint is not the one given (`fingerprint` of `seal` or `getDescriptor`)           |
+| `type-refused`         | The type is not one the descriptor accepts, or it accepts several and none was given                           |
+| `profile-refused`      | The profile is unknown or not offered, or several are offered and none was given                               |
+| `suite-refused`        | The suite is unknown, reserved (FrodoKEM, HQC) or not listed                                                   |
+| `recipient-missing`    | No recipient in the descriptor has a key for the suite                                                         |
+| `address-refused`      | The address or location given cannot be used, or the descriptor has no `http` address to default to            |
+| `over-compact-cap`     | `send`: the envelope is over the drop's compact cap; nothing was sent                                          |
+| `text-invalid`         | `seal`: a `message` given as bytes is not valid UTF-8                                                          |
+| `envelope-invalid`     | `send`: the envelope does not decode                                                                           |
+| `open-failed`          | `open`: the envelope does not open with the keys given, or fails a check                                       |
+| `key-invalid`          | A key is malformed, or the owner seeds are not the descriptor's owner key                                      |
+| `request-invalid`      | An owner call argument cannot be used: an envelope id, a cursor, an ack list out of range                      |
+| `response-invalid`     | A response with the success status fails a check (a malformed body, an envelope that is not the one asked for) |
+| `internal`             | Anything else, including a failure of the WebAssembly module itself                                            |
+
+A status from the drop that is not the call's success is a `CarrierError` instead (see [Send](#send)): its `code` is the drop's H4 error code name, such as `suite` or `too-large`. Errors that never reach WebAssembly (a network failure, an abort, `crypto.getRandomValues` missing) are plain `Error`s.
+
+## Loading the sender module yourself
+
+```js
+import { setSenderWasm } from "@nightside/js/seal";
+
+setSenderWasm(async () => {
+  const response = await fetch("/assets/nightside-sender.wasm");
+  return new Uint8Array(await response.arrayBuffer());
+});
+```
+
+`setSenderWasm(load)` replaces where the sender build's module bytes come from (by default the file next to this package). `load` runs on the first call that needs the module, and again on the next call if it rejects; whatever it resolves to (a `Response` or the bytes) is instantiated as is, and a rejection instantiates nothing. This is where a caller checks the bytes before they run: `@nightside/form` resolves only bytes whose SHA-256 matches the hash built into its script. It throws once the module has started loading, so call it before the first `readDescriptor`, `seal`, `getDescriptor` or `send`.
 
 ## Limits of this version
 

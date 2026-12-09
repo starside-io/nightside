@@ -22,5 +22,6 @@ export {
   type SendResult,
   send,
 } from "./carrier/sender.js";
-export type { Drop } from "./internal/drop.js";
+export type { Drop, DropCarrier, DropLimits } from "./internal/drop.js";
+export { NightsideError } from "./internal/errors.js";
 export { type CallOptions, CarrierError } from "./internal/http.js";

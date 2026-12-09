@@ -62,11 +62,14 @@ test("JS seal, CLI open", { skip }, async () => {
   assert.deepEqual(drop.suites, ["mlkem1024-p384", "xwing"]);
 
   for (const suite of [undefined, "xwing"]) {
+    // With sender details under the default suite, without under xwing.
+    const from = suite === undefined ? "Ada, ada@example.com" : undefined;
     const sealed = await seal(drop, {
       message: text,
       files: [new File([], "empty.txt"), { name: "big.bin", bytes: big }],
       fingerprint,
       ...(suite === undefined ? {} : { suite }),
+      ...(from === undefined ? {} : { from }),
     });
     const name = suite ?? "default";
     const envelopePath = join(dir, `js-${name}.nightside`);
@@ -82,6 +85,11 @@ test("JS seal, CLI open", { skip }, async () => {
     );
     assert.match(manifest, /empty\.txt/);
     assert.match(manifest, /big\.bin/);
+    if (from === undefined) {
+      assert.doesNotMatch(manifest, /\/ from \//);
+    } else {
+      assert.ok(manifest.includes(`/ from / 2: "${from}"`), manifest);
+    }
     assert.equal(readFileSync(join(outDir, "part-1"), "utf8"), text);
     assert.equal(readFileSync(join(outDir, "part-2")).length, 0);
     assert.deepEqual(new Uint8Array(readFileSync(join(outDir, "part-3"))), big);
@@ -98,9 +106,12 @@ test("CLI seal, JS open", { skip }, async () => {
   writeFileSync(emptyPath, new Uint8Array(0));
   writeFileSync(bigPath, big);
   for (const suite of ["mlkem1024-p384", "xwing"]) {
+    // With sender details under mlkem1024-p384, without under xwing.
+    const from = suite === "xwing" ? undefined : "Ada, ada@example.com";
     const envelopePath = join(dir, `cli-${suite}.nightside`);
     nightside(
       "seal",
+      ...(from === undefined ? [] : ["--from", from]),
       "--to",
       descriptor,
       "--fingerprint",
@@ -126,6 +137,8 @@ test("CLI seal, JS open", { skip }, async () => {
     for (const key of keys) {
       const opened = await open(envelope, [key]);
       assert.equal(opened.type, "contact/v1");
+      assert.equal(opened.from, from);
+      assert.equal("from" in opened, from !== undefined);
       assert.equal(opened.body, 1);
       assert.deepEqual(
         opened.parts.map(({ kind, name }) => ({ kind, name })),
