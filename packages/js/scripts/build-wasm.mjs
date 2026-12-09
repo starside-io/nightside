@@ -41,7 +41,7 @@ const pkg = dirname(here);
 const root = join(pkg, "..", "..");
 const KNOWN = ["sender", "owner", "drop"];
 const NAME = "nightside_wasm";
-// The WebAssembly features rustc 1.89 enables by default for
+// The WebAssembly features rustc 1.94 enables by default for
 // wasm32-unknown-unknown. The release profile strips the target_features
 // section, so wasm-opt is told explicitly.
 const FEATURES = [
