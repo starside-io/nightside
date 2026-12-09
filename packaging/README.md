@@ -36,8 +36,8 @@ plan -> build (six targets) -> checksums -> gate -> github-release -> homebrew
 - `gate` checks that `release-files` holds exactly one archive per target plus `SHA256SUMS`, rebuilds `SHA256SUMS` from the archives and requires it to match, and runs `gh attestation verify` on every file. Nothing publishes unless it passes.
 - The publishing jobs run in the `release` environment and use only `release-files` from the same run:
   - `github-release` publishes the release with its files (as a prerelease for a prerelease tag).
-  - `npm` publishes the six platform packages, then `@starside-io/nightside-cli`, with provenance.
-  - `crates` publishes `nightside-core`, `nightside-protocol`, `nightside-carriers`, `nightside-drop` and `nightside-cli` in that order, skipping any with `publish = false`.
+  - `npm` publishes the six platform packages, then `@starside-io/nightside-cli`, with provenance. It uses the `NPM_TOKEN` secret of the `release` environment when it is set, and trusted publishing (OIDC) when it is not; the log says which.
+  - `crates` publishes `nightside-core`, `nightside-protocol`, `nightside-carriers`, `nightside-drop` and `nightside-cli` in that order, skipping any with `publish = false`. It uses the `CARGO_REGISTRY_TOKEN` secret of the `release` environment when it is set, and trusted publishing (OIDC) when it is not; the log says which.
   - `homebrew` commits the formula to `starside-io/homebrew-tap` once the GitHub release is published, since the formula points at its files.
 
 Each publishing job skips what is already published, so a failed job can be re-run from the Actions page. A prerelease tag (`vX.Y.Z-rc.1`) is published as a GitHub prerelease and under the npm dist-tag `next`, and is not pushed to the Homebrew tap.
@@ -75,13 +75,27 @@ Still to do, once, by an owner:
 
 1. **Let tags deploy to `release`.** The workflow runs on the tag, not on `main`, so a `release` environment limited to `main` rejects every publishing job. In the environment's deployment branches and tags, add the tag rule `v*.*.*` (and drop `main` if nothing else uses the environment). Add a required reviewer there if a second person should approve each release.
 
-2. **npm.** The packages publish under the owner's existing `@starside-io` scope. For each of the seven packages (`@starside-io/nightside-cli`, `@starside-io/nightside-cli-darwin-arm64`, `@starside-io/nightside-cli-darwin-x64`, `@starside-io/nightside-cli-linux-arm64`, `@starside-io/nightside-cli-linux-x64`, `@starside-io/nightside-cli-win32-arm64`, `@starside-io/nightside-cli-win32-x64`), add a trusted publisher: GitHub Actions, repository `starside-io/nightside`, workflow `release.yml`, environment `release`. npm has only allowed this on a package that already exists; if that is still the case, publish each package's first version by hand from a maintainer machine with 2FA (from the output of `npm/build-platform-packages.mjs`), then add the trusted publisher. Afterwards set each package to require 2FA and disallow tokens, so only the workflow can publish.
+2. **npm token.** The packages publish under the owner's existing `@starside-io` scope. On npmjs.com, create a granular access token: Packages and scopes read and write, scope `@starside-io`, bypass 2FA enabled, and an expiry date. Store it in the `release` environment:
 
-3. **crates.io.** For each of `nightside-core`, `nightside-protocol`, `nightside-carriers`, `nightside-drop` and `nightside-cli`, add a trusted publisher: repository `starside-io/nightside`, workflow `release.yml`, environment `release`. crates.io needs the crate to exist first, so the first version of each is published by hand with a short-lived token, in that order, and the token is revoked after.
+   ```
+   gh secret set NPM_TOKEN --env release --repo starside-io/nightside
+   ```
+
+   The command asks for the value, so it never lands in shell history. Replace the token before it expires.
+
+3. **crates.io token.** On crates.io, Account Settings, API Tokens: create a token with the scopes `publish-new` and `publish-update`, crate pattern `nightside-*`, and an expiry date. Store it in the `release` environment:
+
+   ```
+   gh secret set CARGO_REGISTRY_TOKEN --env release --repo starside-io/nightside
+   ```
+
+   Replace the token before it expires.
 
 4. **Homebrew tap.** The deploy key behind `HOMEBREW_TAP_DEPLOY_KEY` needs write access on `starside-io/homebrew-tap`, and on that repository only. The formula is committed as `Formula/nightside.rb`, so `brew install starside-io/tap/nightside` finds it.
 
 5. **cargo binstall.** Nothing to set up: the archive names (`nightside-cli-<target>.tar.gz` at `releases/download/vX.Y.Z/`) are among the ones `cargo binstall nightside-cli` tries by default.
+
+Optional, once the packages and crates exist after the first release: switch to trusted publishing and drop the stored tokens. Add a trusted publisher to each of the seven npm packages (`@starside-io/nightside-cli` and `@starside-io/nightside-cli-darwin-arm64`, `-darwin-x64`, `-linux-arm64`, `-linux-x64`, `-win32-arm64`, `-win32-x64`) and each of the five crates: repository `starside-io/nightside`, workflow `release.yml`, environment `release`. Then delete the secrets (`gh secret delete NPM_TOKEN --env release --repo starside-io/nightside`, and the same for `CARGO_REGISTRY_TOKEN`) and revoke the tokens. The workflow needs no change: without a secret it publishes with trusted publishing.
 
 ## Tools
 
