@@ -77,6 +77,7 @@ fn run(dir: &Scratch, args: &[&str]) -> Out {
         .current_dir(&dir.0)
         .env("HOME", dir.0.join("home"))
         .env("XDG_CONFIG_HOME", dir.0.join("xdg"))
+        .env("XDG_STATE_HOME", dir.0.join("state"))
         .stdin(Stdio::null())
         .output()
         .unwrap();

@@ -34,12 +34,18 @@ mod cmd_seal;
 mod cmd_send;
 pub mod diag;
 mod entropy;
+mod envfile;
 pub mod error;
 mod files;
 pub mod keyfile;
+#[doc(hidden)]
+pub mod mem;
 mod net;
+mod progress;
 mod remote;
 mod socks;
+mod state;
+mod upload;
 
 pub use error::{CliError, EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE};
 

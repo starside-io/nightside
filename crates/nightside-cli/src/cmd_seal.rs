@@ -2,18 +2,22 @@
 //! `nightside seal`: seals a message and files to a descriptor.
 
 use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io::{Cursor, Write};
 use std::path::Path;
 
+use nightside_carriers::http::message_cap;
 use nightside_core::{
-    Descriptor, Fingerprint, Message, MessagePart, PartKind, PartNo, ProfileId, RecipientPublicKey,
-    Sealed, SuiteId, seal,
+    Descriptor, EnvelopeId, Fingerprint, PartKind, PartNo, PartSpec, ProfileId, RecipientPublicKey,
+    Sealer, StreamMessage, SuiteId,
 };
-use zeroize::Zeroizing;
 
 use crate::args::{self, Opt, usage};
 use crate::entropy::entropy;
+use crate::envfile::{self, Input};
 use crate::error::CliError;
-use crate::files::{Mode, is_dash, read_input, write_output};
+use crate::files::{Mode, create_new, is_dash, read_input};
+use crate::progress::Progress;
 use crate::{Io, note, write_out};
 
 const CMD: &str = "seal";
@@ -32,6 +36,16 @@ binary envelope: a -----BEGIN NIGHTSIDE MESSAGE----- line, base64 in lines
 of 64 characters, and an -----END NIGHTSIDE MESSAGE----- line, to paste into
 a drop's page, an email or a chat. Both forms are the same envelope; 'open',
 'inspect' and a drop take either.
+
+Each file is read twice at most in slices of one chunk (1 MiB) and never
+held whole, so a message of any size the descriptor allows (its
+limits.message) can be sealed; a larger one is refused before anything is
+sealed. A file that changes size while it is sealed stops the seal, and
+FILE is removed. Standard input ('-') is read whole into memory. The
+envelope of a message larger than the descriptor's limits.compact is
+written only to a file: with --armor or to standard output it is refused
+before sealing (an armor block holds a compact envelope, spec/armor.md, and
+standard output cannot be written out of order).
 
 The message becomes part 1, of kind text, and the manifest body. Each
 --file becomes the next part, of kind file, named after the file's last path
@@ -88,9 +102,34 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
         .verify()
         .map_err(|e| CliError::failure(format!("descriptor rejected: {e}")))?;
     plan.check_fingerprint(&descriptor, io)?;
-    let sealed = plan.seal(CMD, &descriptor, io)?;
-    let bytes = output_bytes(sealed.envelope, parsed.flag("armor"))?;
-    write_output(out, &bytes, Mode::Public, io)
+    let armor = parsed.flag("armor");
+    let prepared = plan.prepare(CMD, &descriptor, io)?;
+    let message_max = message_cap(&descriptor, None);
+    if prepared.envelope_len > message_max {
+        return Err(CliError::failure(format!(
+            "the envelope would be {} bytes, over the descriptor's message limit of {message_max} bytes; nothing sealed",
+            prepared.envelope_len
+        )));
+    }
+    let compact = descriptor.limits.compact;
+    if (armor || is_dash(out)) && prepared.envelope_len > compact {
+        let what = if armor {
+            "an armor block holds at most a compact envelope"
+        } else {
+            "a large envelope is written only to a file, not to standard output"
+        };
+        return Err(CliError::failure(format!(
+            "the envelope would be {} bytes, over the descriptor's compact limit of {compact} bytes, and {what}; seal to a file with --out FILE and without --armor; nothing sealed",
+            prepared.envelope_len
+        )));
+    }
+    if armor || is_dash(out) {
+        let envelope = prepared.into_memory(io)?;
+        let bytes = output_bytes(envelope, armor)?;
+        return crate::files::write_output(out, &bytes, Mode::Public, io);
+    }
+    prepared.into_file(Path::new(out), Mode::Public, io)?;
+    Ok(())
 }
 
 /// What `seal` writes: the binary envelope, or its canonical armor block
@@ -200,14 +239,16 @@ impl<'a> SealPlan<'a> {
         }
     }
 
-    /// Reads the message and files and seals them to every recipient of
-    /// the verified `descriptor` that has a key for the chosen suite.
-    pub(crate) fn seal(
+    /// Opens the message and files, takes their sizes, and builds the
+    /// sealer for every recipient of the verified `descriptor` that has a
+    /// key for the chosen suite: the header and the envelope id exist, no
+    /// part is sealed yet.
+    pub(crate) fn prepare(
         &self,
         cmd: &str,
         descriptor: &Descriptor,
         io: &mut Io<'_>,
-    ) -> Result<Sealed, CliError> {
+    ) -> Result<Prepared, CliError> {
         let msg_type = choose_type(cmd, self.type_arg, descriptor)?;
         let profile = choose_profile(cmd, self.profile_arg, descriptor)?;
         let suite = choose_suite(self.suite_arg, descriptor)?;
@@ -229,23 +270,31 @@ impl<'a> SealPlan<'a> {
         }
 
         // The parts: the message first, then each file.
-        let mut contents: Vec<(PartKind, Option<String>, Zeroizing<Vec<u8>>)> = Vec::new();
+        let mut inputs = Vec::new();
+        let mut specs = Vec::new();
         if let Some(path) = self.message {
-            contents.push((PartKind::Text, None, read_input(path, io)?));
+            let input = Input::open(path, io)?;
+            specs.push(PartSpec {
+                kind: PartKind::Text,
+                name: None,
+                media: None,
+                size: input.size,
+            });
+            inputs.push(input);
         }
         for (path, name) in &self.files {
-            contents.push((PartKind::File, name.clone(), read_input(path, io)?));
-        }
-        let parts: Vec<MessagePart<'_>> = contents
-            .iter()
-            .map(|(kind, name, plaintext)| MessagePart {
-                kind: *kind,
+            let input = Input::open(path, io)?;
+            specs.push(PartSpec {
+                kind: PartKind::File,
                 name: name.clone(),
                 media: None,
-                plaintext,
-            })
-            .collect();
-        let message = Message {
+                size: input.size,
+            });
+            inputs.push(input);
+        }
+        let body = self.message.and_then(|_| PartNo::new(1));
+        let part0 = envfile::part0_lens(&msg_type, self.from, body, &specs)?;
+        let message = StreamMessage {
             suite,
             profile,
             receipt: None,
@@ -253,14 +302,112 @@ impl<'a> SealPlan<'a> {
             sealed: None,
             msg_type,
             from: self.from.map(str::to_owned),
-            body: self.message.and_then(|_| PartNo::new(1)),
+            body,
             reply: None,
-            parts: &parts,
+            parts: &specs,
         };
-        seal(&message, &recipients, entropy()?)
-            .map_err(|e| CliError::failure(format!("cannot seal: {e}")))
+        let sealer = Sealer::new(&message, &recipients, entropy()?)
+            .map_err(|e| CliError::failure(format!("cannot seal: {e}")))?;
+        let envelope_len = envfile::envelope_len(sealer.header(), &part0)?;
+        let total = specs.iter().map(|s| s.size).sum();
+        Ok(Prepared {
+            sealer,
+            inputs,
+            part0,
+            envelope_len,
+            total,
+        })
     }
 }
+
+/// A message ready to seal: its sealer (header and envelope id done) and
+/// its open inputs. Sealing it consumes it, so its content key seals one
+/// plaintext only.
+pub(crate) struct Prepared {
+    sealer: Sealer,
+    inputs: Vec<Input>,
+    part0: Vec<usize>,
+    /// The length of the compact envelope it seals to.
+    pub(crate) envelope_len: u64,
+    /// The plaintext bytes of all parts.
+    total: u64,
+}
+
+impl Prepared {
+    /// The envelope id.
+    pub(crate) fn envelope_id(&self) -> EnvelopeId {
+        *self.sealer.envelope_id()
+    }
+
+    /// The header.
+    pub(crate) fn header(&self) -> &nightside_core::Header {
+        self.sealer.header()
+    }
+
+    /// The header bytes.
+    pub(crate) fn header_bytes(&self) -> &[u8] {
+        self.sealer.header_bytes()
+    }
+
+    /// Seals into memory; for envelopes within a compact cap only.
+    pub(crate) fn into_memory(mut self, io: &mut Io<'_>) -> Result<Vec<u8>, CliError> {
+        let mut out = Cursor::new(Vec::with_capacity(
+            usize::try_from(self.envelope_len).unwrap_or(0),
+        ));
+        let mut progress = Progress::new("sealing", self.total, false);
+        envfile::write_sealed(
+            self.sealer,
+            &mut self.inputs,
+            &self.part0,
+            &mut out,
+            &mut progress,
+            io,
+        )?;
+        Ok(out.into_inner())
+    }
+
+    /// Seals into the new file `path` (never overwritten), chunk by chunk,
+    /// and syncs it. On any failure the file is removed. Returns the file,
+    /// still open, for a caller that locks it.
+    pub(crate) fn into_file(
+        mut self,
+        path: &Path,
+        mode: Mode,
+        io: &mut Io<'_>,
+    ) -> Result<fs::File, CliError> {
+        let file = create_new(path, mode)?;
+        let mut progress = Progress::new("sealing", self.total, self.total > SHOW_PROGRESS);
+        let mut writer = std::io::BufWriter::with_capacity(64 * 1024, file);
+        let result = envfile::write_sealed(
+            self.sealer,
+            &mut self.inputs,
+            &self.part0,
+            &mut writer,
+            &mut progress,
+            io,
+        )
+        .and_then(|()| {
+            writer
+                .flush()
+                .map_err(|e| CliError::failure(format!("cannot write {}: {e}", path.display())))
+        });
+        let file = writer.into_inner().map_err(|e| {
+            CliError::failure(format!("cannot write {}: {}", path.display(), e.error()))
+        });
+        let result = result.and(file).and_then(|file| {
+            file.sync_all()
+                .map_err(|e| CliError::failure(format!("cannot write {}: {e}", path.display())))?;
+            Ok(file)
+        });
+        if result.is_err() {
+            let _ = fs::remove_file(path);
+        }
+        result
+    }
+}
+
+/// Progress is shown for messages of more than this many bytes.
+pub(crate) const SHOW_PROGRESS: u64 = 8 << 20;
 
 fn choose_type(cmd: &str, arg: Option<&str>, d: &Descriptor) -> Result<String, CliError> {
     match arg {

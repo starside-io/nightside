@@ -88,6 +88,7 @@ fn run_in(dir: &Scratch, log: &mut Vec<u8>, args: &[&str], stdin: &[u8]) -> Out 
         .current_dir(&dir.0)
         .env("HOME", dir.path("home"))
         .env("XDG_CONFIG_HOME", dir.path("xdg"))
+        .env("XDG_STATE_HOME", dir.path("state"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

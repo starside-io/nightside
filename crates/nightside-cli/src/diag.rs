@@ -135,6 +135,27 @@ pub fn render(item: &Item, full: bool) -> String {
     out
 }
 
+/// Renders `item` as it appears nested at `level` (its own lines indented
+/// for that depth), with no indent before it and no final newline: for
+/// output written piece by piece.
+pub(crate) fn render_at(item: &Item, level: usize, full: bool) -> String {
+    let mut out = String::new();
+    write_item(&mut out, item, level, full);
+    out
+}
+
+/// An array item.
+pub(crate) fn array_item(items: Vec<Item>) -> Item {
+    array(items)
+}
+
+/// A byte string item, with an optional comment before it.
+pub(crate) fn bytes_item(v: &[u8], before: Option<String>) -> Item {
+    let mut item = bytes(v);
+    item.before = before;
+    item
+}
+
 fn indent(out: &mut String, level: usize) {
     for _ in 0..level {
         out.push_str("  ");

@@ -98,6 +98,7 @@ fn run(dir: &Scratch, log: &mut Vec<u8>, args: &[&str]) -> Out {
         .current_dir(&dir.0)
         .env("HOME", dir.0.join("home"))
         .env("XDG_CONFIG_HOME", dir.0.join("xdg"))
+        .env("XDG_STATE_HOME", dir.0.join("state"))
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -688,7 +689,8 @@ fn wrong_fingerprint_and_oversize_send_nothing() {
     let server = DropServer::start(listener, &dir.0.join("d.cbor"), dir.0.join("store"));
     let base = format!("https://127.0.0.1:{port}/v1");
     fs::write(dir.0.join("m.txt"), b"hello").unwrap();
-    fs::write(dir.0.join("big.bin"), pattern(8_000, 3)).unwrap();
+    // Over the message cap (1,000,000 bytes), not only the compact cap.
+    fs::write(dir.0.join("big.bin"), pattern(1_100_000, 3)).unwrap();
 
     let out = run(
         &dir,
@@ -727,7 +729,7 @@ fn wrong_fingerprint_and_oversize_send_nothing() {
     .failed();
     assert!(
         out.last_error()
-            .contains("over the drop's compact cap of 4096 bytes; nothing sent"),
+            .contains("over the drop's message cap of 1000000 bytes; nothing sealed or sent"),
         "{}",
         out.stderr
     );

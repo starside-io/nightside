@@ -5,21 +5,25 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
+use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
 
 use nightside_carriers::http::{
-    InboxEntry, PAGE, ack_request, compact_cap, fetch_request, inbox_request, read_ack, read_fetch,
-    read_inbox,
+    InboxEntry, PAGE, ack_request, chunk_request, compact_cap, fetch_request, head_request,
+    inbox_request, read_ack, read_chunk, read_fetch, read_head, read_inbox,
 };
-use nightside_core::{Descriptor, EnvelopeId};
+use nightside_core::{Descriptor, EnvelopeId, FULL, Header, open_head, sealed_chunk_len};
 
 use crate::args::{self, Opt, usage};
-use crate::cmd_open::{open_message, write_parts};
+use crate::cmd_open::{PartFail, open_message, open_part, place, write_parts};
+use crate::cmd_seal::SHOW_PROGRESS;
 use crate::entropy::entropy;
+use crate::envfile::read_at;
 use crate::error::CliError;
 use crate::files::{create_private_dir, key_path};
 use crate::keyfile::KeyFile;
 use crate::net::{self, Client};
+use crate::progress::Progress;
 use crate::remote::{self, PLAIN_LOOPBACK, TOR_PROXY, VIA};
 use crate::{Io, diag, note, write_out};
 
@@ -55,6 +59,19 @@ manifest. Then acknowledge the messages written, which deletes them from
 the drop (an archiving profile keeps them until they expire). A message
 whose directory DIR/<id> already holds files was stored by an earlier run:
 it is not fetched again, and is acknowledged.
+
+A message larger than the drop's compact cap is read in pieces (H28):
+its head first (the header and the sealed manifest), then every part
+chunk by chunk, each chunk verified as it comes and written to
+DIR/<id>.partial. Each part gets its name there only once it is
+accepted, and the directory becomes DIR/<id> only once every part is;
+only then is the message acknowledged. Every part is fetched (there is no
+choice of parts yet). An interrupted run leaves DIR/<id>.partial: the
+sealed chunks received so far (ciphertext, never a key) and the parts
+already accepted. The next run checks those chunks again and fetches only
+the rest. A chunk that does not verify rejects the message: DIR/<id>.partial
+is deleted and nothing is acknowledged. DIR needs room for about twice the
+largest part while it downloads.
 
 A message that fails to open is reported with its id and the reason and is
 not written. By default it is not acknowledged either, so it stays on the
@@ -299,6 +316,38 @@ fn receive(
             stored.push(id);
             continue;
         }
+        if entry.size > cap {
+            match receive_large(session, &id, out_dir, cap, entry.size, io)? {
+                Large::Stored(manifest) => {
+                    let mut out = diag::comment(&format!(
+                        "message {text}: part n is written to part-n in the directory {text} of the output directory"
+                    ));
+                    out.push('\n');
+                    out.push_str(&manifest);
+                    write_out(io, out.as_bytes())?;
+                    stored.push(id);
+                }
+                Large::Rejected(e) => {
+                    note(
+                        io,
+                        &format!("message {text} did not open: {e}; not written"),
+                    )?;
+                    failed.push(id);
+                    problems += 1;
+                }
+                Large::Later(e) => {
+                    note(
+                        io,
+                        &format!(
+                            "message {text}: {}; what was received and verified is kept, and the next run continues from there",
+                            e.message()
+                        ),
+                    )?;
+                    problems += 1;
+                }
+            }
+            continue;
+        }
         let envelope = match session.fetch(&id, cap, io) {
             Ok(envelope) => envelope,
             Err(e) => {
@@ -344,4 +393,230 @@ fn receive(
         )));
     }
     Ok(())
+}
+
+/// What became of a message read in pieces.
+enum Large {
+    /// Every part is accepted and in DIR/<id>; the manifest to print.
+    Stored(String),
+    /// The message did not open or a part did not verify: nothing kept.
+    Rejected(String),
+    /// A network or file problem: what was verified is kept for the next
+    /// run.
+    Later(CliError),
+}
+
+impl Session<'_> {
+    /// The envelope head of `id` (H28), checked against the id.
+    fn head(&self, id: &EnvelopeId, cap: u64) -> Result<Vec<u8>, CliError> {
+        let reply = self.client.send_retrying(
+            &|| {
+                head_request(
+                    self.keys.owner(),
+                    &self.addr,
+                    id,
+                    remote::now()?,
+                    entropy()?,
+                )
+                .map_err(|e| CliError::failure(format!("cannot sign the head request: {e}")))
+            },
+            cap,
+        )?;
+        read_head(reply.status, &reply.body, id)
+            .map_err(|e| remote::owner_refused("cannot fetch its head", e, &reply))?;
+        Ok(reply.body)
+    }
+
+    /// Chunk `index` of part `part` of `id` into `buf`, its length checked
+    /// against the header before it is opened (H28).
+    fn chunk(
+        &self,
+        id: &EnvelopeId,
+        header: &Header,
+        part: u64,
+        index: u64,
+        buf: &mut Vec<u8>,
+    ) -> Result<(), CliError> {
+        let reply = self.client.send_retrying(
+            &|| {
+                chunk_request(
+                    self.keys.owner(),
+                    &self.addr,
+                    id,
+                    part,
+                    index,
+                    remote::now()?,
+                    entropy()?,
+                )
+                .map_err(|e| CliError::failure(format!("cannot sign the chunk request: {e}")))
+            },
+            FULL as u64,
+        )?;
+        read_chunk(reply.status, &reply.body, header, part, index).map_err(|e| {
+            remote::owner_refused(
+                &format!("cannot fetch chunk {index} of part {part}"),
+                e,
+                &reply,
+            )
+        })?;
+        *buf = reply.body;
+        Ok(())
+    }
+}
+
+/// The byte offsets in a part's chunk cache of each chunk, and how many
+/// whole chunks a cache of `len` bytes holds.
+fn cached_chunks(padded: u64, count: u64, len: u64) -> (u64, u64) {
+    let mut at = 0u64;
+    for index in 0..count {
+        let n = sealed_chunk_len(padded, index).map_or(u64::MAX, |n| n as u64);
+        if at.saturating_add(n) > len {
+            return (index, at);
+        }
+        at += n;
+    }
+    (count, at)
+}
+
+/// Reads a message larger than the compact cap in pieces (H28, H30) into
+/// DIR/<id>, by way of DIR/<id>.partial.
+///
+/// Kept between runs in DIR/<id>.partial, all 0600 in a 0700 directory:
+/// `part-n.sealed`, the sealed chunks of part n received so far, in
+/// order (ciphertext only); `part-n`, a part already accepted. A resumed
+/// part opens its cached chunks again from the first, through a new
+/// opener, so every byte is verified again and the part's hash is
+/// computed whole: nothing is trusted because it was on disk. The
+/// provisional plaintext `part-n.tmp` is rewritten each run.
+fn receive_large(
+    session: &Session<'_>,
+    id: &EnvelopeId,
+    out_dir: &Path,
+    cap: u64,
+    size: u64,
+    io: &mut Io<'_>,
+) -> Result<Large, CliError> {
+    let text = id.to_base32();
+    let body = match session.head(id, cap.saturating_mul(2).saturating_add(64)) {
+        Ok(body) => body,
+        Err(e) => return Ok(Large::Later(e)),
+    };
+    let head = match nightside_core::EnvelopeHead::decode(&body) {
+        Ok(head) => head,
+        Err(e) => return Ok(Large::Later(CliError::failure(format!("its head: {e}")))),
+    };
+    let opened = match open_head(&head, &session.keys.recipient_keys()) {
+        Ok(opened) => opened,
+        Err(e) => return Ok(Large::Rejected(e.to_string())),
+    };
+    let header = opened.header().clone();
+    let work = out_dir.join(format!("{text}.partial"));
+    create_private_dir(&work)?;
+    let total: u64 = header
+        .sizes
+        .iter()
+        .filter_map(|&p| nightside_core::sealed_part_len(p).ok())
+        .sum();
+    let mut progress = Progress::new("downloading", total, size > SHOW_PROGRESS);
+    let mut done = 0u64;
+    for (i, &padded) in header.sizes.iter().enumerate() {
+        let n = i as u64 + 1;
+        let accepted = work.join(format!("part-{n}"));
+        let part_len = nightside_core::sealed_part_len(padded).unwrap_or(0);
+        if accepted.exists() {
+            done += part_len;
+            continue;
+        }
+        let cache_path = work.join(format!("part-{n}.sealed"));
+        let tmp = work.join(format!("part-{n}.tmp"));
+        let count = nightside_core::chunk_count(padded);
+        let mut cache = match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode_private()
+            .open(&cache_path)
+        {
+            Ok(file) => file,
+            Err(e) => {
+                return Ok(Large::Later(CliError::failure(format!(
+                    "cannot write {}: {e}",
+                    cache_path.display()
+                ))));
+            }
+        };
+        let len = cache.metadata().map(|m| m.len()).unwrap_or(0);
+        // A chunk cut short by an interruption is dropped.
+        let (cached, cached_len) = cached_chunks(padded, count, len);
+        if cache.set_len(cached_len).is_err() {
+            return Ok(Large::Later(CliError::failure(format!(
+                "cannot write {}",
+                cache_path.display()
+            ))));
+        }
+        let mut offset = 0u64;
+        let mut fetch = |index: u64, buf: &mut Vec<u8>| -> Result<(), CliError> {
+            let chunk_len =
+                sealed_chunk_len(padded, index).map_err(|e| CliError::failure(e.to_string()))?;
+            if index < cached {
+                read_at(&mut cache, offset, chunk_len, buf)?;
+            } else {
+                session.chunk(id, &header, n, index, buf)?;
+                cache
+                    .seek(std::io::SeekFrom::End(0))
+                    .and_then(|_| cache.write_all(buf))
+                    .map_err(|e| {
+                        CliError::failure(format!("cannot write {}: {e}", cache_path.display()))
+                    })?;
+            }
+            offset += chunk_len as u64;
+            done += chunk_len as u64;
+            Ok(())
+        };
+        let result = open_part(&opened, n, &tmp, &mut fetch);
+        progress.update(done, io)?;
+        match result {
+            Ok(()) => {
+                place(&tmp, &accepted)?;
+                let _ = fs::remove_file(&cache_path);
+            }
+            Err(PartFail::Rejected(e)) => {
+                progress.finish(io)?;
+                let _ = fs::remove_dir_all(&work);
+                return Ok(Large::Rejected(format!("part {n}: {e}")));
+            }
+            Err(PartFail::Io(e)) => {
+                progress.finish(io)?;
+                let _ = fs::remove_file(&tmp);
+                return Ok(Large::Later(e));
+            }
+        }
+    }
+    progress.finish(io)?;
+    let final_dir = out_dir.join(&text);
+    // An empty directory left by an earlier failed write is replaced.
+    let _ = fs::remove_dir(&final_dir);
+    fs::rename(&work, &final_dir)
+        .map_err(|e| CliError::failure(format!("cannot rename {}: {e}", work.display())))?;
+    Ok(Large::Stored(diag::render(
+        &diag::manifest(opened.manifest()),
+        false,
+    )))
+}
+
+/// Owner-only permissions for a file created through `OpenOptions`.
+trait PrivateMode {
+    fn mode_private(&mut self) -> &mut Self;
+}
+
+impl PrivateMode for std::fs::OpenOptions {
+    fn mode_private(&mut self) -> &mut Self {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            self.mode(0o600);
+        }
+        self
+    }
 }

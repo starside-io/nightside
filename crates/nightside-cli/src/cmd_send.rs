@@ -3,36 +3,64 @@
 //! (spec/carriers/http.md, H5 and H6).
 
 use std::ffi::OsString;
+use std::fs;
+use std::path::Path;
 
-use nightside_carriers::http::{compact_cap, read_send, send_request};
+use nightside_carriers::http::{read_send, send_caps, send_request};
+use nightside_core::EnvelopeId;
 
-use crate::args::{self, Opt};
+use crate::args::{self, Opt, usage};
 use crate::cmd_seal::SealPlan;
 use crate::error::CliError;
-use crate::files::{Mode, write_output};
-use crate::net;
+use crate::files::{Mode, create_new, write_output};
+use crate::net::{self, Client};
 use crate::remote::{self, PLAIN_LOOPBACK, TOR_PROXY, VIA};
-use crate::{Io, write_out};
+use crate::state::{self, Pending};
+use crate::upload::{self, UploadError};
+use crate::{Io, note, write_out};
 
 const CMD: &str = "send";
 
 pub(crate) const HELP: &str = "\
 Usage: nightside send --to WHERE [--fingerprint FP] [--type TYPE]
          [--profile NAME] [--suite NAME] [--from TEXT] [--message FILE]
-         [--file PATH]... [--out FILE]
+         [--file PATH]... [--out FILE] [--state-dir DIR]
          [--tor-proxy socks5h://HOST:PORT] [--via onion|http]
+       nightside send --resume ID [--state-dir DIR]
+         [--tor-proxy socks5h://HOST:PORT]
+       nightside send --pending [--state-dir DIR]
+       nightside send --discard ID [--state-dir DIR]
 
 Fetch and verify the owner's descriptor, seal the message and files to it
-exactly as 'seal' does, and post the envelope to the drop. Print the
+exactly as 'seal' does, and send the envelope to the drop. Print the
 envelope id (52 characters) on standard output.
 
 WHERE is a carrier address or an origin, such as
 https://drop.example.com/v1 or http://exampleabcxyz.onion/v1, from whose
 origin the descriptor is fetched at /.well-known/nightside; or a local
 descriptor file ('-' for standard input). Either way the descriptor's owner
-signatures are verified before anything in it is used. An envelope over the
-drop's compact cap is refused before it is sent. Any 2xx answer means the
-drop committed the envelope.
+signatures are verified before anything in it is used. Any 2xx answer
+means the drop committed the envelope.
+
+Large messages. An envelope up to the drop's compact cap goes in one
+request. A larger one, up to the drop's message cap, is sealed chunk by
+chunk into a file in the state directory and uploaded from it in pieces
+of 1 MiB, four at a time, each retried on a broken connection or a busy
+drop; the file is deleted once the drop has committed the message. A
+message over the message cap, or over the compact cap at a drop that
+takes no uploads, is refused before anything is sealed. Progress goes to
+standard error.
+
+If the upload is interrupted (the network, Ctrl-C, a crash), the sealed
+message stays in the state directory and the run says how to continue:
+'nightside send --resume ID' uploads the same sealed message again from
+where the drop stands, with the same envelope id. It never seals again.
+While an upload to a drop is pending, a new large message to the same
+drop is refused until the pending one is resumed or discarded. A pending
+upload whose time on the drop ran out (24 to 25 hours after it was
+opened) is sent again from the start by --resume. The state directory
+holds sealed bytes only, plus the drop's address and owner fingerprint;
+never a key and never plaintext.
 
 The address the envelope goes to:
   - an onion WHERE, or --via onion: the descriptor's first onion address,
@@ -57,10 +85,25 @@ Options:
                      manifest for the owner only. Empty or only spaces:
                      none are sent
   --message FILE     The message text ('-' for standard input)
-  --file PATH        A file to attach ('-' for standard input, unnamed).
-                     Repeat for more
+  --file PATH        A file to attach ('-' for standard input, unnamed, and
+                     read whole into memory). Repeat for more
   --out FILE         Also save the envelope to FILE before sending it. FILE
                      is never overwritten
+
+Pending uploads:
+  --state-dir DIR    Where sealed messages wait while they are uploaded
+                     (default: $XDG_STATE_HOME/nightside/uploads, or
+                     ~/.local/state/nightside/uploads). Created with mode
+                     0700, files 0600. On Tails or another amnesic system,
+                     point it at a RAM disk to keep nothing, or at a
+                     removable disk to resume after a restart
+  --resume ID        Continue the pending upload ID to the address it was
+                     sealed for. Takes only --state-dir, --tor-proxy and
+                     the test-only switch
+  --pending          List pending uploads: id, size in bytes, address and
+                     owner fingerprint, one per line
+  --discard ID       Delete the pending upload ID. What the drop already
+                     holds of it expires there unread
 
 Tor:
   --tor-proxy socks5h://HOST:PORT
@@ -71,7 +114,8 @@ Tor:
                      Tor resolves every name, and onion names never reach
                      DNS. HOST is 127.0.0.1, [::1] or localhost. Each run
                      uses a fresh random SOCKS username and password, so
-                     Tor gives it a circuit of its own
+                     Tor gives it a circuit of its own; every request of
+                     an upload uses that one circuit
   --via onion|http   Use the descriptor's first onion address (needs
                      --tor-proxy; fails rather than use http), or its first
                      http address (through Tor when --tor-proxy is given)
@@ -95,10 +139,40 @@ const OPTS: &[Opt] = &[
     Opt::value("from"),
     Opt::value("message"),
     Opt::many("file"),
+    Opt::value("state-dir"),
+    Opt::value("resume"),
+    Opt::flag("pending"),
+    Opt::value("discard"),
     Opt::value(TOR_PROXY),
     Opt::value(VIA),
     Opt::flag(PLAIN_LOOPBACK),
 ];
+
+/// The options a run on a pending upload may take besides its own.
+fn only(parsed: &args::Parsed, mode: &str, allowed: &[&str]) -> Result<(), CliError> {
+    for (name, _) in &parsed.opts {
+        if *name != mode && *name != "state-dir" && !allowed.contains(name) {
+            return Err(usage(CMD, format!("--{mode} does not take --{name}")));
+        }
+    }
+    Ok(())
+}
+
+/// The envelope id of a pending upload as given on the command line.
+fn pending_id(parsed: &args::Parsed, opt: &str) -> Result<Option<EnvelopeId>, CliError> {
+    parsed
+        .value(opt)
+        .map(|v| {
+            let text = args::text(CMD, opt, v)?;
+            EnvelopeId::from_base32(text).map_err(|_| {
+                usage(
+                    CMD,
+                    format!("--{opt} must be an envelope id, 52 characters of lowercase base32"),
+                )
+            })
+        })
+        .transpose()
+}
 
 pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
     let parsed = args::parse(CMD, args, OPTS)?;
@@ -106,6 +180,19 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
         return write_out(io, HELP.as_bytes());
     }
     args::no_positionals(CMD, &parsed)?;
+    let dir = state::state_dir(parsed.value("state-dir"))?;
+    if parsed.flag("pending") {
+        only(&parsed, "pending", &[])?;
+        return list_pending(&dir, io);
+    }
+    if let Some(id) = pending_id(&parsed, "discard")? {
+        only(&parsed, "discard", &[])?;
+        return discard(&dir, &id, io);
+    }
+    if let Some(id) = pending_id(&parsed, "resume")? {
+        only(&parsed, "resume", &[TOR_PROXY, PLAIN_LOOPBACK])?;
+        return resume(&parsed, &dir, &id, io);
+    }
     let to = parsed.required("to", CMD)?;
     let source = remote::source(CMD, "to", to)?;
     let stdin_inputs = match source {
@@ -129,25 +216,200 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
     let descriptor = remote::descriptor(&client, &source, io)?;
     plan.check_fingerprint(&descriptor, io)?;
     let addr = remote::choose_addr(&descriptor, &choice, "sending to", io)?;
-    let carrier = descriptor.carriers.iter().find(|c| c.addrs.contains(&addr));
-    let cap = compact_cap(&descriptor, carrier);
+    let (compact, message) = send_caps(&descriptor, &addr);
 
-    let sealed = plan.seal(CMD, &descriptor, io)?;
-    let size = sealed.envelope.len() as u64;
-    if size > cap {
+    let prepared = plan.prepare(CMD, &descriptor, io)?;
+    let size = prepared.envelope_len;
+    if size <= compact {
+        let envelope = prepared.into_memory(io)?;
+        let id = EnvelopeId::from_header_bytes(
+            nightside_core::Envelope::decode(&envelope)
+                .map_err(|e| CliError::failure(format!("cannot seal: {e}")))?
+                .header_bytes(),
+        )
+        .map_err(|e| CliError::failure(format!("cannot seal: {e}")))?;
+        if let Some(out) = out {
+            write_output(out, &envelope, Mode::Public, io)?;
+        }
+        let reply = client.send(&send_request(&addr, &envelope), net::EMPTY_MAX, io)?;
+        read_send(reply.status, &reply.body)
+            .map_err(|e| CliError::failure(format!("the drop did not take the envelope: {e}")))?;
+        return write_out(io, format!("{}\n", id.to_base32()).as_bytes());
+    }
+    if size > message {
+        let uploads = if message <= compact {
+            format!(
+                "; this drop takes nothing over its compact cap of {compact} bytes, so no uploads"
+            )
+        } else {
+            String::new()
+        };
         return Err(CliError::failure(format!(
-            "the envelope is {size} bytes, over the drop's compact cap of {cap} bytes; nothing sent"
+            "the envelope would be {size} bytes, over the drop's message cap of {message} bytes{uploads}; nothing sealed or sent"
         )));
     }
-    if let Some(out) = out {
-        write_output(out, &sealed.envelope, Mode::Public, io)?;
-    }
 
-    let reply = client.send(&send_request(&addr, &sealed.envelope), net::EMPTY_MAX, io)?;
-    read_send(reply.status, &reply.body)
-        .map_err(|e| CliError::failure(format!("the drop did not take the envelope: {e}")))?;
-    write_out(
+    // An upload (H23): one pending upload per drop at a time, so that
+    // running the same command again never seals the message again.
+    let fingerprint = descriptor
+        .fingerprint()
+        .map_err(|e| CliError::failure(format!("descriptor rejected: {e}")))?
+        .to_base32();
+    let (pending, removed) = state::scan(&dir)?;
+    for line in removed {
+        note(io, &line)?;
+    }
+    if let Some(p) = pending
+        .iter()
+        .find(|p| p.addr == addr && p.fingerprint == fingerprint)
+    {
+        let id = p.id.to_base32();
+        return Err(CliError::failure(format!(
+            "a pending upload to this drop is waiting in {}: {id}; continue it with 'nightside send --resume {id}', or delete it with 'nightside send --discard {id}'; nothing sealed",
+            dir.display()
+        )));
+    }
+    // A message the drop would refuse costs one small request, before any
+    // sealing (H24).
+    upload::open(&client, &addr, prepared.header_bytes(), prepared.header())?;
+    state::ensure(&dir)?;
+    let id = prepared.envelope_id();
+    let text = id.to_base32();
+    state::write_info(&dir, &id, &addr, &fingerprint)?;
+    let sealing = state::sealing_path(&dir, &id);
+    let sealed = state::sealed_path(&dir, &id);
+    let result = prepared
+        .into_file(&sealing, Mode::Private, io)
+        .and_then(|file| {
+            drop(file);
+            fs::rename(&sealing, &sealed)
+                .map_err(|e| CliError::failure(format!("cannot rename {}: {e}", sealing.display())))
+        });
+    if let Err(e) = result {
+        let _ = state::remove(&dir, &id);
+        return Err(e);
+    }
+    note(
         io,
-        format!("{}\n", sealed.envelope_id.to_base32()).as_bytes(),
-    )
+        &format!(
+            "sealed message {text} ({size} bytes) into {}; if this upload is interrupted, continue it with 'nightside send --resume {text}'",
+            sealed.display()
+        ),
+    )?;
+    if let Some(out) = out {
+        copy_out(&sealed, Path::new(out))?;
+    }
+    finish_upload(&client, &dir, &addr, &id, false, io)
+}
+
+/// Copies the sealed file to `--out`, never overwriting, chunk by chunk.
+fn copy_out(from: &Path, to: &Path) -> Result<(), CliError> {
+    let mut src = fs::File::open(from)
+        .map_err(|e| CliError::failure(format!("cannot read {}: {e}", from.display())))?;
+    let mut dst = create_new(to, Mode::Public)?;
+    let result = std::io::copy(&mut src, &mut dst).and_then(|_| dst.sync_all());
+    if let Err(e) = result {
+        drop(dst);
+        let _ = fs::remove_file(to);
+        return Err(CliError::failure(format!(
+            "cannot write {}: {e}",
+            to.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Uploads the pending message `id`, then removes it from the state
+/// directory and prints its id. A conflict removes it too: it can never
+/// complete. Any other failure keeps it for --resume.
+fn finish_upload(
+    client: &Client,
+    dir: &Path,
+    addr: &str,
+    id: &EnvelopeId,
+    resuming: bool,
+    io: &mut Io<'_>,
+) -> Result<(), CliError> {
+    let text = id.to_base32();
+    let lock = state::lock(dir, id)?;
+    let result = upload::upload(client, addr, &state::sealed_path(dir, id), resuming, io);
+    drop(lock);
+    match result {
+        Ok(_) => {
+            state::remove(dir, id)?;
+            write_out(io, format!("{text}\n").as_bytes())
+        }
+        Err(UploadError::Conflict(e)) => {
+            state::remove(dir, id)?;
+            note(
+                io,
+                &format!("removed the pending upload {text}: it cannot be completed"),
+            )?;
+            Err(e)
+        }
+        Err(UploadError::Other(e)) => {
+            note(
+                io,
+                &format!(
+                    "the upload of {text} is pending in {}; continue it with 'nightside send --resume {text}' (with the same --tor-proxy, if any)",
+                    dir.display()
+                ),
+            )?;
+            Err(e)
+        }
+    }
+}
+
+fn resume(
+    parsed: &args::Parsed,
+    dir: &Path,
+    id: &EnvelopeId,
+    io: &mut Io<'_>,
+) -> Result<(), CliError> {
+    let text = id.to_base32();
+    let Some(Pending { addr, size, .. }) = state::read(dir, id)? else {
+        return Err(CliError::failure(format!(
+            "no pending upload {text} in {} (see 'nightside send --pending')",
+            dir.display()
+        )));
+    };
+    let source = remote::Source::Url(&addr);
+    let (client, _) = remote::connect(CMD, "resume", parsed, &source, io)?;
+    note(
+        io,
+        &format!("resuming the upload of {text} ({size} bytes) to {addr}"),
+    )?;
+    finish_upload(&client, dir, &addr, id, true, io)
+}
+
+fn list_pending(dir: &Path, io: &mut Io<'_>) -> Result<(), CliError> {
+    let (pending, removed) = state::scan(dir)?;
+    for line in removed {
+        note(io, &line)?;
+    }
+    let mut text = String::new();
+    for p in pending {
+        text.push_str(&format!(
+            "{} {} {} {}\n",
+            p.id.to_base32(),
+            p.size,
+            p.addr,
+            p.fingerprint
+        ));
+    }
+    write_out(io, text.as_bytes())
+}
+
+fn discard(dir: &Path, id: &EnvelopeId, io: &mut Io<'_>) -> Result<(), CliError> {
+    let text = id.to_base32();
+    if state::read(dir, id)?.is_none() {
+        return Err(CliError::failure(format!(
+            "no pending upload {text} in {}",
+            dir.display()
+        )));
+    }
+    let lock = state::lock(dir, id)?;
+    drop(lock);
+    state::remove(dir, id)?;
+    note(io, &format!("deleted the pending upload {text}"))
 }

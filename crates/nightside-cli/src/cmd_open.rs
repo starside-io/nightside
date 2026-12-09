@@ -2,25 +2,31 @@
 //! `nightside open`: opens an envelope with the key file and writes its
 //! parts.
 //!
-//! Every part is opened and verified in memory before any file is written,
-//! so a message that fails anywhere leaves no part file behind. Part files
-//! are named `part-<n>` by part number; the sender's `name` is shown in the
-//! printed manifest and is never used as a path.
+//! A binary envelope file is read chunk by chunk and never whole
+//! (spec/carriers/http.md H30): the header and part 0 first, then each part
+//! through a [`PartOpener`], whose provisional plaintext goes to a
+//! temporary file in the output directory. Only once every part is
+//! accepted do the temporary files get their names (spec/sealing.md S15),
+//! so a message that fails anywhere leaves no part file behind. Standard
+//! input and armor text are read whole, as before. Part files are named
+//! `part-<n>` by part number; the sender's `name` is shown in the printed
+//! manifest and is never used as a path.
 
 use std::borrow::Cow;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use nightside_core::open;
+use nightside_core::{FULL, OpenedHead, PartNo, open, open_head};
 use zeroize::Zeroizing;
 
 use crate::args::{self, Opt};
+use crate::envfile::EnvelopeFile;
 use crate::error::CliError;
-use crate::files::{Mode, create_new, create_private_dir, key_path, read_input};
+use crate::files::{Mode, create_new, create_private_dir, is_dash, key_path, read_input};
 use crate::keyfile::KeyFile;
-use crate::{Io, diag, write_out};
+use crate::{Io, diag, mem, write_out};
 
 const CMD: &str = "open";
 
@@ -34,6 +40,12 @@ part, print the manifest in the 'inspect' format, and
 write part n to DIR/part-n (mode 0600). The sender's file names are shown
 in the manifest only and are never used as paths. Nothing is written unless
 the whole message verifies, and no existing file is overwritten.
+
+A binary ENVELOPE file of any size is read in chunks of 1 MiB, never
+whole: each part is written to a temporary file in DIR as it verifies,
+and the files are given their names only once every part is accepted (a
+part of kind secret is held in memory until it is accepted). DIR needs
+room for the whole message.
 
 Options:
   --out-dir DIR   Directory for the part files, created (0700) if missing
@@ -50,6 +62,9 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
     let envelope_path = args::one_positional(CMD, &parsed, "ENVELOPE")?;
     let out_dir = PathBuf::from(parsed.required("out-dir", CMD)?);
     let keys = KeyFile::load(&key_path(parsed.value("key"))?)?;
+    if is_binary_file(envelope_path) {
+        return open_file(Path::new(envelope_path), &out_dir, &keys, io);
+    }
     let file = read_input(envelope_path, io)?;
     let envelope = read_envelope_file(&file)?;
 
@@ -122,4 +137,155 @@ pub(crate) fn write_parts(dir: &Path, parts: &[Zeroizing<Vec<u8>>]) -> Result<()
         }
     }
     result
+}
+
+/// Whether `path` is a regular file that starts with a CBOR array head:
+/// a binary envelope, read in chunks (spec/armor.md, A5: anything else is
+/// armor text).
+fn is_binary_file(path: &OsStr) -> bool {
+    if is_dash(path) {
+        return false;
+    }
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let mut first = [0u8; 1];
+    file.read_exact(&mut first).is_ok() && (0x80..=0x9b).contains(&first[0])
+}
+
+/// Opens a binary envelope file chunk by chunk and writes its parts.
+fn open_file(path: &Path, out_dir: &Path, keys: &KeyFile, io: &mut Io<'_>) -> Result<(), CliError> {
+    let fail =
+        |e: CliError| CliError::failure(format!("cannot open the envelope: {}", e.message()));
+    let mut envelope = EnvelopeFile::open(path).map_err(fail)?;
+    let opened = {
+        let head = envelope.head().map_err(fail)?;
+        open_head(&head, &keys.recipient_keys())
+            .map_err(|e| CliError::failure(format!("cannot open the envelope: {e}")))?
+    };
+    let parts = opened.header().sizes.len() as u64;
+    let finals: Vec<PathBuf> = (1..=parts)
+        .map(|n| out_dir.join(format!("part-{n}")))
+        .collect();
+    for path in &finals {
+        if path.exists() {
+            return Err(CliError::failure(format!(
+                "{} already exists; it is never overwritten",
+                path.display()
+            )));
+        }
+    }
+    create_private_dir(out_dir)?;
+    let temps: Vec<PathBuf> = (1..=parts)
+        .map(|n| out_dir.join(format!(".part-{n}.nightside-tmp")))
+        .collect();
+    let result = (|| {
+        for (n, tmp) in (1..=parts).zip(&temps) {
+            open_part(&opened, n, tmp, &mut |index, buf| {
+                envelope.read_chunk(n, index, buf)
+            })
+            .map_err(|e| match e {
+                PartFail::Io(e) => e,
+                PartFail::Rejected(e) => {
+                    CliError::failure(format!("cannot open the envelope: {e}"))
+                }
+            })?;
+        }
+        place_all(&temps, &finals)
+    })();
+    for tmp in &temps {
+        let _ = fs::remove_file(tmp);
+    }
+    result?;
+    let mut text = diag::comment("manifest; part n is written to part-n in the output directory");
+    text.push('\n');
+    text.push_str(&diag::render(&diag::manifest(opened.manifest()), false));
+    write_out(io, text.as_bytes())
+}
+
+/// Gives the sealed bytes of one chunk index of a part into a buffer.
+pub(crate) type FetchChunk<'a> = dyn FnMut(u64, &mut Vec<u8>) -> Result<(), CliError> + 'a;
+
+/// Why a part was not written.
+pub(crate) enum PartFail {
+    /// Reading or writing failed; the part may be tried again.
+    Io(CliError),
+    /// The part did not verify: the message is rejected (S8).
+    Rejected(nightside_core::Error),
+}
+
+/// Opens part `part` of `opened` chunk by chunk, `fetch` giving the sealed
+/// bytes of each chunk index in order, and writes its plaintext to the new
+/// file `tmp` (0600, a leftover of an earlier run replaced). The bytes in
+/// `tmp` are provisional until this returns `Ok` (S15); on an error the
+/// caller deletes `tmp`. A part of kind `secret` is written only once
+/// accepted. Memory: one sealed chunk here and one plaintext chunk in the
+/// opener.
+pub(crate) fn open_part(
+    opened: &OpenedHead,
+    part: u64,
+    tmp: &Path,
+    fetch: &mut FetchChunk<'_>,
+) -> Result<(), PartFail> {
+    let number = PartNo::new(part).ok_or(PartFail::Rejected(nightside_core::Error::OutOfRange))?;
+    let mut opener = opened.part(number).map_err(PartFail::Rejected)?;
+    let _ = fs::remove_file(tmp);
+    let mut out = create_new(tmp, Mode::Private).map_err(PartFail::Io)?;
+    let write_err = |e: std::io::Error| {
+        PartFail::Io(CliError::failure(format!(
+            "cannot write {}: {e}",
+            tmp.display()
+        )))
+    };
+    let mut buf = Vec::with_capacity(FULL);
+    let _held = mem::hold(2 * FULL);
+    for index in 0..opener.chunk_count() {
+        fetch(index, &mut buf).map_err(PartFail::Io)?;
+        let plain = opener.open_chunk(&buf).map_err(PartFail::Rejected)?;
+        out.write_all(plain.provisional_bytes())
+            .map_err(write_err)?;
+    }
+    let accepted = opener.finish().map_err(PartFail::Rejected)?;
+    if let Some(whole) = accepted.into_plaintext().map(Zeroizing::new) {
+        out.write_all(&whole).map_err(write_err)?;
+    }
+    out.sync_all().map_err(write_err)
+}
+
+/// Gives the accepted temporary file `tmp` its name `to`, never
+/// replacing a file: a hard link that fails if `to` exists, then the
+/// temporary name removed. Where the file system has no hard links (FAT
+/// on a removable disk), a rename after checking that `to` is absent.
+pub(crate) fn place(tmp: &Path, to: &Path) -> Result<(), CliError> {
+    match fs::hard_link(tmp, to) {
+        Ok(()) => {
+            let _ = fs::remove_file(tmp);
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists || to.exists() => {
+            Err(CliError::failure(format!(
+                "{} already exists; it is never overwritten",
+                to.display()
+            )))
+        }
+        Err(_) => fs::rename(tmp, to)
+            .map_err(|e| CliError::failure(format!("cannot write {}: {e}", to.display()))),
+    }
+}
+
+/// Places every accepted part; if one cannot be placed, the ones placed
+/// here are removed again.
+fn place_all(temps: &[PathBuf], finals: &[PathBuf]) -> Result<(), CliError> {
+    for (i, (tmp, to)) in temps.iter().zip(finals).enumerate() {
+        if let Err(e) = place(tmp, to) {
+            for placed in &finals[..i] {
+                let _ = fs::remove_file(placed);
+            }
+            return Err(e);
+        }
+    }
+    Ok(())
 }

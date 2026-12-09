@@ -47,7 +47,8 @@ The descriptor is decoded and its owner signatures verified before anything is s
 - `--type` and `--profile`: required unless the descriptor offers exactly one. A type, profile or suite the descriptor does not list is refused.
 - `--message FILE` becomes part 1, of kind `text`, and the manifest `body`. Each `--file PATH` becomes the next part, of kind `file`, with `name` set to the last component of PATH (standard input gives no name). No `media` is set. `size` and `sha256` are computed by the core.
 - `--from TEXT` sets the manifest `from`, the sender details, free text sealed for the owner only. An empty or blank value sets nothing, so the manifest has a `from` only when the sender typed one. The spec sets no length limit, and none is added. `open` and `inbox` show it in the printed manifest (`/ from / 2: "..."`).
-- The descriptor's `limits` are not enforced.
+- A message over the descriptor's `limits.message` is refused before anything is sealed. Each file is read in slices of one chunk (1 MiB), never whole; its size is taken first (it goes in the header), and a file that changes size while it is sealed stops the seal and removes the output. Standard input is read whole into memory.
+- An envelope over the descriptor's `limits.compact` is written only to a file: with `--armor` (an armor block holds a compact envelope, spec/armor.md) or to standard output it is refused before sealing.
 - `--armor` writes the envelope as one armor text block (spec/armor.md, A2) instead of the binary envelope, to `--out` as usual: `-----BEGIN NIGHTSIDE MESSAGE-----`, the base64 of the envelope in lines of 64 characters, `-----END NIGHTSIDE MESSAGE-----`, each line ending with LF. It is the same envelope, with the same envelope id: paste it into a drop's page, an email or a chat. Every envelope has exactly one such block.
 
 ### Armor and the .nightside file
@@ -56,11 +57,11 @@ A `.nightside` file holds either form of one envelope, told apart by its first b
 
 ### open
 
-ENVELOPE is a binary envelope or an armor block (see above). All parts are opened and verified in memory before any file is written, so a message that fails anywhere leaves no part file. Part files are named `part-<n>` by part number and created with mode 0600. The sender's `name` is shown in the printed manifest only; it is never used as a path. On failure the error is the core's one-line reason, for example `nightside: cannot open the envelope: open failed`.
+ENVELOPE is a binary envelope or an armor block (see above). A binary envelope file is read chunk by chunk, never whole, whatever its size: each part's plaintext goes to a temporary file in DIR as its chunks verify, and all temporary files get their names only once every part is accepted (spec/sealing.md S15), so a message that fails anywhere leaves no part file. A part of kind `secret` is held in memory until accepted, as S15 requires. Standard input and armor text are read whole. Part files are named `part-<n>` by part number and created with mode 0600. The sender's `name` is shown in the printed manifest only; it is never used as a path. On failure the error is the core's one-line reason, for example `nightside: cannot open the envelope: open failed`.
 
 ### send
 
-`nightside send --to WHERE [--fingerprint FP] [--type T] [--profile P] [--suite S] [--from TEXT] [--message FILE] [--file PATH]... [--out FILE] [--tor-proxy socks5h://HOST:PORT] [--via onion|http]`
+`nightside send --to WHERE [--fingerprint FP] [--type T] [--profile P] [--suite S] [--from TEXT] [--message FILE] [--file PATH]... [--out FILE] [--state-dir DIR] [--tor-proxy socks5h://HOST:PORT] [--via onion|http]`, `nightside send --resume ID [--state-dir DIR] [--tor-proxy ...]`, `nightside send --pending [--state-dir DIR]`, `nightside send --discard ID [--state-dir DIR]`
 
 - WHERE is a carrier address or an origin (`https://drop.example.com/v1`, or `http://exampleabcxyz.onion/v1` for an onion address), from whose origin the descriptor is fetched at `/.well-known/nightside` (H2, H5); or a local descriptor file (`-` for standard input). Plain `http` is taken for an onion host only. An onion WHERE needs `--tor-proxy`; without it the command fails before any request.
 - The descriptor's owner signatures are verified, and its fingerprint checked against `--fingerprint` (or printed unchecked, as `seal` does), before any address, key or limit in it is used.
@@ -70,10 +71,34 @@ ENVELOPE is a binary envelope or an armor block (see above). All parts are opene
   - `--tor-proxy` and no `--via`: the first onion address, else the first `http` carrier address, both through Tor.
   - no `--tor-proxy`: the first `http` carrier address that is a well-formed `https` address; `onion` addresses are skipped with a note, and a descriptor with only onion addresses fails with an error naming `--tor-proxy`.
   - `--via http`: the first `http` carrier address, through Tor when `--tor-proxy` is given.
-- An envelope over the drop's compact cap (the smaller of `limits.compact` and the carrier's `max`) is refused before anything is sent or saved.
+- An envelope up to the drop's compact cap `C` (the smaller of `limits.compact` and the carrier's `max`) is posted in one request. A larger one, up to the message cap `M` (the smaller of `limits.message` and the carrier's `max`), is uploaded: see Large messages. Over `M`, or over `C` at a drop whose `limits.message` is not larger than its `limits.compact` (a drop that takes no uploads), it is refused before anything is sealed or sent.
 - `--out FILE` saves the envelope (never overwriting) before it is posted, so a failed post can be retried with the same bytes.
 - Any 2xx answer means committed (H6). Otherwise the error names the status and the error code from the body; response bytes are never printed.
 - Standard output carries the envelope id in its 52-character text form, nothing else.
+
+### Large messages
+
+A message whose envelope is larger than the drop's compact cap (256 KiB by default) and at most its message cap (the descriptor's `limits.message`, which the drop operator sets; up to many GiB) travels as an upload (spec/carriers/http.md H23 to H27):
+
+1. The upload is opened with the header first, so a drop that would refuse the message (no uploads, too large, full) costs one small request and nothing is sealed.
+2. The message is sealed chunk by chunk into `<id>.sealing` in the state directory, then renamed `<id>.nightside` once complete. `<id>` is the envelope id. Memory stays at a few chunks of 1 MiB whatever the size.
+3. It is uploaded from that file: the chunks the drop does not hold, four at a time, each retried up to six times on a broken connection or a 429, 500, 502, 503 or 504 answer (waiting 0.25 s, then twice as long each time, or the drop's `Retry-After`, at most 60 s). Then the commit, with the sealed manifest. Progress (bytes of the total) goes to standard error: one line rewritten on a terminal, one line per tenth otherwise.
+4. Once the drop has committed it, the sealed file and its address file are deleted. The state directory is then empty.
+
+**Where.** `--state-dir DIR`, else `$XDG_STATE_HOME/nightside/uploads`, else `~/.local/state/nightside/uploads`. It is created with mode 0700 and its files with 0600. On Tails or another amnesic system, point `--state-dir` at a RAM disk (nothing survives a restart, so an interrupted upload cannot be resumed after one) or at a removable or persistent disk (to resume after a restart).
+
+**What is kept on disk, and what is not.** For each pending upload exactly two files:
+
+- `<id>.nightside`: the sealed message, its compact envelope, the same bytes `seal` writes. Ciphertext and the public header only.
+- `<id>.drop`: three lines, `nightside pending upload 1`, `addr ` and the carrier address, `fingerprint ` and the owner fingerprint. Both are public facts of the owner's signed descriptor; the sealed header already names the owner's recipients by kid, so the only thing these lines add is which of the descriptor's addresses was chosen.
+
+Never a key (no content key, no part key), never plaintext, never a file name or path of the inputs. A resume therefore never seals again: it uploads the very same sealed bytes, with the same envelope id.
+
+**Resume.** If an upload is interrupted (the network, Ctrl-C, a crash), the run says so, and `nightside send --resume ID` continues it: it opens the upload again with the same header, the drop answers with the chunks it already holds, and only the rest is sent. `--resume` takes `--state-dir`, `--tor-proxy` and the test-only switch, nothing else; the address is the one the message was sealed for. `nightside send --pending` lists pending uploads (id, size, address, fingerprint); `nightside send --discard ID` deletes one. While an upload to a drop is pending, a new large message to the same drop (same address and fingerprint) is refused with the commands to resume or discard it, so running the same `send` again never seals a second copy. An upload the drop no longer holds (it expires 24 to 25 hours after it was opened) is opened again by `--resume` as a new, empty upload of the same message, and every chunk is sent again (H27). A seal that was interrupted leaves an unlocked `<id>.sealing`, which can never be resumed (its content key is gone) and is removed by the next `send` that looks at the state directory.
+
+**Failures.** A 409 `conflict` on a chunk means another party that saw the upload's id filled that slot first (H23): the message can never be completed, so the run says so, deletes the pending upload, and the message must be sent again (a new seal, a new id).
+
+**Tor.** Every request of one run, the descriptor fetch, the opens, every chunk and the commit, goes through the same SOCKS username and password, so one circuit (O3); the next message gets a new pair. A `--resume` is a new run with a new pair.
 
 ### inbox
 
@@ -83,6 +108,8 @@ ENVELOPE is a binary envelope or an armor block (see above). All parts are opene
 - Every request (inbox pages, fetches, acks) is signed with both owner keys (H7): the time from the system clock, 32 fresh bytes of OS entropy per request.
 - `--list` follows `more` until the drop has no more and prints one line per message: the envelope id, the size in bytes, the commit hour (`2026-12-07T10:00:00Z`).
 - Otherwise each listed message is fetched (its computed id must equal the listed id), opened with the key file's device keys, and written to `DIR/<id>/part-<n>` exactly as `open` does: all parts verified first, `create_new`, mode 0600, sender names never used as paths, the manifest printed in the `inspect` format. Then the messages written are acknowledged, at most 256 ids per request.
+- A message larger than the drop's compact cap is read in pieces (H28): its head (the header and the sealed manifest), checked against the id and opened, then every part chunk by chunk, each chunk's length checked against the header and its tag verified as it arrives, its plaintext written to `DIR/<id>.partial/part-<n>.tmp`. A part gets its name `part-<n>` only once accepted (S15), and `DIR/<id>.partial` becomes `DIR/<id>` only once every part is; only then is the message acknowledged. Every part is fetched: there is no option yet to fetch only some parts. Memory stays at a few chunks.
+- An interrupted download keeps `DIR/<id>.partial`: the sealed chunks received so far for the part in progress (`part-<n>.sealed`, ciphertext only) and the parts already accepted. The next run opens the cached chunks again from the first one through a new opener, so every byte is verified again and nothing is trusted for having been on disk, then fetches only the rest. A chunk that fails to verify (a hostile or broken drop) rejects the message: `DIR/<id>.partial` is deleted and nothing is acknowledged. DIR needs room for about twice the largest part while it downloads.
 - A message whose `DIR/<id>` already holds files was written by an earlier run: it is not fetched again and is acknowledged. An empty `DIR/<id>` (what a failed write leaves) is written into.
 - A message that fails to open is reported on standard error with its id and the core error and is not written. It is not acknowledged unless `--ack-failed` is given: by default it stays on the drop until it expires, so it can be tried again, for example with another key file. H10 says an owner should acknowledge a message once stored, including one that failed to open; `--ack-failed` does so (and so deletes it from the drop). Any message not written makes the command exit with 1 after the others are done.
 - `--no-ack` acknowledges nothing.
@@ -91,8 +118,8 @@ ENVELOPE is a binary envelope or an armor block (see above). All parts are opene
 ### The HTTP client
 
 - ureq with rustls, the ring provider and the bundled webpki-roots trust anchors. `https` only, except plain `http` to an onion host through Tor (H15). TLS is transport only: a descriptor is trusted for its owner signatures, never for TLS.
-- No redirect is followed, no `User-Agent`, `Accept` or `Accept-Encoding` is sent, no cookies are kept, and no proxy is taken from the environment. Of the response fields only `Date` is read: `Onion-Location` is ignored (O7), and addresses come from the signed descriptor only.
-- Timeouts: 30 seconds to connect, 120 seconds per call. Through a Tor proxy: 120 seconds to connect (the SOCKS handshake and Tor's circuit included) and 300 seconds per call (O5). Response bodies are capped: 1 MiB for a descriptor, 64 KiB for an inbox page, the compact cap for an envelope, 1 KiB for an error or an empty answer.
+- No redirect is followed, no `User-Agent`, `Accept` or `Accept-Encoding` is sent, no cookies are kept, and no proxy is taken from the environment. Of the response fields only `Date` and `Retry-After` (a number of seconds, for retries of uploads and chunk reads) are read: `Onion-Location` is ignored (O7), and addresses come from the signed descriptor only.
+- Timeouts: 30 seconds to connect, 120 seconds per call. Through a Tor proxy: 120 seconds to connect (the SOCKS handshake and Tor's circuit included) and 300 seconds per call (O5). Response bodies are capped: 1 MiB for a descriptor, 64 KiB for an inbox page, the compact cap for an envelope, twice the compact cap for an envelope head, one chunk (1,048,592 bytes) for a chunk, 1 MiB for an upload state, 1 KiB for an error or an empty answer.
 - `--insecure-plain-http-loopback` (test only, on `send` and `inbox`): requests for an `https` address whose host is a loopback address (`127.0.0.0/8`, `[::1]`, `localhost`) go as plain `http`, for a drop without TLS in tests. Any other host is refused, and a warning is printed. The descriptor still says `https`; nothing else changes.
 
 ### Sending through Tor
@@ -120,7 +147,7 @@ nightside send --to http://exampleabcxyz.onion/v1 --fingerprint FP \
 
 ### inspect
 
-An envelope may also be an armor block: `inspect` shows the envelope inside, with `/ envelope, from an armor block /` as the first line. Without `--as`, tries `descriptor`, `unsigned-descriptor`, `descriptor-to-sign`, `envelope`, `header`, `manifest`, then `key`, and prints the match as the first line, for example `/ descriptor /`. Field names are comments before their integer keys (`/ v / 1: 1`), and registry values carry their name (`81 / mlkem1024-p384 /`), so the output is still diagnostic notation. Byte strings longer than 32 bytes are shortened to their first 16 bytes, `...` and their length, unless `--full`. For a descriptor the output ends with the owner fingerprint and whether the signatures verify. For a key file only public facts are printed: the fingerprint, kids and suites, never a seed, with or without `--full`.
+An envelope may also be an armor block: `inspect` shows the envelope inside, with `/ envelope, from an armor block /` as the first line. Without `--as`, tries `descriptor`, `unsigned-descriptor`, `descriptor-to-sign`, `envelope`, `header`, `manifest`, then `key`, and prints the match as the first line, for example `/ descriptor /`. Field names are comments before their integer keys (`/ v / 1: 1`), and registry values carry their name (`81 / mlkem1024-p384 /`), so the output is still diagnostic notation. Byte strings longer than 32 bytes are shortened to their first 16 bytes, `...` and their length, unless `--full`. For a descriptor the output ends with the owner fingerprint and whether the signatures verify. A binary envelope file over 16 MiB is read chunk by chunk, with the same output. For a key file only public facts are printed: the fingerprint, kids and suites, never a seed, with or without `--full`.
 
 ## Key file
 

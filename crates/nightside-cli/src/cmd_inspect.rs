@@ -3,6 +3,7 @@
 //! field names, or the public facts of a key file.
 
 use std::ffi::{OsStr, OsString};
+use std::io::Read;
 use std::path::Path;
 
 use nightside_core::{
@@ -11,6 +12,7 @@ use nightside_core::{
 
 use crate::args::{self, Opt, usage};
 use crate::diag::{self, comment};
+use crate::envfile::EnvelopeFile;
 use crate::error::CliError;
 use crate::files::{is_dash, read_input};
 use crate::keyfile::{KeyFile, check_permissions};
@@ -29,6 +31,8 @@ as 'seal --armor' writes: a file that does not start with a CBOR array head
 and holds a valid block is shown as the envelope inside it. For a descriptor, also prints the owner
 fingerprint and whether the signatures verify. For a key file, prints public
 information only: the fingerprint, kids and suites. Never prints a seed.
+A binary envelope file larger than 16 MiB is read chunk by chunk, never
+whole, and printed the same way.
 
 Options:
   --as KIND   One of descriptor, unsigned-descriptor, descriptor-to-sign,
@@ -100,6 +104,9 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
         None => None,
     };
 
+    if matches!(kind, None | Some(Kind::Envelope)) && is_large_binary(path) {
+        return inspect_large(Path::new(path), full, io);
+    }
     let bytes = read_input(path, io)?;
     // An armor block (spec/armor.md, A5): anything that does not start
     // with a CBOR array head is read as armor text first.
@@ -279,4 +286,114 @@ fn decode_to_sign(bytes: &[u8]) -> Result<UnsignedDescriptor, nightside_core::Er
         return Err(nightside_core::Error::UnexpectedType);
     }
     Ok(unsigned)
+}
+
+/// Files larger than this that start with a CBOR array head are read as
+/// an envelope in chunks: no other object `inspect` knows comes near it.
+const STREAM_ABOVE: u64 = 16 << 20;
+
+fn is_large_binary(path: &OsStr) -> bool {
+    if is_dash(path) {
+        return false;
+    }
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    if !file
+        .metadata()
+        .is_ok_and(|m| m.is_file() && m.len() > STREAM_ABOVE)
+    {
+        return false;
+    }
+    let mut first = [0u8; 1];
+    file.read_exact(&mut first).is_ok() && (0x80..=0x9b).contains(&first[0])
+}
+
+/// Prints a large envelope file as `render` prints an envelope, reading
+/// one chunk at a time and writing the text as it goes.
+fn inspect_large(path: &Path, full: bool, io: &mut Io<'_>) -> Result<(), CliError> {
+    let mut file = EnvelopeFile::open(path)?;
+    stream_envelope(&mut file, full, io)
+}
+
+fn stream_envelope(file: &mut EnvelopeFile, full: bool, io: &mut Io<'_>) -> Result<(), CliError> {
+    let mut text = comment(Kind::Envelope.name());
+    text.push_str("\n[\n  ");
+    let mut header = diag::header(file.header());
+    header.before = Some("header".to_owned());
+    text.push_str(&diag::render_at(&header, 1, full));
+    text.push_str(",\n  ");
+    let parts = file.header().sizes.clone();
+    let mut part0 = Vec::new();
+    for chunk in file.part0() {
+        part0.push(diag::bytes_item(chunk, None));
+    }
+    let mut item = diag::array_item(part0);
+    item.before = Some("part 0, manifest".to_owned());
+    text.push_str(&diag::render_at(&item, 1, full));
+    write_out(io, text.as_bytes())?;
+    let mut buf = Vec::new();
+    let _held = crate::mem::hold(nightside_core::FULL);
+    for (i, &padded) in parts.iter().enumerate() {
+        let n = i as u64 + 1;
+        write_out(
+            io,
+            format!(",\n  {} [\n", comment(&format!("part {n}"))).as_bytes(),
+        )?;
+        let count = nightside_core::chunk_count(padded);
+        for index in 0..count {
+            file.read_chunk(n, index, &mut buf)?;
+            let mut line = "    ".to_owned();
+            line.push_str(&diag::render_at(&diag::bytes_item(&buf, None), 2, full));
+            if index + 1 < count {
+                line.push(',');
+            }
+            line.push('\n');
+            write_out(io, line.as_bytes())?;
+        }
+        write_out(io, b"  ]")?;
+    }
+    write_out(io, b"\n]\n")
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// The chunk-by-chunk rendering is the in-memory one, byte for byte.
+    #[test]
+    fn streamed_envelope_matches_render() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/v1/sealed");
+        let mut seen = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "cbor") {
+                continue;
+            }
+            let bytes = std::fs::read(&path).unwrap();
+            if Envelope::decode(&bytes).is_err() {
+                continue;
+            }
+            for full in [false, true] {
+                let expected = render(Kind::Envelope, &bytes, path.as_os_str(), full)
+                    .ok()
+                    .unwrap();
+                let mut file = EnvelopeFile::open(&path).unwrap();
+                let mut stdin: &[u8] = &[];
+                let mut stdout = Vec::new();
+                let mut stderr = Vec::new();
+                let mut io = Io {
+                    stdin: &mut stdin,
+                    stdout: &mut stdout,
+                    stderr: &mut stderr,
+                };
+                stream_envelope(&mut file, full, &mut io).unwrap();
+                assert_eq!(String::from_utf8(stdout).unwrap(), expected, "{path:?}");
+            }
+            seen += 1;
+        }
+        assert!(seen > 0);
+    }
 }

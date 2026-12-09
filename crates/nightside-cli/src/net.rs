@@ -17,8 +17,9 @@
 //!   never reaches the system resolver (RFC 7686, section 2).
 //! - No redirect is followed (H14: a drop must not redirect to another
 //!   origin, and a client that follows redirects could be steered).
-//!   `Onion-Location` and every other response field but `Date` are
-//!   ignored (O7): addresses come from the signed descriptor only.
+//!   `Onion-Location` and every other response field but `Date` and
+//!   `Retry-After` are ignored (O7): addresses come from the signed
+//!   descriptor only.
 //! - No `User-Agent`, no `Accept`, no `Accept-Encoding`, no cookies, and
 //!   no proxy from the environment (O2, decision 3).
 //! - Every call has a timeout, and every response body a cap.
@@ -26,7 +27,6 @@
 //!   for an `https` URL whose host is a loopback address as plain HTTP,
 //!   and refuses every other host.
 
-use std::cell::Cell;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -71,13 +71,43 @@ const TOR_TIMEOUT: Duration = Duration::from_secs(300);
 /// own `SocksTimeout` default).
 const TOR_CONNECT_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// How many times a request of an upload or a chunk read is sent before
+/// its failure is final (the first try included).
+const ATTEMPTS: u32 = 6;
+
+/// The wait before the first retry; it doubles after each one.
+const BACKOFF_START: Duration = Duration::from_millis(250);
+
+/// The longest wait between two tries, `Retry-After` included.
+const BACKOFF_MAX: Duration = Duration::from_secs(60);
+
 /// A response: its status, its `Date` field (printable ASCII only, at
-/// most 64 characters), and its body, within the cap.
+/// most 64 characters), its `Retry-After` in seconds when it is a plain
+/// number, and its body, within the cap.
 #[derive(Debug)]
 pub(crate) struct Reply {
     pub(crate) status: u16,
     pub(crate) date: Option<String>,
+    pub(crate) retry_after: Option<u64>,
     pub(crate) body: Vec<u8>,
+}
+
+/// Why a request got no response.
+#[derive(Debug)]
+pub(crate) enum NetError {
+    /// The request was refused before anything was sent (an address this
+    /// run does not send to): trying again changes nothing.
+    Refused(CliError),
+    /// The connection failed, timed out or broke: worth another try.
+    Transport(CliError),
+}
+
+impl From<NetError> for CliError {
+    fn from(e: NetError) -> Self {
+        match e {
+            NetError::Refused(e) | NetError::Transport(e) => e,
+        }
+    }
 }
 
 /// How the requests of one run leave this computer.
@@ -103,7 +133,7 @@ pub(crate) struct Client {
     /// Set by the SOCKS connector when a proxy selected "no
     /// authentication"; `warned` says the warning was printed.
     no_auth: Arc<AtomicBool>,
-    warned: Cell<bool>,
+    warned: AtomicBool,
     /// Lookups handed to the system resolver, read by the tests.
     #[cfg_attr(not(test), allow(dead_code))]
     lookups: Arc<AtomicUsize>,
@@ -282,7 +312,7 @@ impl Client {
             proxy,
             plain_loopback,
             no_auth,
-            warned: Cell::new(false),
+            warned: AtomicBool::new(false),
             lookups,
         }
     }
@@ -292,7 +322,6 @@ impl Client {
         self.proxy.is_some()
     }
 
-    /// The number of lookups handed to the system resolver so far.
     /// The number of lookups handed to the system resolver so far.
     #[cfg(test)]
     fn system_lookups(&self) -> usize {
@@ -337,8 +366,8 @@ impl Client {
     }
 
     /// Prints, once per run, that the proxy gave no stream isolation (O3).
-    fn warn_no_auth(&self, io: &mut Io<'_>) -> Result<(), CliError> {
-        if self.no_auth.load(Ordering::Relaxed) && !self.warned.replace(true) {
+    pub(crate) fn warn_no_auth(&self, io: &mut Io<'_>) -> Result<(), CliError> {
+        if self.no_auth.load(Ordering::Relaxed) && !self.warned.swap(true, Ordering::Relaxed) {
             note(
                 io,
                 "warning: the Tor proxy accepts only no authentication, so this run's connections may share a Tor circuit with other traffic (no stream isolation)",
@@ -356,7 +385,53 @@ impl Client {
         success_max: u64,
         io: &mut Io<'_>,
     ) -> Result<Reply, CliError> {
-        let url = self.transport_url(&request.url)?;
+        let result = self.exchange(request, success_max);
+        self.warn_no_auth(io)?;
+        result.map_err(CliError::from)
+    }
+
+    /// Sends the request `make` builds, and sends a new one when the
+    /// connection fails or the drop answers 429, 500, 502, 503 or 504:
+    /// at most [`ATTEMPTS`] tries, waiting [`BACKOFF_START`] and then
+    /// twice as long each time, or the response's `Retry-After`, never
+    /// more than [`BACKOFF_MAX`]. `make` runs once per try, so a signed
+    /// owner request gets a fresh time and nonce each time (the drop's
+    /// replay cache refuses a request sent twice, H7). Every try goes
+    /// through this client, so through Tor it keeps the run's SOCKS pair
+    /// (O3). Writes nothing: the caller warns with [`Client::warn_no_auth`].
+    pub(crate) fn send_retrying(
+        &self,
+        make: &dyn Fn() -> Result<ClientRequest, CliError>,
+        success_max: u64,
+    ) -> Result<Reply, CliError> {
+        let mut wait = BACKOFF_START;
+        let mut attempt = 1;
+        loop {
+            let last = attempt >= ATTEMPTS;
+            let pause = match self.exchange(&make()?, success_max) {
+                Ok(reply) if !last && matches!(reply.status, 429 | 500 | 502 | 503 | 504) => reply
+                    .retry_after
+                    .map_or(wait, Duration::from_secs)
+                    .min(BACKOFF_MAX),
+                Ok(reply) => return Ok(reply),
+                Err(NetError::Transport(_)) if !last => wait,
+                Err(e) => return Err(e.into()),
+            };
+            std::thread::sleep(pause);
+            wait = (wait * 2).min(BACKOFF_MAX);
+            attempt += 1;
+        }
+    }
+
+    /// One request and its response, without retry or warning.
+    pub(crate) fn exchange(
+        &self,
+        request: &ClientRequest,
+        success_max: u64,
+    ) -> Result<Reply, NetError> {
+        let url = self
+            .transport_url(&request.url)
+            .map_err(NetError::Refused)?;
         let shown = origin(&request.url).unwrap_or("the drop").to_owned();
         let through = match self.proxy {
             Some(proxy) => format!(" through the Tor proxy at {proxy}"),
@@ -368,33 +443,70 @@ impl Client {
         for (name, value) in &request.headers {
             builder = builder.header(name.as_str(), value.as_str());
         }
-        let http_request = builder
-            .body(request.body.clone())
-            .map_err(|e| CliError::failure(format!("cannot build the request to {shown}: {e}")))?;
-        let result = self.agent.run(http_request);
-        self.warn_no_auth(io)?;
-        let response = result.map_err(|e| {
-            CliError::failure(format!("cannot reach {shown}{through}: {}", describe(&e)))
+        let http_request = builder.body(request.body.as_slice()).map_err(|e| {
+            NetError::Refused(CliError::failure(format!(
+                "cannot build the request to {shown}: {e}"
+            )))
+        })?;
+        let response = self.agent.run(http_request).map_err(|e| {
+            NetError::Transport(CliError::failure(format!(
+                "cannot reach {shown}{through}: {}",
+                describe(&e)
+            )))
         })?;
         let status = response.status().as_u16();
-        let date = response
-            .headers()
-            .get("date")
-            .and_then(|v| v.to_str().ok())
-            .filter(|v| v.len() <= 64 && v.bytes().all(|b| (0x20..0x7f).contains(&b)))
-            .map(str::to_owned);
+        let field = |name: &str| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .filter(|v| v.len() <= 64 && v.bytes().all(|b| (0x20..0x7f).contains(&b)))
+                .map(str::to_owned)
+        };
+        let date = field("date");
+        let retry_after = field("retry-after").and_then(|v| {
+            let v = v.trim();
+            (!v.is_empty() && v.len() <= 9 && v.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| v.parse().ok())
+                .flatten()
+        });
         let success = (200..300).contains(&status);
         let cap = if success { success_max } else { ERROR_MAX };
-        let body = match response.into_body().with_config().limit(cap).read_to_vec() {
+        // ureq's limit refuses a read once `limit` bytes are in, even at
+        // the end of the body, so it is one more than the cap, which is
+        // then checked here.
+        let body = match response
+            .into_body()
+            .with_config()
+            .limit(cap.saturating_add(1))
+            .read_to_vec()
+        {
+            Ok(body) if body.len() as u64 > cap && success => {
+                return Err(NetError::Refused(CliError::failure(format!(
+                    "cannot read the response from {shown} (at most {cap} bytes taken): the response body is larger"
+                ))));
+            }
+            Ok(body) if body.len() as u64 > cap => Vec::new(),
             Ok(body) => body,
             Err(_) if !success => Vec::new(),
             Err(e) => {
-                return Err(CliError::failure(format!(
+                let error = CliError::failure(format!(
                     "cannot read the response from {shown} (at most {cap} bytes taken): {e}"
-                )));
+                ));
+                // A body over the cap is the drop's answer, not a broken
+                // connection: sending again would get the same.
+                return Err(match e {
+                    ureq::Error::BodyExceedsLimit(_) => NetError::Refused(error),
+                    _ => NetError::Transport(error),
+                });
             }
         };
-        Ok(Reply { status, date, body })
+        Ok(Reply {
+            status,
+            date,
+            retry_after,
+            body,
+        })
     }
 }
 
