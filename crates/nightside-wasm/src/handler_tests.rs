@@ -507,6 +507,36 @@ fn uploads_and_sweep() {
     assert!(!off.takes_uploads());
 }
 
+/// Receipts through the drop build: a message with a receipt is filed
+/// and its receipt is held; `configure_receipts(false)` makes the receipt
+/// path 404 (spec/carriers/http.md H32, decision 68).
+#[test]
+fn receipts_on_and_off() {
+    let envelope = read("reply/xwing/message.cbor");
+    let now = 1_796_896_842;
+    let mut h = Handler::new(&read("http/descriptors/drop.cbor"), None).unwrap();
+    let mut store = MemoryStore::new();
+    let post = Req {
+        method: "POST",
+        content_type: Some("application/cbor"),
+        body: &envelope,
+        ..Req::get("/v1/messages", now)
+    };
+    assert_eq!(drive(&mut h, &post, &mut store).0, 204);
+    // The token of the phrase of reply/xwing/vector.json.
+    let token = "/v1/receipts/7rtwbypt6ef3n54rboklfmdvoetmvkldghjvtjkisn6oxctanhha";
+    let get = Req::get(token, now);
+    assert_eq!(drive(&mut h, &get, &mut store), (200, unhex("a10101")));
+    let filed = store
+        .entries()
+        .filter(|(k, _, _)| k.starts_with(b"t/"))
+        .count();
+    assert_eq!(filed, 1);
+    h.configure_receipts(false);
+    assert_eq!(drive(&mut h, &get, &mut store).0, 404);
+    assert_eq!(h.pending(), 0);
+}
+
 /// The request layout of `req` without the trailing random bytes.
 fn open_layout_without_random(req: &Req<'_>) -> Vec<u8> {
     let mut full = req.layout();

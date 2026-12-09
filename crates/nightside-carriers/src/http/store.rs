@@ -24,6 +24,13 @@
 //!   entry, which records the upload's generation, then the index entry,
 //!   still the commit point. An ack deletes the index, message and upload
 //!   entries and leaves the chunks to the sweep.
+//! - **Receipts** (H34, 0.4) add entries, not operations, all create if
+//!   absent and never rewritten. A commit of a message whose header has a
+//!   32-byte `receipt` puts the receipt entry after the message entry and
+//!   before the index entry, so a listed message always has its receipt.
+//!   An ack of such a message puts the acknowledged entry before it deletes
+//!   the index entry. A reply is one put. All three expire with the
+//!   message, ack or not, and none of them holds anything of the message.
 //!
 //! # Layout
 //!
@@ -35,6 +42,13 @@
 //! | `r/` and SHA-256 of a `request-to-sign` | empty | `time + 301` |
 //! | `u/` and the envelope id | `be(open hour, 8)`, the 16-byte generation, the header | `open hour + 3,600 + 86,400` |
 //! | `c/`, the envelope id, the generation, `be(part, 8)`, `be(n, 8)` | the chunk | `open hour + 90,000 + ttl` |
+//! | `t/` and the 32-byte receipt id | `be(expiry, 8)`, the entry's own expiry | the message's expiry, `hour + 3,600 + ttl` |
+//! | `a/` and the receipt id | empty: the owner acknowledged | the receipt's expiry |
+//! | `p/` and the receipt id | the `reply` body as received | the receipt's expiry |
+//!
+//! The receipt entry's value repeats its own expiry, the one fact a later
+//! `a/` or `p/` put needs and a `get` does not return. It is the same
+//! number as the entry's expiry, so it tells nothing the entry does not.
 //!
 //! The `0x00` after the profile tells the two message forms apart: an
 //! envelope starts with a CBOR array head, `0x80` or more. The index value
@@ -86,6 +100,15 @@ pub const UPLOAD_PREFIX: &[u8; 2] = b"u/";
 
 /// The key prefix of chunk entries (H29).
 pub const CHUNK_PREFIX: &[u8; 2] = b"c/";
+
+/// The key prefix of receipt entries (H34).
+pub const RECEIPT_PREFIX: &[u8; 2] = b"t/";
+
+/// The key prefix of acknowledged entries of receipts (H34).
+pub const ACKED_PREFIX: &[u8; 2] = b"a/";
+
+/// The key prefix of reply entries of receipts (H34).
+pub const ANSWER_PREFIX: &[u8; 2] = b"p/";
 
 /// The length of an upload's generation: random bytes the drop chooses
 /// at open, so the chunks of an expired or acknowledged upload, still
@@ -496,6 +519,31 @@ pub fn replay_key(hash: &[u8; 32]) -> Vec<u8> {
     prefixed(REPLAY_PREFIX, &[hash])
 }
 
+/// `t/` and the receipt id: a receipt filed (H32, H34).
+pub fn receipt_key(id: &[u8; ID_LEN]) -> Vec<u8> {
+    prefixed(RECEIPT_PREFIX, &[id])
+}
+
+/// `a/` and the receipt id: the owner acknowledged the message (H34).
+pub fn acked_key(id: &[u8; ID_LEN]) -> Vec<u8> {
+    prefixed(ACKED_PREFIX, &[id])
+}
+
+/// `p/` and the receipt id: the owner's reply (H33, H34).
+pub fn answer_key(id: &[u8; ID_LEN]) -> Vec<u8> {
+    prefixed(ANSWER_PREFIX, &[id])
+}
+
+/// The receipt entry's value: `be(expiry, 8)`, its own expiry.
+pub fn receipt_value(expiry: u64) -> Vec<u8> {
+    expiry.to_be_bytes().to_vec()
+}
+
+/// The expiry a receipt entry's value holds. `None` if it is not one.
+pub fn parse_receipt_value(value: &[u8]) -> Option<u64> {
+    <[u8; 8]>::try_from(value).ok().map(u64::from_be_bytes)
+}
+
 /// An inbox cursor, in one of the three forms of the module
 /// documentation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -786,6 +834,21 @@ mod tests {
         assert_eq!(parse_chunk_key(&upload_key(&id)), None);
         assert_eq!(chunk_expires_at(H, 60), H + 90_060);
         assert_eq!(upload_expires_at(u64::MAX - 1), u64::MAX);
+        // Receipts: three keys of 34 bytes, and the expiry value.
+        let r = [0x5a; 32];
+        for (key, prefix) in [
+            (receipt_key(&r), b"t/"),
+            (acked_key(&r), b"a/"),
+            (answer_key(&r), b"p/"),
+        ] {
+            assert_eq!(key.len(), 34);
+            assert!(key.starts_with(prefix));
+            assert!(key.ends_with(&r));
+        }
+        assert_eq!(parse_receipt_value(&receipt_value(H + 1)), Some(H + 1));
+        for len in [0, 7, 9] {
+            assert_eq!(parse_receipt_value(&alloc::vec![0; len]), None);
+        }
     }
 
     #[test]

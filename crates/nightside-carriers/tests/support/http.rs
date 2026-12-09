@@ -34,6 +34,9 @@ pub mod noscript;
 #[path = "uploads.rs"]
 pub mod uploads;
 
+#[path = "receipts.rs"]
+pub mod receipts;
+
 // ---- small helpers ----
 
 /// Lowercase hex.
@@ -1452,6 +1455,7 @@ pub fn message_defs() -> Vec<MessageDef> {
 pub fn index_json() -> String {
     let mut out = String::from("{\n");
     out.push_str(&uploads::index_list());
+    out.push_str(&receipts::index_list());
     out.push_str("  \"examples\": [\n");
     let examples = example_defs();
     for (i, d) in examples.iter().enumerate() {
@@ -1574,6 +1578,7 @@ pub fn all_files() -> Vec<(String, Vec<u8>)> {
     }
     files.extend(noscript::files());
     files.extend(uploads::files());
+    files.extend(receipts::files());
     files.push(("index.json".into(), index_json().into_bytes()));
     files.sort();
     files

@@ -20,7 +20,7 @@
 // crates/nightside-cli/src/keyfile.rs). To open with a vector's keys, this
 // adapter writes a key file holding them, one device per key.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decode, encode } from "../lib/cbor.mjs";
 import { chunkFiles, makeTemp, run, startServer, utf8 } from "../lib/util.mjs";
@@ -311,6 +311,43 @@ export function create(root) {
     receipts: {
       derive: (phraseHex) => receiptTool$(["derive", phraseHex]),
       parse: (text) => receiptTool$(["parse", inFile("phrase", text)]),
+      // Check 11's round trip, until the CLI seals with a receipt.
+      async seal(descriptorPath, phraseHex, text, entropyHex) {
+        const out = join(fresh("seal"), "message.nightside");
+        const fields = await receiptTool$([
+          "seal",
+          descriptorPath,
+          phraseHex,
+          inFile("text", text),
+          entropyHex,
+          out,
+        ]);
+        return { ...fields, envelope: new Uint8Array(readFileSync(out)) };
+      },
+      // Check 11's round trip, until the CLI replies: opens `message` with
+      // `key` (`{ kid, suite, privateKey }`), seals and signs the reply with
+      // the owner's `signing` seeds, and signs its POST for `addr` at `time`.
+      async reply(message, key, signing, text, entropyHex, addr, time) {
+        const dir = fresh("reply");
+        const path = join(dir, "message.nightside");
+        writeFileSync(path, message);
+        const out = join(dir, "reply.cbor");
+        const fields = await receiptTool$([
+          "reply",
+          path,
+          Buffer.from(key.kid).toString("hex"),
+          key.suite,
+          Buffer.from(key.privateKey).toString("hex"),
+          Buffer.from(signing.ed25519Seed).toString("hex"),
+          Buffer.from(signing.mlDsa87Seed).toString("hex"),
+          inFile("text", text),
+          entropyHex,
+          addr,
+          String(time),
+          out,
+        ]);
+        return { ...fields, body: new Uint8Array(readFileSync(out)) };
+      },
     },
 
     // Check 9, through receipt-tool.
@@ -430,7 +467,16 @@ export function create(root) {
 
     async startDrop(
       descriptorPath,
-      { port = 0, room = true, dir, noScript = false, clock, uploads = true, maxOpenUploads },
+      {
+        port = 0,
+        room = true,
+        dir,
+        noScript = false,
+        clock,
+        uploads = true,
+        maxOpenUploads,
+        receipts = true,
+      },
     ) {
       return startServer(dropBin, [
         "--descriptor",
@@ -447,10 +493,42 @@ export function create(root) {
         ...(clock === undefined ? [] : ["--insecure-test-clock", String(clock)]),
         ...(uploads ? [] : ["--no-uploads"]),
         ...(maxOpenUploads === undefined ? [] : ["--max-open-uploads", String(maxOpenUploads)]),
+        ...(receipts ? [] : ["--no-receipts"]),
       ]);
     },
     /** Chunk files of the drop's store in `dir` (the folder store: store/c/GROUP/SLOT). */
     chunkFiles: (dir) => chunkFiles(join(dir, "store")),
+    /**
+     * Every entry of the drop's store in `dir`, `{ key, value }`: the folder
+     * store keeps one directory per key prefix, one file per entry named by
+     * the rest of its key in hex, holding be(expiry, 8) and the value.
+     */
+    storeEntries(dir) {
+      const store = join(dir, "store");
+      const out = [];
+      const add = (prefix, rest, path) => {
+        out.push({
+          key: new Uint8Array(Buffer.concat([Buffer.from(`${prefix}/`), Buffer.from(rest, "hex")])),
+          value: new Uint8Array(readFileSync(path).subarray(8)),
+        });
+      };
+      for (const prefix of readdirSync(store)) {
+        for (const name of readdirSync(join(store, prefix))) {
+          const path = join(store, prefix, name);
+          if (name.startsWith(".")) {
+            continue;
+          }
+          if (prefix === "c") {
+            for (const slot of readdirSync(path)) {
+              add(prefix, name + slot, join(path, slot));
+            }
+          } else {
+            add(prefix, name, path);
+          }
+        }
+      }
+      return out;
+    },
 
     // Check 4, the client side. `inbox` signs with the key file's owner keys.
     client: {

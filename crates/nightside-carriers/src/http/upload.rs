@@ -19,8 +19,10 @@
 //! - Commit: a `get` of the upload entry, one `list` per [`LIST_PAGE`]
 //!   chunks to check that every chunk is stored, a `hasRoom`, then the
 //!   writes of a compact commit (H6 step 11): the message entry, which
-//!   holds the envelope head and the upload's generation, and the index
-//!   entry, the commit point. No chunk is moved or copied.
+//!   holds the envelope head and the upload's generation, the receipt
+//!   entry when the drop offers receipts and the header has a 32-byte
+//!   `receipt` (H32, H34), and the index entry, the commit point. No chunk
+//!   is moved or copied.
 //! - Head and chunk reads: a `get` of the message entry, and for a chunk of
 //!   a committed upload a `get` of the chunk entry.
 
@@ -28,7 +30,8 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use nightside_core::{
-    Envelope, EnvelopeHead, Header, ProfileId, chunk_count, compact_envelope_len, sealed_chunk_len,
+    Envelope, EnvelopeHead, Header, ProfileId, ReceiptId, chunk_count, compact_envelope_len,
+    sealed_chunk_len,
 };
 
 use super::check::part0_layout_ok;
@@ -238,6 +241,8 @@ pub(super) struct CommitUpload {
     message_cap: u64,
     ttls: Ttls,
     now: u64,
+    /// Whether the drop offers receipts, so a commit files one (H32).
+    receipts: bool,
     upload: Option<UploadParts>,
     state: Option<UploadState>,
 }
@@ -258,6 +263,7 @@ impl CommitUpload {
         message_cap: u64,
         ttls: Ttls,
         now: u64,
+        receipts: bool,
     ) -> Self {
         Self {
             id,
@@ -265,6 +271,7 @@ impl CommitUpload {
             message_cap,
             ttls,
             now,
+            receipts,
             upload: None,
             state: None,
         }
@@ -653,9 +660,17 @@ impl Flow {
                 if !within {
                     return done(ErrorCode::TooLarge);
                 }
-                // 9. Room for part 0, as the message entry holds it.
+                // 9. Room for part 0, as the message entry holds it, and
+                // the receipt entry's value when one is filed (H34).
+                let receipt = if commit.receipts && ReceiptId::from_header(&upload.header).is_some()
+                {
+                    8
+                } else {
+                    0
+                };
                 let op = StoreOp::HasRoom {
-                    bytes: (34 + 1 + upload.header_bytes.len() + commit.body.len()) as u64,
+                    bytes: (34 + 1 + upload.header_bytes.len() + commit.body.len() + receipt)
+                        as u64,
                 };
                 Next::store(op, Self::CommitRoom(commit))
             }
@@ -703,6 +718,9 @@ impl Flow {
                         hour,
                         ttl,
                         size,
+                        receipt: ReceiptId::from_header(&upload.header)
+                            .filter(|_| commit.receipts)
+                            .map(|r| Box::new(r.0)),
                     },
                 )
             }

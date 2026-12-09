@@ -3,14 +3,15 @@
 //
 //   node dist/serve.js --descriptor FILE --store DIR [--listen HOST:PORT]
 //     [--no-script [--onion-location ADDR]] [--form-script FILE --form-wasm FILE]
-//     [--quota BYTES] [--no-uploads | --max-open-uploads COUNT]
+//     [--quota BYTES] [--no-uploads | --max-open-uploads COUNT] [--no-receipts]
 //     [--insecure-test-clock SECONDS]
 //
 // Listens on 127.0.0.1:8787 by default (port 0 picks a free one). Prints one
 // line once it listens, with the address it listens on, and nothing per
 // request (H14). --no-script, --onion-location and --form-script with
 // --form-wasm are createDrop's noScript, onionLocation and formBundle;
-// --no-uploads and --max-open-uploads its uploads and maxOpenUploads; --quota
+// --no-uploads and --max-open-uploads its uploads and maxOpenUploads,
+// --no-receipts its receipts: false; --quota
 // is fileStore's quota (default: none). The body cap of each path (A(C) +
 // 4,096 on /paste and /file, one chunk of 1,048,592 bytes on a chunk PUT) is
 // the handler's: no body is read past it. Runs the drop's sweep (dead chunks,
@@ -105,7 +106,8 @@ function usage(problem: string): never {
   process.stderr.write(
     `serve: ${problem}\nusage: node serve.js --descriptor FILE --store DIR [--listen HOST:PORT]\n` +
       "  [--no-script [--onion-location ADDR]] [--form-script FILE --form-wasm FILE]\n" +
-      "  [--quota BYTES] [--no-uploads | --max-open-uploads COUNT] [--insecure-test-clock SECONDS]\n",
+      "  [--quota BYTES] [--no-uploads | --max-open-uploads COUNT] [--no-receipts]\n" +
+      "  [--insecure-test-clock SECONDS]\n",
   );
   process.exitCode = 2;
   throw new Error(problem);
@@ -123,6 +125,7 @@ function options(argv: string[]): {
   quota: number | undefined;
   uploads: boolean;
   maxOpenUploads: number | undefined;
+  receipts: boolean;
   clock: number | undefined;
 } {
   let descriptor: string | undefined;
@@ -135,6 +138,7 @@ function options(argv: string[]): {
   let quota: number | undefined;
   let uploads = true;
   let maxOpenUploads: number | undefined;
+  let receipts = true;
   let clock: number | undefined;
   const whole = (name: string, value: string | undefined, max: number): number => {
     const n = Number(value);
@@ -180,6 +184,9 @@ function options(argv: string[]): {
       case "--no-uploads":
         uploads = false;
         break;
+      case "--no-receipts":
+        receipts = false;
+        break;
       case "--max-open-uploads":
         maxOpenUploads = whole("--max-open-uploads", value, 0xffff_ffff);
         i++;
@@ -222,6 +229,7 @@ function options(argv: string[]): {
     quota,
     uploads,
     maxOpenUploads,
+    receipts,
     clock,
   };
 }
@@ -240,6 +248,7 @@ async function main(): Promise<void> {
     store,
     noScript: args.noScript,
     uploads: args.uploads,
+    receipts: args.receipts,
     // The hourly sweep below bounds storage; no sweep on the request path.
     lazySweep: false,
     ...(fixed === undefined ? {} : { now: () => fixed }),

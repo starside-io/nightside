@@ -286,6 +286,10 @@
 //! `sweep_position(handle)` is the chunk key a waiting sweep has handled,
 //! for a host that stops a sweep part way and resumes it later.
 //!
+//! `configure_receipts(receipts)` turns receipts and replies off, or back
+//! on (H32 to H34); they are on by default, and off every receipt and reply
+//! path answers 404 and nothing is filed.
+//!
 //! ```text
 //! request = text method, text target (exactly as received),
 //!           list Authorization values, list Content-Type values,

@@ -6,11 +6,11 @@
 //
 // Built-in Node modules only. Exits 1 if any check fails. See README.md.
 
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { decode, encode } from "./lib/cbor.mjs";
 import {
   freePort,
@@ -70,6 +70,7 @@ const CHECKS = {
   receipts: "8 receipts",
   replies: "9 replies",
   discovery: "10 discovery",
+  dropReceipts: "11 drop receipts",
 };
 const results = [];
 
@@ -1185,16 +1186,19 @@ async function checkNoScript(adapters, v, maker) {
  * a count of the chunk files left. Resolves every answer, for comparison
  * across drops.
  */
-async function runUpload(a, s, root) {
-  const dir = makeTemp("uploads");
+async function runUpload(a, s, root, dir = makeTemp("uploads")) {
   const message = loadMessage(root, s.message);
+  // A receipt scenario (check 11) has the form of an upload scenario, with
+  // `receipts` and `no_script` in place of the upload options.
   const options = {
     dir,
-    room: s.quota === null,
-    uploads: s.uploads,
-    ...(s.max_open_uploads === null ? {} : { maxOpenUploads: s.max_open_uploads }),
+    room: (s.quota ?? null) === null,
+    uploads: s.uploads ?? true,
+    ...(s.no_script === true ? { noScript: true } : {}),
+    ...(s.receipts === false ? { receipts: false } : {}),
+    ...((s.max_open_uploads ?? null) === null ? {} : { maxOpenUploads: s.max_open_uploads }),
   };
-  if (s.quota !== null && s.quota !== 0) {
+  if ((s.quota ?? null) !== null && s.quota !== 0) {
     throw new Error(`a quota of ${s.quota} has no drop option here`);
   }
   let server;
@@ -1418,6 +1422,275 @@ async function checkUploads(adapters, v, root) {
   }
 }
 
+// ---------------------------------------------------------------- check 11
+
+/** Where the CBOR item that starts at `at` in `bytes` ends. */
+function itemEnd(bytes, at) {
+  const ib = bytes[at];
+  const major = ib >> 5;
+  const info = ib & 31;
+  let n = info;
+  let o = at + 1;
+  if (info >= 24) {
+    const size = 1 << (info - 24);
+    n = 0;
+    for (let i = 0; i < size; i++) {
+      n = n * 256 + bytes[o + i];
+    }
+    o += size;
+  }
+  if (major === 2 || major === 3) {
+    return o + n;
+  }
+  if (major === 4 || major === 5) {
+    for (let i = 0; i < (major === 5 ? 2 * n : n); i++) {
+      o = itemEnd(bytes, o);
+    }
+  }
+  return o;
+}
+
+const holds = (hay, needle) => needle.length > 0 && Buffer.from(hay).includes(Buffer.from(needle));
+
+/**
+ * The store of a drop after the `reply-after-ack` scenario: a contact
+ * message, acknowledged (and so deleted), then answered. It must hold its
+ * receipt, acknowledged and reply entries under the receipt id, and nothing
+ * that ties them to the message (H34): no envelope id, in bytes or hex, no
+ * header, no message, index or upload entry.
+ */
+function checkReceiptStore(entries, s) {
+  const contact = hex(s.steps[0].body.hex);
+  const header = contact.subarray(1, itemEnd(contact, 1));
+  const id = createHash("sha256").update(header).digest();
+  const receipt = Buffer.from(s.receipt_id, "hex");
+  const reply = hex(s.steps[2].body.hex);
+  const count = {};
+  for (const { key, value } of entries) {
+    const prefix = Buffer.from(key.subarray(0, 2)).toString("latin1");
+    count[prefix] = (count[prefix] ?? 0) + 1;
+    for (const needle of [id, utf8(id.toString("hex")), header]) {
+      if (holds(key, needle) || holds(value, needle)) {
+        throw new Error(`an entry under ${prefix} holds the message's envelope id or header`);
+      }
+    }
+    if (["t/", "a/", "p/"].includes(prefix)) {
+      if (!receipt.equals(Buffer.from(key.subarray(2)))) {
+        throw new Error(`a ${prefix} entry is not under the receipt id`);
+      }
+      const want = { "t/": 8, "a/": 0, "p/": reply.length }[prefix];
+      if (value.length !== want || (prefix === "p/" && !Buffer.from(value).equals(Buffer.from(reply)))) {
+        throw new Error(`the ${prefix} entry holds ${value.length} bytes`);
+      }
+    }
+  }
+  for (const [prefix, want] of [["t/", 1], ["a/", 1], ["p/", 1], ["m/", 0], ["i/", 0], ["u/", 0], ["c/", 0]]) {
+    if ((count[prefix] ?? 0) !== want) {
+      throw new Error(`${count[prefix] ?? 0} entries under ${prefix}, expected ${want}`);
+    }
+  }
+  return `${entries.length} entries, ${Object.keys(count).sort().join(" ")}`;
+}
+
+/**
+ * Check 11. Receipts and replies on the drops (spec/carriers/http.md H32 to
+ * H34): every receipt scenario against every drop, with the exact status,
+ * body and fields as in check 7, and byte-identical answers across drops;
+ * the store after an ack (H34); a message without a receipt files nothing;
+ * then a round trip for each drop and owner client: a tip sealed with a
+ * receipt is sent, its receipt read (held), the owner lists, fetches, opens
+ * and acknowledges it, the receipt reads acknowledged, the owner's signed
+ * reply is posted, and the sender reads, verifies and opens it.
+ */
+async function checkDropReceipts(adapters, v, root, maker) {
+  section(CHECKS.dropReceipts);
+  const drops = adapters.filter(
+    (a) => typeof a.startDrop === "function" && typeof a.storeEntries === "function",
+  );
+  const answers = new Map();
+  for (const a of drops) {
+    const mine = new Map();
+    answers.set(a.name, mine);
+    for (const s of v.dropReceipts) {
+      await attempt("dropReceipts", [a.name], `receipt ${s.name}`, async () => {
+        mine.set(s.name, await runUpload(a, s, root));
+      });
+    }
+    const after = v.dropReceipts.find((s) => s.name === "reply-after-ack");
+    if (after !== undefined) {
+      await attempt("dropReceipts", [a.name], "store after an ack ties no receipt to the message (H34)", async () => {
+        const dir = makeTemp("receipt-store");
+        await runUpload(a, after, root, dir);
+        return checkReceiptStore(a.storeEntries(dir), after);
+      });
+    }
+    await attempt("dropReceipts", [a.name], "a message without a receipt files nothing", async () => {
+      const dir = makeTemp("no-receipt");
+      const server = await a.startDrop(join(root, "http/descriptors/drop.cbor"), { dir });
+      try {
+        const got = await exchange(
+          server.port,
+          "POST",
+          "/v1/messages",
+          { Host: `127.0.0.1:${server.port}`, "Content-Type": "application/cbor" },
+          new Uint8Array(readFileSync(join(root, "sealed/xwing-one-recipient.cbor"))),
+        );
+        if (got.status !== 204) {
+          throw new Error(`status ${got.status}`);
+        }
+      } finally {
+        await server.stop();
+      }
+      const prefixes = a.storeEntries(dir).map((e) => Buffer.from(e.key.subarray(0, 2)).toString("latin1"));
+      if (prefixes.some((p) => ["t/", "a/", "p/"].includes(p))) {
+        throw new Error("a receipt entry was filed");
+      }
+      return prefixes.sort().join(" ");
+    });
+  }
+  if (drops.length > 1) {
+    const names = drops.map((a) => a.name);
+    for (const s of v.dropReceipts) {
+      const got = names.map((n) => answers.get(n).get(s.name));
+      if (got.some((g) => g === undefined)) {
+        continue;
+      }
+      await attempt("dropReceipts", names, `same answers, receipt ${s.name}`, () => {
+        const [first, ...rest] = got;
+        for (const other of rest) {
+          if (first.length !== other.length) {
+            throw new Error(`${first.length} and ${other.length} answers`);
+          }
+          first.forEach((a, i) => {
+            if (a.status !== other[i].status) {
+              throw new Error(`step ${i}: status ${a.status} and ${other[i].status}`);
+            }
+            sameFields(`step ${i}: header fields`, other[i].headers, a.headers);
+            sameBytes(`step ${i}: body`, other[i].body, a.body);
+          });
+        }
+      });
+    }
+  }
+
+  // The round trip.
+  const tools = adapters.filter((a) => typeof a.receipts?.seal === "function");
+  for (const a of adapters.filter((a) => typeof a.receipts?.seal !== "function")) {
+    record(
+      "dropReceipts",
+      [a.name],
+      "seal with a receipt, reply and open the reply",
+      "na",
+      typeof a.receipts === "string" ? a.receipts : "no receipt sealing in this binding",
+    );
+  }
+  if (maker === undefined) {
+    return;
+  }
+  const phraseHex = Buffer.from(readJson(join(root, "reply/xwing/vector.json")).phrase).toString("hex");
+  const clients = adapters.filter((a) => a.client !== undefined);
+  for (const tool of tools) {
+    for (const host of drops) {
+      for (const client of clients) {
+        const who = [tool.name, client.name, host.name];
+        await attempt("dropReceipts", who, "round trip: receipt held, acknowledged, replied, opened", async () => {
+          const port = await freePort();
+          const address = `https://127.0.0.1:${port}/v1`;
+          const owner = await maker.makeOwner(address);
+          const server = await host.startDrop(owner.descriptorPath, { port, dir: makeTemp("round") });
+          const headers = { Host: `127.0.0.1:${port}` };
+          try {
+            const text = "Meet at the north gate at nine. Write back.";
+            const sealed = await tool.receipts.seal(
+              owner.descriptorPath,
+              phraseHex,
+              text,
+              randomBytes(32).toString("hex"),
+            );
+            const ask = async (want) => {
+              const got = await exchange(port, "GET", `/v1/receipts/${sealed.token_text}`, headers, null);
+              if (got.status !== 200) {
+                throw new Error(`receipt: status ${got.status}`);
+              }
+              const state = decode(got.body);
+              if (state.get(1) !== want) {
+                throw new Error(`receipt status ${state.get(1)}, expected ${want}`);
+              }
+              return got.body;
+            };
+            const sent = await exchange(
+              port,
+              "POST",
+              "/v1/messages",
+              { ...headers, "Content-Type": "application/cbor" },
+              sealed.envelope,
+            );
+            if (sent.status !== 204) {
+              throw new Error(`send: status ${sent.status}`);
+            }
+            await ask(1);
+            const session = await client.client.session(owner, address);
+            await session.descriptor?.();
+            const id = sealed.envelope_id_text;
+            if (!(await session.list()).includes(id)) {
+              throw new Error("the owner does not list the message");
+            }
+            const opened = await session.fetchOpen(id);
+            sameBytes("opened text", opened.parts[0].bytes, utf8(text));
+            await session.ack(id);
+            await ask(2);
+            const key = owner.keys.find((k) => k.suite === sealed.suite);
+            const answer = "Received. Thank you.";
+            const reply = await tool.receipts.reply(
+              sealed.envelope,
+              key,
+              owner.signing,
+              answer,
+              randomBytes(32).toString("hex"),
+              address,
+              Math.floor(Date.now() / 1000),
+            );
+            const posted = await exchange(
+              port,
+              "POST",
+              `/v1/replies/${reply.receipt_id_text}`,
+              { ...headers, "Content-Type": "application/cbor", Authorization: reply.authorization },
+              reply.body,
+            );
+            if (posted.status !== 204) {
+              throw new Error(`reply: status ${posted.status}`);
+            }
+            const state = await ask(2);
+            sameBytes("receipt-state", state, new Uint8Array([0xa2, 0x01, 0x02, 0x02, ...reply.body]));
+            const dir = makeTemp("round-reply");
+            const objectPath = join(dir, "reply.cbor");
+            const envelopePath = join(dir, "envelope.nightside");
+            writeFileSync(objectPath, reply.body);
+            writeFileSync(envelopePath, reply.body.subarray(1, itemEnd(reply.body, 1)));
+            const ownerKey = decode(owner.descriptor).get(2);
+            const verified = await tool.replies.verify(
+              objectPath,
+              sealed.receipt_id,
+              toHex(ownerKey.get(-19)),
+              toHex(ownerKey.get(-50)),
+            );
+            if (verified.verified !== "true") {
+              throw new Error("the reply does not verify");
+            }
+            const read = await tool.replies.open(envelopePath, phraseHex);
+            if (read.part1 !== toHex(utf8(answer)) || read.type !== "reply/v1") {
+              throw new Error(`the reply opens to ${read.type} ${read.part1}`);
+            }
+          } finally {
+            await server.stop();
+          }
+          return "sealed, replied and opened by receipt-tool";
+        });
+      }
+    }
+  }
+}
+
 // ---------------------------------------------------------------- summary
 
 function summary(adapters) {
@@ -1562,6 +1835,7 @@ async function main() {
   await checkReceipts(ready, v);
   await checkReplies(ready, v);
   await checkDiscovery(ready, v);
+  await checkDropReceipts(ready, v, opts.vectors, maker);
   const failed = summary(adapters);
   process.stdout.write(`\n  ${((Date.now() - started) / 1000).toFixed(1)} s\n`);
   return failed;

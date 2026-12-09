@@ -9,7 +9,24 @@
 //! receipt-tool verify-reply REPLY ID ED MLDSA    verify a signed reply object (S19)
 //! receipt-tool open-reply ENVELOPE PHRASE_HEX    open a reply envelope (S18)
 //! receipt-tool receipt-state FILE                decode and re-encode a receipt-state
+//! receipt-tool seal DESCRIPTOR PHRASE_HEX TEXT ENTROPY_HEX OUT
+//!                                                seal a tip with a receipt (S17, S18)
+//! receipt-tool reply MESSAGE KID_HEX SUITE KEY_HEX ED_SEED MLDSA_SEED TEXT ENTROPY_HEX ADDR TIME OUT
+//!                                                open a message, seal and sign its reply
 //! ```
+//!
+//! `seal` and `reply` drive the round trip of the conformance suite's
+//! receipt check (check 11) and are not part of any vector: `seal` seals
+//! the text of the file TEXT as a `tip/v1` message with a receipt from the
+//! phrase to every recipient of the verified descriptor that has a key for
+//! its suite (`xwing` when the descriptor lists it, else its first suite),
+//! and writes the envelope to OUT. `reply` opens MESSAGE with one recipient
+//! key, seals the text of TEXT as its reply (S18), signs it with the owner
+//! seeds (S19), writes the `reply` object to OUT, and prints the
+//! `Authorization` value of `POST {ADDR}/replies/{receipt-id}` with it as
+//! the body, signed at TIME (H7, H33). ENTROPY_HEX is 32 bytes; the seal,
+//! the reply signature and the request signature each use it with a
+//! different last byte.
 //!
 //! Results are `name value` lines on stdout, values in lowercase hex
 //! unless noted. Exit 0 on success. Exit 1 when the input is refused, with
@@ -22,8 +39,11 @@ use std::fmt::Write as _;
 use std::process::ExitCode;
 
 use nightside_core::{
-    Error, OwnerKey, PartNo, ReceiptId, ReceiptPhrase, ReceiptSecret, ReceiptState, ReplyObject,
-    SigAlg, SuiteId, open_reply, verify_reply,
+    Descriptor, Entropy, Error, Kid, Message, MessagePart, OwnerKey, OwnerPrivateKey, PartKind,
+    PartNo, PrivateKey, ProfileId, ReceiptId, ReceiptPhrase, ReceiptSecret, ReceiptState,
+    RecipientKey, RecipientPublicKey, ReplyMessage, ReplyObject, ReplyTarget, RequestParts, SigAlg,
+    SuiteId, body_hash, open, open_reply, owner_request, seal_reply, seal_with_receipt,
+    sign_owner_request, sign_reply, verify_reply,
 };
 
 fn hex(bytes: &[u8]) -> String {
@@ -47,7 +67,9 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 fn usage() -> ExitCode {
     eprintln!(
         "usage: receipt-tool derive PHRASE_HEX | parse FILE | verify-reply REPLY ID ED MLDSA \
-         | open-reply ENVELOPE PHRASE_HEX | receipt-state FILE"
+         | open-reply ENVELOPE PHRASE_HEX | receipt-state FILE \
+         | seal DESCRIPTOR PHRASE_HEX TEXT ENTROPY_HEX OUT \
+         | reply MESSAGE KID_HEX SUITE KEY_HEX ED_SEED MLDSA_SEED TEXT ENTROPY_HEX ADDR TIME OUT"
     );
     ExitCode::from(2)
 }
@@ -85,6 +107,147 @@ fn derive(phrase: &ReceiptPhrase) -> Result<String, Error> {
         line(&format!("reply_public_{key}"), hex(&seed.public_key()?.key));
     }
     Ok(out)
+}
+
+/// 32 bytes of entropy from hex, with its last byte replaced by `tag`, so
+/// one argument gives each use its own seed.
+fn entropy(text: &str, tag: u8) -> Result<Entropy, ExitCode> {
+    let mut bytes: [u8; 32] = unhex(text)
+        .ok_or_else(usage)?
+        .try_into()
+        .map_err(|_| usage())?;
+    bytes[31] = tag;
+    Ok(Entropy::new(bytes))
+}
+
+fn write(path: &str, bytes: &[u8]) -> Result<(), ExitCode> {
+    std::fs::write(path, bytes).map_err(|e| {
+        eprintln!("cannot write {path}: {e}");
+        ExitCode::from(2)
+    })
+}
+
+/// `seal`: a tip with a receipt to the descriptor's recipients.
+fn seal_tip(
+    descriptor: &[u8],
+    phrase_hex: &str,
+    text: &[u8],
+    entropy_hex: &str,
+) -> Result<(Vec<u8>, String), ExitCode> {
+    let descriptor = Descriptor::decode(descriptor).map_err(refused)?;
+    descriptor.verify().map_err(refused)?;
+    let suite = if descriptor.suites.contains(&SuiteId::XWing) {
+        SuiteId::XWing
+    } else {
+        *descriptor.suites.first().ok_or_else(usage)?
+    };
+    let recipients: Vec<RecipientPublicKey<'_>> = descriptor
+        .recipients
+        .iter()
+        .filter_map(|r| {
+            Some(RecipientPublicKey {
+                kid: r.kid.clone(),
+                public_key: r.keys.get(suite)?,
+            })
+        })
+        .collect();
+    let secret = ReceiptSecret::derive(&phrase(phrase_hex)?).map_err(refused)?;
+    let parts = [MessagePart {
+        kind: PartKind::Text,
+        name: None,
+        media: None,
+        plaintext: text,
+    }];
+    let message = Message {
+        suite,
+        profile: ProfileId::Tip,
+        receipt: None,
+        gate: None,
+        sealed: None,
+        msg_type: "tip/v1".into(),
+        from: None,
+        body: PartNo::new(1),
+        reply: None,
+        parts: &parts,
+    };
+    let sealed = seal_with_receipt(&message, &recipients, &secret, entropy(entropy_hex, 1)?)
+        .map_err(refused)?;
+    let token = secret.token().map_err(refused)?;
+    let id = token.receipt_id().map_err(refused)?;
+    let out = format!(
+        "suite {}\nenvelope_id {}\nenvelope_id_text {}\nreceipt_id {}\nreceipt_id_text {}\ntoken_text {}\n",
+        suite.name(),
+        hex(&sealed.envelope_id.0),
+        sealed.envelope_id.to_base32(),
+        hex(id.as_bytes()),
+        id.to_base32(),
+        token.to_base32()
+    );
+    Ok((sealed.envelope, out))
+}
+
+/// `reply`: open a message, seal and sign its reply, sign the request.
+fn reply(args: &[&str], message: &[u8], text: &[u8]) -> Result<(Vec<u8>, String), ExitCode> {
+    let [kid, suite, key, ed, mldsa, entropy_hex, addr, time] = *args else {
+        return Err(usage());
+    };
+    let kid = Kid::new(&unhex(kid).ok_or_else(usage)?).map_err(refused)?;
+    let suite = SuiteId::ALL
+        .iter()
+        .copied()
+        .find(|s| s.name() == suite)
+        .ok_or_else(usage)?;
+    let private_key =
+        PrivateKey::from_bytes(suite, &unhex(key).ok_or_else(usage)?).map_err(refused)?;
+    let owner = OwnerPrivateKey::from_bytes(
+        &unhex(ed).ok_or_else(usage)?,
+        &unhex(mldsa).ok_or_else(usage)?,
+    )
+    .map_err(refused)?;
+    let time: u64 = time.parse().map_err(|_| usage())?;
+    let opened = open(
+        message,
+        &[RecipientKey {
+            kid,
+            private_key: &private_key,
+        }],
+    )
+    .map_err(refused)?;
+    let target = ReplyTarget::of(opened.header(), opened.manifest())
+        .ok_or_else(|| refused(Error::ReplyShape))?;
+    let parts = [MessagePart {
+        kind: PartKind::Text,
+        name: None,
+        media: None,
+        plaintext: text,
+    }];
+    let answer = ReplyMessage {
+        from: None,
+        body: PartNo::new(1),
+        parts: &parts,
+    };
+    let sealed = seal_reply(&target, &answer, entropy(entropy_hex, 1)?).map_err(refused)?;
+    let object = sign_reply(
+        &owner,
+        &target.receipt_id,
+        &sealed.envelope,
+        entropy(entropy_hex, 2)?,
+    )
+    .map_err(refused)?;
+    let body = object.encode().map_err(refused)?;
+    let id_text = target.receipt_id.to_base32();
+    let request_target = format!("/replies/{id_text}");
+    let parts = RequestParts {
+        addr,
+        method: "POST",
+        target: &request_target,
+        body: body_hash(&body).map_err(refused)?,
+    };
+    let auth =
+        sign_owner_request(&owner, &parts, time, entropy(entropy_hex, 3)?).map_err(refused)?;
+    let value = owner_request::authorization_value(&auth).map_err(refused)?;
+    let out = format!("receipt_id_text {id_text}\nauthorization {value}\n");
+    Ok((body, out))
 }
 
 fn run(args: &[&str]) -> Result<String, ExitCode> {
@@ -148,6 +311,34 @@ fn run(args: &[&str]) -> Result<String, ExitCode> {
                 state.status.name(),
                 again == bytes
             ))
+        }
+        ["seal", descriptor, phrase_hex, text, entropy_hex, out] => {
+            let (envelope, lines) =
+                seal_tip(&read(descriptor)?, phrase_hex, &read(text)?, entropy_hex)?;
+            write(out, &envelope)?;
+            Ok(lines)
+        }
+        [
+            "reply",
+            message,
+            kid,
+            suite,
+            key,
+            ed,
+            mldsa,
+            text,
+            entropy_hex,
+            addr,
+            time,
+            out,
+        ] => {
+            let (body, lines) = reply(
+                &[kid, suite, key, ed, mldsa, entropy_hex, addr, time],
+                &read(message)?,
+                &read(text)?,
+            )?;
+            write(out, &body)?;
+            Ok(lines)
         }
         _ => Err(usage()),
     }

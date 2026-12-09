@@ -155,10 +155,10 @@ The inputs and seeds are defined in `crates/nightside-core/tests/support/signed.
 
 ```
 v1/http/
-  index.json              every vector, in nine lists (uploads, examples, descriptors,
-                          envelopes, owner_requests, messages, noscript_headers,
-                          noscript_pages, noscript_requests), each sorted by name but
-                          noscript_headers
+  index.json              every vector, in ten lists (uploads, receipts, examples,
+                          descriptors, envelopes, owner_requests, messages,
+                          noscript_headers, noscript_pages, noscript_requests), each
+                          sorted by name but noscript_headers
   examples/NAME.cbor      the worked examples of spec/carriers/http.md, byte for byte
   descriptors/NAME.cbor   signed descriptors a drop is configured with
   envelopes/NAME.cbor     envelopes with one defect each, made from sealed/xwing-one-recipient
@@ -166,6 +166,7 @@ v1/http/
   noscript/pages/NAME.html      the HTML pages of the no-script paths, byte for byte
   noscript/requests/NAME.bin    whole request bodies the form rule below does not build
   uploads/NAME.json       one upload scenario each: requests to one fresh drop, in order
+  receipts/NAME.json      one receipt scenario each, in the form of an upload scenario
 ```
 
 - `examples`: the 15 `error` bodies (H4), the H8 inbox and empty inbox, the H10 ack body and the H7 `request-to-sign`. Each must decode strictly as its `object` and encode back to the same bytes.
@@ -203,12 +204,19 @@ Large bodies are defined by rule rather than stored. A `body` or `response` is `
 
 Times start at 2026-12-10T10:00:42Z, in the hour of the H24 example: an upload opened then expires at 1796986800. A drop runs each step at its `now` (`nightside-drop --insecure-test-clock`, `serve.js --insecure-test-clock`, or the `now` option of `createDrop`), and must make every new upload's generation random, as the steps after an expiry or an ack show.
 
+### Receipts (0.4)
+
+`receipts`: one scenario per file, for `spec/carriers/http.md` H32 to H34, in the step format of the upload scenarios: a receipt filed by `POST /v1/messages` (`held`), by `POST /v1/paste` and `POST /v1/file` (`filed-by-paste`, `filed-by-file`) and by an upload's commit and not its open (`filed-by-upload`); `GET /v1/receipts/{token}` held, acknowledged (`acknowledged` for a profile that does not archive, `acknowledged-archive` for one that does), with a reply, and every miss (`receipt-misses`: a token never filed, the receipt id in place of the token, upper case, one character short or long, characters outside the alphabet, all 404 with the same body; a query, another method, a preflight); the receipt's lifetime (`expired`); `POST /v1/replies/{receipt-id}` (`reply`: the reply taken, the same bytes again 204, other bytes 409 `conflict`; `reply-after-ack`; `reply-rejects`: one failing request per check of H33, in its order, owner authentication first, an unsigned request over the body cap included; `reply-suite`: an `xwing` reply on a drop whose descriptor lists `mlkem1024-p384` only); a message with a 31-byte receipt, taken and filing nothing (`short-receipt`); a repeat of a message filing nothing new (`duplicate`); two messages with one receipt id, the first kept with its expiry (`first-kept`); and a drop with receipts off (`receipts-off`).
+
+Each file holds the `descriptor`, the `message` (always `reply/xwing/message.cbor`, a tip sealed with a receipt to kid `6b31`, which every descriptor here lists), the receipt `token` in its text form and the `receipt_id` in hex (both from the phrase of `reply/xwing/vector.json`), whether the drop offers receipts (`receipts`) and the no-script paths (`no_script`), and the `steps`, as for uploads, with no sweep step. The other messages are given in hex in their steps: the same message with profile `contact` (the same receipt id, a profile `drop.cbor` does not archive), with a receipt of 31 bytes, and `reply/mlkem1024-p384/message.cbor`. The replies are `reply/xwing/reply.cbor` and `reply/mlkem1024-p384/reply.cbor` signed again with the owner key of `signed/minimal.cbor`, the owner of every descriptor here; `reply/xwing/signed-reply.cbor` is the reply signed by another owner; the replies that fail step 5 of H33 carry real owner signatures, so each fails one check only. A no-script answer is the HTML page of `noscript/pages/`. Times start at 2026-12-10T10:00:42Z: a `contact` message committed then expires, with its receipt, at 1796986800.
+
 ### What an implementation must do
 
 - A client signs owner requests that a drop verifies: the valid requests must verify against their descriptor at `now`, and signing with the listed seeds, `nonce`, `time` and `ml_dsa_87_rnd` must reproduce the token.
 - A drop must accept every valid owner request, reject every invalid one with 401 `auth`, and answer every message vector with its status and code. For `drop-offers-secret`, which a drop refuses to start with, the expected code is that of the H6 checks alone.
 - A drop that offers the no-script paths must answer every `noscript_requests` vector with its status, the exact bytes of its expected body, and, on a page, exactly the `noscript_headers` fields; and must store for each accepted one exactly what the same envelope stores through `POST /v1/messages`.
 - A drop that takes uploads must answer every step of every `uploads` scenario with its status and the exact bytes of its expected body, and hold the listed number of chunk entries after each sweep.
+- A drop that offers receipts must answer every step of every `receipts` scenario with its status and the exact bytes of its expected body; one that does not must answer as `receipts-off` does.
 
 ### Provenance
 
@@ -220,7 +228,7 @@ These vectors are produced by nightside-carriers and nightside-core with fixed s
 cargo run -p nightside-carriers --example http-vectors --features drop,client
 ```
 
-The inputs and seeds are defined in `crates/nightside-carriers/tests/support/http.rs`, the no-script vectors in `tests/support/noscript.rs` next to it, and the upload scenarios in `tests/support/uploads.rs`. Running the example twice writes identical files, and `cargo test -p nightside-carriers --all-features` regenerates every file in memory and compares it byte for byte with the one on disk.
+The inputs and seeds are defined in `crates/nightside-carriers/tests/support/http.rs`, the no-script vectors in `tests/support/noscript.rs` next to it, the upload scenarios in `tests/support/uploads.rs`, and the receipt scenarios in `tests/support/receipts.rs`. Running the example twice writes identical files, and `cargo test -p nightside-carriers --all-features` regenerates every file in memory and compares it byte for byte with the one on disk.
 
 ## Armor vectors
 

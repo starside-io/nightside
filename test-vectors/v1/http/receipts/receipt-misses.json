@@ -1,0 +1,23 @@
+{
+  "name": "receipt-misses",
+  "descriptor": "http/descriptors/drop.cbor",
+  "message": "reply/xwing/message.cbor",
+  "token": "7rtwbypt6ef3n54rboklfmdvoetmvkldghjvtjkisn6oxctanhha",
+  "receipt_id": "1fe12932caa059c30882cd3b56bdd56df30f5b65a696dff59c371a25b3e5f799",
+  "receipts": true,
+  "no_script": false,
+  "description": "Every miss is 404 not-found, the same body for each (decision 69): a token never filed (the S17 example's), the receipt id in place of the token, the token in upper case, one character short, one too long, 52 characters outside the alphabet. A query or a body is 400, another method 405, a preflight 204; the token itself still answers.",
+  "steps": [
+    {"now": 1796896842, "method": "POST", "target": "/v1/messages", "content_type": "application/cbor", "range": null, "authorization": null, "body": {"envelope": true}, "status": 204, "code": null, "allow": null, "methods": null, "response": null},
+    {"now": 1796896842, "method": "GET", "target": "/v1/receipts/klhr3mus5vzgccwocxknidoeyu24vuirbzgxl4ledl6yqublvf5a", "content_type": null, "range": null, "authorization": null, "body": null, "status": 404, "code": "not-found", "allow": null, "methods": null, "response": {"hex": "a1010a"}},
+    {"now": 1796896842, "method": "GET", "target": "/v1/receipts/d7qssmwkubm4gceczu5vnpovnxzq6w3fu2ln75m4g4nclm7f66mq", "content_type": null, "range": null, "authorization": null, "body": null, "status": 404, "code": "not-found", "allow": null, "methods": null, "response": {"hex": "a1010a"}},
+    {"now": 1796896842, "method": "GET", "target": "/v1/receipts/7RTWBYPT6EF3N54RBOKLFMDVOETMVKLDGHJVTJKISN6OXCTANHHA", "content_type": null, "range": null, "authorization": null, "body": null, "status": 404, "code": "not-found", "allow": null, "methods": null, "response": {"hex": "a1010a"}},
+    {"now": 1796896842, "method": "GET", "target": "/v1/receipts/7rtwbypt6ef3n54rboklfmdvoetmvkldghjvtjkisn6oxctanhh", "content_type": null, "range": null, "authorization": null, "body": null, "status": 404, "code": "not-found", "allow": null, "methods": null, "response": {"hex": "a1010a"}},
+    {"now": 1796896842, "method": "GET", "target": "/v1/receipts/7rtwbypt6ef3n54rboklfmdvoetmvkldghjvtjkisn6oxctanhhaa", "content_type": null, "range": null, "authorization": null, "body": null, "status": 404, "code": "not-found", "allow": null, "methods": null, "response": {"hex": "a1010a"}},
+    {"now": 1796896842, "method": "GET", "target": "/v1/receipts/!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!", "content_type": null, "range": null, "authorization": null, "body": null, "status": 404, "code": "not-found", "allow": null, "methods": null, "response": {"hex": "a1010a"}},
+    {"now": 1796896842, "method": "GET", "target": "/v1/receipts/7rtwbypt6ef3n54rboklfmdvoetmvkldghjvtjkisn6oxctanhha?x=1", "content_type": null, "range": null, "authorization": null, "body": null, "status": 400, "code": "malformed", "allow": null, "methods": null, "response": {"hex": "a10101"}},
+    {"now": 1796896842, "method": "POST", "target": "/v1/receipts/7rtwbypt6ef3n54rboklfmdvoetmvkldghjvtjkisn6oxctanhha", "content_type": "application/cbor", "range": null, "authorization": null, "body": {"hex": "a0"}, "status": 405, "code": "method", "allow": "GET, OPTIONS", "methods": null, "response": {"hex": "a1010b"}},
+    {"now": 1796896842, "method": "OPTIONS", "target": "/v1/receipts/7rtwbypt6ef3n54rboklfmdvoetmvkldghjvtjkisn6oxctanhha", "content_type": null, "range": null, "authorization": null, "body": null, "status": 204, "code": null, "allow": null, "methods": "GET, POST, PUT", "response": null},
+    {"now": 1796896842, "method": "GET", "target": "/v1/receipts/7rtwbypt6ef3n54rboklfmdvoetmvkldghjvtjkisn6oxctanhha", "content_type": null, "range": null, "authorization": null, "body": null, "status": 200, "code": null, "allow": null, "methods": null, "response": {"hex": "a10101"}}
+  ]
+}

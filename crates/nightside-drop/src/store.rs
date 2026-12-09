@@ -3,10 +3,11 @@
 //!
 //! # Layout
 //!
-//! The handler writes keys with five prefixes (`m/`, `i/`, `r/`, `u/`,
-//! `c/`). Each prefix is one directory under the store root, and each entry
-//! is one file in it whose name is the rest of the key in lowercase hex;
-//! a chunk is one level deeper, in a directory per upload:
+//! The handler writes keys with eight prefixes (`m/`, `i/`, `r/`, `u/`,
+//! `c/`, and for receipts `t/`, `a/`, `p/`). Each prefix is one directory
+//! under the store root, and each entry is one file in it whose name is the
+//! rest of the key in lowercase hex; a chunk is one level deeper, in a
+//! directory per upload:
 //!
 //! ```text
 //! STORE/m/<64 hex digits>    message: m/ and the envelope id
@@ -16,6 +17,9 @@
 //! STORE/c/<96 hex digits>/<32 hex digits>
 //!                            chunk: c/, the envelope id and the upload's
 //!                            generation, then be(part, 8) and be(n, 8)
+//! STORE/t/<64 hex digits>    receipt: t/ and the receipt id
+//! STORE/a/<64 hex digits>    acknowledged: a/ and the receipt id
+//! STORE/p/<64 hex digits>    reply: p/ and the receipt id
 //! ```
 //!
 //! A file holds `be(expiry, 8)` followed by the entry's value. Lowercase
@@ -66,7 +70,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, UNIX_EPOCH};
 
 use nightside_carriers::http::store::{
-    CHUNK_PREFIX, INDEX_PREFIX, MESSAGE_PREFIX, REPLAY_PREFIX, UPLOAD_PREFIX,
+    ACKED_PREFIX, ANSWER_PREFIX, CHUNK_PREFIX, INDEX_PREFIX, MESSAGE_PREFIX, RECEIPT_PREFIX,
+    REPLAY_PREFIX, UPLOAD_PREFIX,
 };
 use nightside_carriers::http::{KEY_MAX_LEN, PutOutcome, Store, StoreError};
 
@@ -79,12 +84,15 @@ pub const SWEEP_INTERVAL: u64 = 3_600;
 pub const DEFAULT_QUOTA: u64 = 1 << 30;
 
 /// The prefixes the handler writes and their directory names.
-const PREFIXES: [(&[u8; 2], &str); 5] = [
+const PREFIXES: [(&[u8; 2], &str); 8] = [
     (MESSAGE_PREFIX, "m"),
     (INDEX_PREFIX, "i"),
     (REPLAY_PREFIX, "r"),
     (UPLOAD_PREFIX, "u"),
     (CHUNK_PREFIX, "c"),
+    (RECEIPT_PREFIX, "t"),
+    (ACKED_PREFIX, "a"),
+    (ANSWER_PREFIX, "p"),
 ];
 
 /// The directory of chunk entries.
@@ -278,7 +286,7 @@ fn dir_keys(
 }
 
 impl FolderStore {
-    /// Opens the store at `root`, creating it (mode 0700) and its three
+    /// Opens the store at `root`, creating it (mode 0700) and its
     /// directories if missing, with a storage quota of `quota` bytes.
     /// Removes the temporary files a crash left and counts the bytes held.
     ///

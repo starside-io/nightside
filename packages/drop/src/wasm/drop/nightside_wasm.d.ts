@@ -10,6 +10,7 @@ export class DropHandler {
   configure(noScript: boolean, onion?: string, script?: Uint8Array, wasm?: Uint8Array): void;
   configure_uploads(uploads: boolean, maxOpen?: number): void;
   takes_uploads(): boolean;
+  configure_receipts(receipts: boolean): void;
   sweep(after: Uint8Array): Uint8Array;
   sweep_position(handle: number): Uint8Array | undefined;
   body_limit(method: string, target: string, via?: string): number;

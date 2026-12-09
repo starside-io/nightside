@@ -8,7 +8,9 @@
 // Content-Type go into the handler like any other body, so this file never
 // parses a form. So do uploads and reading by pieces (H23 to H29): this file
 // adds 16 random bytes to every request, the generation of an upload it may
-// open, and drives the sweep of dead chunks.
+// open, and drives the sweep of dead chunks. Receipts and replies (H32 to
+// H34) run there too, on by default: the receipt, acknowledged and reply
+// entries are ordinary store entries.
 
 import { LayoutReader, LayoutWriter } from "./internal/layout.js";
 import { once, type WasmSource, wasmSource } from "./internal/load.js";
@@ -103,6 +105,14 @@ export interface DropOptions {
    * An upload counts until it expires, committed or not. Default: no cap.
    */
   maxOpenUploads?: number;
+  /**
+   * Offer receipts and replies (spec/carriers/http.md H32 to H34): file a
+   * receipt for a message whose header has a 32-byte receipt id, answer
+   * `GET {addr}/receipts/{token}`, and take the owner's signed reply at
+   * `POST {addr}/replies/{receipt-id}`. `false` files nothing and answers
+   * both paths 404, as a drop before 0.4 does. Default: true.
+   */
+  receipts?: boolean;
   /**
    * Sweep dead chunks (H29) a little on each upload open, at most once an
    * hour per instance and at most `LAZY_SWEEP_OPERATIONS` store operations
@@ -422,6 +432,7 @@ export async function createDrop(options: DropOptions): Promise<Drop> {
       bundle === undefined ? undefined : new Uint8Array(bundle.wasm),
     );
     handler.configure_uploads(options.uploads !== false, options.maxOpenUploads);
+    handler.configure_receipts(options.receipts !== false);
   } catch (e) {
     handler.free();
     throw e;

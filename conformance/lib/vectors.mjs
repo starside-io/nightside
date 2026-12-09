@@ -96,6 +96,14 @@ export function loadVectors(root) {
     descriptorPath: name(v.descriptor, `http/index.json (upload ${v.name})`),
   }));
 
+  // The receipt scenarios (0.4): each a JSON file under http/receipts/, in
+  // the form of an upload scenario.
+  const dropReceipts = (httpIndex.receipts ?? []).map((v) => ({
+    ...v,
+    path: name(`http/${v.file}`, "http/index.json (receipts)"),
+    descriptorPath: name(v.descriptor, `http/index.json (receipt ${v.name})`),
+  }));
+
   // The no-script paths: every path is relative to the vectors root.
   const nameOpt = (rel, by) => (rel === null ? undefined : name(rel, by));
   const noscript = {
@@ -225,6 +233,7 @@ export function loadVectors(root) {
   noscript.pages = present(noscript.pages);
   // Each scenario's own file: its message, options and steps.
   const presentUploads = present(uploads).map((v) => ({ ...readJson(v.path), ...v }));
+  const presentReceipts = present(dropReceipts).map((v) => ({ ...readJson(v.path), ...v }));
   noscript.requests = present(noscript.requests);
   for (const list of ["encode", "decode", "file"]) {
     armor[list] = present(armor[list]);
@@ -251,6 +260,7 @@ export function loadVectors(root) {
     noscript,
     armor,
     uploads: presentUploads,
+    dropReceipts: presentReceipts,
     receipt,
     reply,
     discovery,

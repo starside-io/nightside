@@ -10,11 +10,11 @@
 //! | [`expiry`] | H11, profiles a 0.1 drop takes, ttl, expiry | none |
 //! | [`store`] | H13, storage contract, key layout, cursors | none |
 //! | `check` | H5, H6, H11, the drop's checks | `drop` |
-//! | `handler` | H1, H5 to H10, H15, H17 to H21, the request handler | `drop` |
+//! | `handler` | H1, H5 to H10, H15, H17 to H21, H32 to H34, the request handler | `drop` |
 //! | [`form`] | H17, H18, `multipart/form-data` of the no-script paths | none |
 //! | `page` | H19, H20, the HTML pages | `drop` |
 //! | `upload` | H24 to H29, uploads, reading by pieces, the sweep | `drop` |
-//! | `client` | H5 to H10, H24 to H28, requests and responses | `client` |
+//! | `client` | H5 to H10, H24 to H28, H32, H33, requests and responses | `client` |
 //!
 //! A drop is a thin shell around [`HttpDrop`] (feature `drop`): it reads a
 //! request, calls [`HttpDrop::start`], performs each store operation the
@@ -42,22 +42,24 @@ pub mod wire;
 
 pub use addr::{
     ACK_PATH, AddrError, COMMIT_SEGMENT, DESCRIPTOR_PATH, FILE_PATH, FORM_SCRIPT_PATH,
-    FORM_WASM_PATH, HEAD_SEGMENT, INBOX_PATH, MESSAGES_PATH, PASTE_PATH, REQUEST_TARGET_MAX_LEN,
-    Route, UPLOADS_PATH, check_addr, descriptor_url, origin, parse_number, route,
+    FORM_WASM_PATH, HEAD_SEGMENT, INBOX_PATH, MESSAGES_PATH, PASTE_PATH, RECEIPTS_PATH,
+    REPLIES_PATH, REQUEST_TARGET_MAX_LEN, Route, UPLOADS_PATH, check_addr, descriptor_url, origin,
+    parse_number, route,
 };
 #[cfg(feature = "drop")]
 pub use check::{
-    Accepted, AcceptedHeader, MAX_UPLOAD_CHUNKS, StartError, check_descriptor, check_message,
-    check_message_via, check_upload_header, compact_cap, declared_bytes, declared_chunks,
-    descriptor_takes_uploads, message_cap, part0_layout_ok,
+    Accepted, AcceptedHeader, MAX_UPLOAD_CHUNKS, REPLY_OVERHEAD, StartError, check_descriptor,
+    check_message, check_message_via, check_reply, check_upload_header, compact_cap,
+    declared_bytes, declared_chunks, descriptor_takes_uploads, message_cap, part0_layout_ok,
+    reply_body_cap,
 };
 #[cfg(feature = "client")]
 pub use client::{
     CHUNK_CONTENT_TYPE, ClientError, ClientRequest, ack_request, chunk_request, descriptor_request,
     fetch_request, head_request, inbox_request, owner_addrs, read_ack, read_chunk, read_descriptor,
-    read_error, read_fetch, read_head, read_inbox, read_send, read_upload_chunk,
-    read_upload_commit, read_upload_state, send_caps, send_request, upload_chunk_request,
-    upload_commit_request, upload_open_request,
+    read_error, read_fetch, read_head, read_inbox, read_receipt, read_reply_post, read_send,
+    read_upload_chunk, read_upload_commit, read_upload_state, receipt_request, reply_request,
+    send_caps, send_request, upload_chunk_request, upload_commit_request, upload_open_request,
 };
 pub use error::{ErrorCode, decode_error, encode_error};
 pub use expiry::{

@@ -134,6 +134,12 @@ impl Handler {
         self.drop.takes_uploads()
     }
 
+    /// Turns receipts and replies off, or back on (spec/carriers/http.md
+    /// H32 to H34, decision 68). On by default.
+    pub fn configure_receipts(&mut self, receipts: bool) {
+        self.drop.set_receipts(receipts);
+    }
+
     /// Starts a sweep of dead chunks (H29) after the chunk key `after`
     /// (empty for the first). Returns the first step.
     pub fn sweep(&mut self, after: &[u8]) -> Result<Vec<u8>, Error> {

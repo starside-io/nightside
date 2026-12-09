@@ -15,7 +15,7 @@
     { "id": "@starside-io/nightside-form/nightside-form", "kind": "js", "gzipBytes": 17408 },
     { "id": "nightside-wasm/sender", "kind": "wasm", "gzipBytes": 215040 },
     { "id": "nightside-wasm/owner", "kind": "wasm", "gzipBytes": 291840 },
-    { "id": "nightside-wasm/drop", "kind": "wasm", "gzipBytes": 134144 },
+    { "id": "nightside-wasm/drop", "kind": "wasm", "gzipBytes": 139264 },
     { "id": "nightside-wasm/form", "kind": "wasm", "gzipBytes": 215040 }
   ]
 }

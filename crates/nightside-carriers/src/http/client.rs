@@ -18,6 +18,17 @@
 //! response the sender opens again and sends what is missing (H27). The
 //! owner reads such a message with [`head_request`] and [`chunk_request`]
 //! (H28).
+//!
+//! # Receipts and replies (0.4)
+//!
+//! A sender asks about its message with [`receipt_request`], built from
+//! the receipt token its phrase gives, and reads the answer with
+//! [`read_receipt`]: `None` (404) means the drop knows nothing of that
+//! receipt, which a 0.3 drop, a drop without receipts and an expired
+//! receipt all answer. A reply in the state is checked with
+//! nightside-core's `verify_reply` against the verified descriptor before
+//! it is opened (S19, H35). The owner posts a signed reply with
+//! [`reply_request`] and reads the answer with [`read_reply_post`] (H33).
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -25,14 +36,14 @@ use core::fmt;
 
 use nightside_core::{
     CarrierKind, Descriptor, Entropy, Envelope, EnvelopeHead, EnvelopeId, Error, Fingerprint,
-    Header, OwnerPrivateKey, RequestParts, base32, body_hash, owner_request, sealed_chunk_len,
-    sign_owner_request,
+    Header, OwnerPrivateKey, ReceiptId, ReceiptState, ReceiptToken, ReplyObject, RequestParts,
+    base32, body_hash, owner_request, sealed_chunk_len, sign_owner_request,
 };
 
 use super::MEDIA_TYPE;
 use super::addr::{
-    ACK_PATH, COMMIT_SEGMENT, HEAD_SEGMENT, INBOX_PATH, MESSAGES_PATH, UPLOADS_PATH, check_addr,
-    descriptor_url,
+    ACK_PATH, COMMIT_SEGMENT, HEAD_SEGMENT, INBOX_PATH, MESSAGES_PATH, RECEIPTS_PATH, REPLIES_PATH,
+    UPLOADS_PATH, check_addr, descriptor_url,
 };
 use super::error::{ErrorCode, decode_error};
 use super::wire::{Ack, CURSOR_MAX_LEN, Inbox, UploadState, encode_part_chunks};
@@ -550,4 +561,79 @@ pub fn read_chunk(
 /// [`ClientError::Status`] for any other status.
 pub fn read_ack(status: u16, body: &[u8]) -> Result<(), ClientError> {
     expect_status(status, body, |s| s == 204)
+}
+
+/// `GET {addr}/receipts/{token}` (H32): the receipt token in its
+/// 52-character text form in the path, no body, no authentication. Send it
+/// through the address the sender used, and through Tor when the message
+/// went through Tor (spec/carriers/onion.md, O4): the request ties whoever
+/// asks to the message.
+pub fn receipt_request(addr: &str, token: &ReceiptToken) -> ClientRequest {
+    let mut target = String::from(RECEIPTS_PATH);
+    target.push('/');
+    target.push_str(&token.to_base32());
+    ClientRequest {
+        method: "GET".into(),
+        url: url(addr, &target),
+        headers: Vec::new(),
+        body: Vec::new(),
+    }
+}
+
+/// Reads the response to [`receipt_request`]: 200 and a `receipt-state`,
+/// or `None` for 404, which is not an error: the drop knows nothing of the
+/// receipt (never filed, expired, or a drop that keeps no receipts, H32,
+/// H35). A reply in the state is not verified here: verify it with
+/// nightside-core's `verify_reply`, against the owner keys of the verified
+/// descriptor and the receipt id of the token, before opening it (S19).
+///
+/// # Errors
+///
+/// [`ClientError::Status`] for any other status, or
+/// [`ClientError::Malformed`] for a body that does not decode strictly.
+pub fn read_receipt(status: u16, body: &[u8]) -> Result<Option<ReceiptState>, ClientError> {
+    if status == 404 {
+        return Ok(None);
+    }
+    expect_status(status, body, |s| s == 200)?;
+    ReceiptState::decode(body)
+        .map(Some)
+        .map_err(ClientError::Malformed)
+}
+
+/// `POST {addr}/replies/{receipt-id}` with a signed `reply` object as the
+/// body (H33), signed as an owner request (H7). `reply` is what
+/// nightside-core's `sign_reply` returned for the message's receipt id;
+/// the drop takes it only while that receipt is filed, at most `C + 8,192`
+/// bytes with an envelope of at most `C`.
+///
+/// # Errors
+///
+/// [`ClientError::Request`] if the reply does not encode or signing fails.
+pub fn reply_request(
+    key: &OwnerPrivateKey,
+    addr: &str,
+    receipt_id: &ReceiptId,
+    reply: &ReplyObject,
+    time: u64,
+    entropy: Entropy,
+) -> Result<ClientRequest, ClientError> {
+    let body = reply.encode().map_err(ClientError::Request)?;
+    let mut target = String::from(REPLIES_PATH);
+    target.push('/');
+    target.push_str(&receipt_id.to_base32());
+    owner_call(key, addr, "POST", &target, body, time, entropy)
+}
+
+/// Reads the response to [`reply_request`]: any 2xx (204) means the reply
+/// is filed, or the same bytes already were. A 404 means no receipt is
+/// filed under that id (never, expired, or no receipts at this drop); a
+/// 409 `conflict` that another reply is already filed (one per receipt,
+/// decision 74).
+///
+/// # Errors
+///
+/// [`ClientError::Status`] for any other status.
+pub fn read_reply_post(status: u16, body: &[u8]) -> Result<(), ClientError> {
+    expect_status(status, body, |s| (200..300).contains(&s))
 }

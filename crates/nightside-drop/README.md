@@ -22,6 +22,7 @@ nightside-drop --descriptor descriptor.cbor --store /var/lib/nightside --listen 
 | `--form-script FILE`, `--form-wasm FILE` | Serve the form bundle (H21): `nightside-form.js` and `nightside-form.wasm` of `@starside-io/nightside-form`, at `{addr}/nightside-form.js` and `{addr}/nightside-form.wasm`, `Cache-Control: public, max-age=300`. Both or neither. The drop refuses to start unless the descriptor has a `form` hash equal to SHA-256 of the script (decision 48). Off by default: both are 404. |
 | `--no-uploads` | Take no uploads: `POST {addr}/uploads` and every path under `{addr}/uploads/` are 404. Uploads are otherwise on when the descriptor's `limits.message` is larger than its `limits.compact` (decision 51). Reading by head and chunk stays on. See [Uploads](#uploads). |
 | `--max-open-uploads COUNT` | Hold at most COUNT uploads at once; a new upload over it gets 503 `full` (H27). An upload counts until it expires, 25 hours after its open hour at most, committed or not. Default: no cap. Not with `--no-uploads`. |
+| `--no-receipts` | Keep no receipts: file none at commit or ack, and answer `GET {addr}/receipts/{token}` and `POST {addr}/replies/{receipt-id}` with 404, as a drop before 0.4 does. Messages are taken either way. See [Receipts and replies](#receipts-and-replies-from-04). |
 | `--insecure-test-clock SECONDS` | Test only: every request is handled as if the time were SECONDS. Prints a warning. Never for a real drop. |
 
 At start the drop decodes the descriptor, verifies both owner signatures, refuses a descriptor that offers `secret`, `report`, `hook` or `agent` (H11), and checks every `http` and `onion` address (H2). If any check fails it prints one line, `nightside-drop: refusing to start: <reason>`, and exits with 1. Otherwise it prints:
@@ -64,9 +65,25 @@ A message larger than the compact cap travels in pieces (spec/carriers/http.md H
 - Each new upload gets a random 16-byte generation from the operating system (`getrandom`), stored with it and in its chunks' keys, so chunks of an expired or acknowledged upload, waiting for the sweep, never count for a new upload of the same id (H29).
 - The sweep, at start and every 3,600 seconds, removes expired entries and then the chunks no upload or message holds any more (H29 allows 86,400 seconds).
 
+## Receipts and replies (from 0.4)
+
+On unless `--no-receipts` (spec/carriers/http.md H32 to H34). A sender who sealed its message with a receipt phrase (spec/sealing.md S17) asks `GET {addr}/receipts/{token}`, with the token its ten words give, whether the owner has the message: 200 with `receipt-state`, `held` until the owner acknowledges it and `acknowledged` after, with the owner's reply once there is one. Every miss is 404 `not-found`: a token that never existed, an expired receipt, and a path that does not even decode as a token get the same answer after the same work (one SHA-256, of a fixed token when the path is not one, and three reads of the store). The owner posts one reply per receipt at `POST {addr}/replies/{receipt-id}`, signed as every owner request; the drop checks owner authentication first, then the steps of H33 in order, verifies the reply's two owner signatures before it stores it, answers a repeat of the same bytes 204 and other bytes 409 `conflict`. The body cap is the compact cap plus 8,192 bytes (270,336 for a compact cap of 262,144). The handler is `nightside-carriers`', shared with `@starside-io/nightside-drop`, and both drops answer the vectors of `test-vectors/v1/http/receipts/` byte for byte.
+
+What the drop stores for a receipt, and for how long, all in three directories of the store (see [What it stores](#what-it-stores)):
+
+- `STORE/t/<receipt id>`: written when a message whose header carries a receipt of exactly 32 bytes is committed, whichever way it arrived (`POST {addr}/messages`, the no-script paths, an upload's commit), after the message file and before the index file that makes the message visible. Its value is its own expiry, 8 bytes, the same number as the file's expiry.
+- `STORE/a/<receipt id>`: empty, written when the owner acknowledges the message, before the message's index file is deleted, and only when `t/` is there.
+- `STORE/p/<receipt id>`: the owner's `reply` object exactly as received.
+
+All three expire with the message: at its commit hour plus 3,600 seconds plus its profile's ttl, whether or not the owner acknowledged it, and the hourly sweep removes them as any expired file. None is ever rewritten. None holds the envelope id, the commit hour, the header or anything else of the message, so once an ack deletes a message (any profile that does not archive) nothing in the store ties a receipt id to it: whoever seizes the store learns that some message with that receipt id arrived, was acknowledged and was answered, and can tie it to a message only with that message's header in hand. A message's `receipt` of any other length files nothing and the message is taken as before. The first receipt filed under an id stays: a repeat of the message, or another message with the same receipt id, files nothing new. The quota counts these files like any other.
+
+If the drop stops between two writes: after the message file and before `t/`, the message is not listed, has no receipt, and the sender has had no answer, so it sends again and the repeat files the receipt and lists the message; after `t/` and before the index file, the receipt reads `held` for a message the owner does not list yet, until the sender's repeat lists it or both expire together. During an ack, after `a/` and before the index file is deleted, the receipt reads `acknowledged` while the message is still listed; the owner, who had no answer, acknowledges again.
+
+Receipt tokens and receipt ids are in request paths, which the drop never logs (see [What it logs](#what-it-logs)). There is no rate limit on `GET {addr}/receipts/{token}`, as on every other path (see [Not implemented](#not-implemented)): a front end that limits rates answers 429 before the drop.
+
 ## What it stores
 
-A folder with one directory per key prefix of H13's and H29's layouts, each entry one file named by the rest of its key in lowercase hex:
+A folder with one directory per key prefix of H13's, H29's and H34's layouts, each entry one file named by the rest of its key in lowercase hex:
 
 ```
 STORE/m/<64 hex>   message: be(hour, 8), the profile id byte, the envelope bytes as received;
@@ -78,6 +95,9 @@ STORE/u/<64 hex>   upload: be(open hour, 8), the generation, the header bytes
 STORE/c/<96 hex>/<32 hex>
                    chunk: one directory per upload (the envelope id and the generation),
                    one file per chunk named by be(part, 8) and be(n, 8)
+STORE/t/<64 hex>   receipt: be(expiry, 8); the name is the receipt id (H34)
+STORE/a/<64 hex>   acknowledged: empty; the name is the receipt id
+STORE/p/<64 hex>   reply: the reply object as received; the name is the receipt id
 ```
 
 An index value of 4 bytes, as every store written before 0.3 holds, reads the same as before; sizes above 4 GiB, which no 4-byte value can hold, are written in 8 bytes. A listing of one upload's chunks, to build its state at open and to check it at commit, reads that upload's directory only.
@@ -116,7 +136,7 @@ Nothing per request by default. With `--log`, one line per request on standard o
 2026-12-07T10:00:00Z inbox 401 auth
 ```
 
-The start of the hour, the endpoint name (`descriptor`, `messages`, `message`, `inbox`, `ack`, `paste`, `file`, `form`, `uploads`, `chunk`, `commit`, `head`, `part`, `unknown`, or `http` for a request that is not well-formed HTTP), the status and the error code (also for the HTML pages of the no-script paths). Never an address, a port, a header, a path, a query, an envelope id, a part number, a chunk index, a cursor or a body.
+The start of the hour, the endpoint name (`descriptor`, `messages`, `message`, `inbox`, `ack`, `paste`, `file`, `form`, `uploads`, `chunk`, `commit`, `head`, `part`, `receipts`, `replies`, `unknown`, or `http` for a request that is not well-formed HTTP), the status and the error code (also for the HTML pages of the no-script paths). Never an address, a port, a header, a path, a query, an envelope id, a part number, a chunk index, a cursor, a receipt token, a receipt id or a body.
 
 ## No-script paths
 
@@ -134,7 +154,7 @@ The parsing, the pages and the checks are those of `nightside-carriers`, shared 
 The server is written on the standard library and adds no dependency (only the stop on `SIGTERM` uses `libc`, see above). Each connection carries one request and is closed after the response (`Connection: close`).
 
 - Request line and header fields: at most 16,384 bytes together, CRLF only, origin-form targets only; anything else gets 400 `malformed`, a longer head 431.
-- Bodies: `Content-Length` or `Transfer-Encoding: chunked`, read only up to the handler's limit plus one byte (the compact cap on `/messages`, `/uploads` and a commit, `A(C) + 4,096` on `/paste` and `/file`, 1,048,592 on a chunk `PUT`). A `Content-Length` over the limit is not read; the handler answers 413 and the connection lingers (half-closed, reading and dropping at most 1 MiB for 2 seconds) so the client reads the answer. Another transfer coding gets 501.
+- Bodies: `Content-Length` or `Transfer-Encoding: chunked`, read only up to the handler's limit plus one byte (the compact cap on `/messages`, `/uploads` and a commit, `A(C) + 4,096` on `/paste` and `/file`, 1,048,592 on a chunk `PUT`, the compact cap plus 8,192 on `/replies/{receipt-id}`). A `Content-Length` over the limit is not read; the handler answers 413 and the connection lingers (half-closed, reading and dropping at most 1 MiB for 2 seconds) so the client reads the answer. Another transfer coding gets 501.
 - At most 64 connections at once, one thread each; further connections wait in the accept queue. A sender's 4 parallel chunk `PUT`s are 4 connections on 4 threads, each holding at most one chunk in memory. Every read and write times out after 10 seconds, and a request must arrive whole within 60, so a slow client holds only its own thread, for a bounded time: a 1 MiB chunk needs about 18 KB/s to arrive in time.
 - Responses are the handler's status, header fields and body unchanged, plus `Content-Length` (not on 204 or HEAD) and `Connection: close`. No `Server` field.
 

@@ -58,7 +58,7 @@ const C3: Message = Message::File("sealed/xwing-three-recipients.cbor");
 const T: Message = Message::Streamed;
 
 impl Message {
-    fn json(self) -> String {
+    pub fn json(self) -> String {
         match self {
             Self::File(path) => json_str(path),
             Self::Streamed => json_str("streamed:xwing-three-chunk-part"),
@@ -213,15 +213,21 @@ fn streamed() -> Pieces {
     pieces
 }
 
+/// The tip with a receipt of reply/xwing/, the message of the receipt
+/// vectors (receipts.rs).
+pub const REPLY_MESSAGE: &str = "reply/xwing/message.cbor";
+
 /// The pieces of `message`, built once.
 pub fn pieces(message: Message) -> &'static Pieces {
     static X_P: OnceLock<Pieces> = OnceLock::new();
     static C3_P: OnceLock<Pieces> = OnceLock::new();
     static T_P: OnceLock<Pieces> = OnceLock::new();
+    static R_P: OnceLock<Pieces> = OnceLock::new();
     match message {
         Message::Streamed => T_P.get_or_init(streamed),
         m if m == X => X_P.get_or_init(|| from_file("sealed/xwing-one-recipient.cbor")),
         m if m == C3 => C3_P.get_or_init(|| from_file("sealed/xwing-three-recipients.cbor")),
+        Message::File(REPLY_MESSAGE) => R_P.get_or_init(|| from_file(REPLY_MESSAGE)),
         Message::File(path) => panic!("no pieces for {path}"),
     }
 }
@@ -265,7 +271,7 @@ pub enum Body {
 }
 
 impl Body {
-    fn json(&self) -> String {
+    pub fn json(&self) -> String {
         match self {
             Self::Empty => "null".into(),
             Self::Hex(bytes) => format!("{{\"hex\": \"{}\"}}", hex(bytes)),
@@ -346,11 +352,11 @@ const D_HUGE: &str = "http/descriptors/drop-huge.cbor";
 const D_MAX: &str = "http/descriptors/drop-max.cbor";
 
 /// The text id of a message.
-fn id_of(message: Message) -> String {
+pub fn id_of(message: Message) -> String {
     pieces(message).id().to_base32()
 }
 
-fn req(method: &'static str, target: String) -> Req {
+pub fn req(method: &'static str, target: String) -> Req {
     Req {
         method,
         target,
@@ -367,34 +373,34 @@ fn req(method: &'static str, target: String) -> Req {
 }
 
 impl Req {
-    fn ct(mut self, ct: Option<&'static str>) -> Self {
+    pub fn ct(mut self, ct: Option<&'static str>) -> Self {
         self.content_type = ct;
         self
     }
-    fn body(mut self, body: Body) -> Self {
+    pub fn body(mut self, body: Body) -> Self {
         self.body = body;
         self
     }
-    fn ok(mut self, status: u16, response: Body) -> Self {
+    pub fn ok(mut self, status: u16, response: Body) -> Self {
         self.status = status;
         self.response = response;
         self
     }
-    fn fails(mut self, code: ErrorCode) -> Self {
+    pub fn fails(mut self, code: ErrorCode) -> Self {
         self.status = code.status();
         self.code = Some(code);
         self.response = Body::Hex(encode_error(code));
         self
     }
-    fn signed(mut self) -> Self {
+    pub fn signed(mut self) -> Self {
         self.owner = true;
         self
     }
-    fn allow(mut self, allow: &'static str) -> Self {
+    pub fn allow(mut self, allow: &'static str) -> Self {
         self.allow = Some(allow);
         self
     }
-    fn at(self, now: u64) -> Step {
+    pub fn at(self, now: u64) -> Step {
         Step {
             now,
             kind: Kind::Request(self),
@@ -402,7 +408,7 @@ impl Req {
     }
 }
 
-fn sweep_at(now: u64, chunks_left: u64) -> Step {
+pub fn sweep_at(now: u64, chunks_left: u64) -> Step {
     Step {
         now,
         kind: Kind::Sweep { chunks_left },
@@ -410,14 +416,14 @@ fn sweep_at(now: u64, chunks_left: u64) -> Step {
 }
 
 /// `POST /v1/uploads` with these header bytes.
-fn open_bytes(header: Vec<u8>) -> Req {
+pub fn open_bytes(header: Vec<u8>) -> Req {
     req("POST", "/v1/uploads".into())
         .ct(CBOR)
         .body(Body::Hex(header))
 }
 
 /// `POST /v1/uploads` with the message's header.
-fn open(m: Message) -> Req {
+pub fn open(m: Message) -> Req {
     open_bytes(pieces(m).header.clone())
 }
 
@@ -431,52 +437,52 @@ fn state_of(sizes: &[u64], present: &[(u64, u64)], expires: u64) -> Body {
     Body::Hex(state.encode().unwrap())
 }
 
-fn state(m: Message, present: &[(u64, u64)], expires: u64) -> Body {
+pub fn state(m: Message, present: &[(u64, u64)], expires: u64) -> Body {
     state_of(&pieces(m).sizes(), present, expires)
 }
 
 /// `PUT /v1/uploads/{id}/{p}/{n}` of the message's chunk.
-fn put(m: Message, p: u64, n: u64) -> Req {
+pub fn put(m: Message, p: u64, n: u64) -> Req {
     put_at(&id_of(m), &p.to_string(), &n.to_string()).body(Body::Chunk(p, n))
 }
 
 /// `PUT /v1/uploads/{id}/{part}/{n}` with segments as given, no body yet.
-fn put_at(id: &str, part: &str, n: &str) -> Req {
+pub fn put_at(id: &str, part: &str, n: &str) -> Req {
     req("PUT", format!("/v1/uploads/{id}/{part}/{n}")).ct(OCTET)
 }
 
 /// `POST /v1/uploads/{id}/commit` with the message's part 0.
-fn commit(m: Message) -> Req {
+pub fn commit(m: Message) -> Req {
     commit_at(&id_of(m)).body(Body::Hex(pieces(m).part0_cbor()))
 }
 
-fn commit_at(id: &str) -> Req {
+pub fn commit_at(id: &str) -> Req {
     req("POST", format!("/v1/uploads/{id}/commit")).ct(CBOR)
 }
 
 /// `POST /v1/messages` with the message's compact envelope.
-fn post_message(m: Message) -> Req {
+pub fn post_message(m: Message) -> Req {
     let _ = m;
     req("POST", "/v1/messages".into())
         .ct(CBOR)
         .body(Body::Envelope)
 }
 
-fn get_head(id: &str) -> Req {
+pub fn get_head(id: &str) -> Req {
     req("GET", format!("/v1/messages/{id}/head")).signed()
 }
 
-fn get_chunk(id: &str, part: &str, n: &str) -> Req {
+pub fn get_chunk(id: &str, part: &str, n: &str) -> Req {
     req("GET", format!("/v1/messages/{id}/{part}/{n}")).signed()
 }
 
-fn get_whole(id: &str) -> Req {
+pub fn get_whole(id: &str) -> Req {
     req("GET", format!("/v1/messages/{id}")).signed()
 }
 
 /// `GET /v1/inbox`, signed, answered with one entry per message given (in
 /// commit hour order) at `now`.
-fn inbox(entries: &[(Message, u64)], now: u64) -> Req {
+pub fn inbox(entries: &[(Message, u64)], now: u64) -> Req {
     let list: Vec<InboxEntry> = entries
         .iter()
         .map(|&(m, hour)| InboxEntry {
@@ -498,7 +504,7 @@ fn inbox(entries: &[(Message, u64)], now: u64) -> Req {
         .ok(200, Body::Hex(body))
 }
 
-fn ack(ms: &[Message]) -> Req {
+pub fn ack(ms: &[Message]) -> Req {
     let ids: Vec<[u8; 32]> = ms.iter().map(|&m| pieces(m).id().0).collect();
     req("POST", "/v1/inbox/ack".into())
         .ct(CBOR)
@@ -509,7 +515,7 @@ fn ack(ms: &[Message]) -> Req {
 }
 
 /// Every slot of the message, put in order.
-fn put_all(m: Message, now: u64) -> Vec<Step> {
+pub fn put_all(m: Message, now: u64) -> Vec<Step> {
     pieces(m)
         .slots()
         .into_iter()
@@ -1386,7 +1392,7 @@ pub fn authorization(name: &str, step: usize, r: &Req, now: u64, message: Messag
     owner_request::authorization_value(&auth).unwrap()
 }
 
-fn opt(s: Option<&str>) -> String {
+pub fn opt(s: Option<&str>) -> String {
     s.map_or_else(|| "null".into(), json_str)
 }
 

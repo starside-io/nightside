@@ -23,14 +23,14 @@ npm install @starside-io/nightside-drop
 
 ## createDrop
 
-`createDrop({ descriptor, store, now?, retryAfter?, wasm?, noScript?, onionLocation?, formBundle?, uploads?, maxOpenUploads?, lazySweep? })` resolves to `{ fetch(request, info?), handle(raw), sweep(options?), broken }`.
+`createDrop({ descriptor, store, now?, retryAfter?, wasm?, noScript?, onionLocation?, formBundle?, uploads?, maxOpenUploads?, receipts?, lazySweep? })` resolves to `{ fetch(request, info?), handle(raw), sweep(options?), broken }`.
 
 - It rejects when a drop must not start with the descriptor (H5, H11): a signature that does not verify, a profile a 0.1 drop does not take (`secret`, `report`, `hook`, `agent`), a carrier address that breaks H2, or no `http` or `onion` address. The drop never signs anything and holds no private key.
 - `now` is the drop's clock in Unix seconds (default `Date.now()`); `retryAfter` is the `Retry-After` of a 503 `full` (default 3,600). `wasm` is the drop module for hosts that cannot fetch `dist/wasm/drop/nightside_wasm_bg.wasm` next to `dist/index.js` (on Cloudflare Workers, import the `.wasm` file and pass the module).
 - `fetch(request, info?)` takes the method, the request target (path and query of `request.url`, or `info.target` when the host has the target exactly as received), the `Authorization` and `Content-Type` fields, `Content-Length`, and the body, read only up to the handler's limit plus one byte (none at all when `Content-Length` is over the limit). `info.via` names the carrier address the request came through, when the host knows it (H6 step 3). A `Request` merges repeated header fields into one value; a merged `Authorization` or `Content-Type` fails exactly as two fields would.
 - `handle(raw)` is the same for host adapters that keep each header field apart and the target as received (`serve.js` uses it).
 - It never rejects: a store that throws, or anything unexpected, is a 500 with no body. Nothing about the failure reaches the client.
-- It logs nothing, never reads the client's address, and stores only what H14 allows: the envelope, its commit hour, profile and expiry, the index entry, and the replay cache hashes of owner requests; for an upload (H29), its header, chunks, open hour and a random generation.
+- It logs nothing, never reads the client's address, and stores only what H14 allows: the envelope, its commit hour, profile and expiry, the index entry, and the replay cache hashes of owner requests; for an upload (H29), its header, chunks, open hour and a random generation; for a receipt (H34), the entries of "Receipts and replies" below.
 - Not here: rate limiting (429 `busy` is the host's job, before the handler), TLS (`Strict-Transport-Security` included), and the random listing delay of H14.
 
 **Traps.** The release build aborts on a Rust panic, which traps the WebAssembly instance. After a trap nothing in that instance's memory is trusted: every drop of the process answers 500 to every request, `drop.broken` is `true`, and `createDrop` rejects. Replace the process or isolate. There is no re-instantiation: the wasm-bindgen glue holds one instance per module.
@@ -67,6 +67,20 @@ A message larger than the compact cap travels as an upload (spec/carriers/http.m
 - Values of at least 1,048,592 bytes in the store, plus its own framing (Workers KV takes 25 MiB; a database with smaller items keeps chunks in a blob store beside it).
 - A scheduled call of `drop.sweep()` at least once a day (a Cron Trigger), or the lazy sweep: without either, dead chunks stay until their store expiry, up to the profile's ttl plus 25 hours.
 - A bounded number of store operations per request: opening and committing list one page per 1,000 chunks of the upload, so a message of a few GiB stays within the 50 subrequests of a free Cloudflare Worker; a `list` of one upload's chunks must not read the whole store (both stores here keep them apart).
+
+## Receipts and replies (from 0.4)
+
+On by default; `receipts: false` turns them off (spec/carriers/http.md H32 to H34). A sender who sealed its message with a receipt phrase asks `GET {addr}/receipts/{token}` with the token its phrase gives, and gets `receipt-state`: `held`, or `acknowledged` once the owner acknowledged the message, and the owner's reply when there is one. Every miss is 404: an unknown token, an expired receipt and a path that is not a token at all get the same answer, after the same work (one SHA-256 and three `get`s). The owner posts one signed reply per receipt at `POST {addr}/replies/{receipt-id}` (owner authentication first, then the checks of H33 in order); the same bytes again get 204, other bytes 409 `conflict`. The drop verifies the reply's owner signatures before it stores it. All of it runs in the WebAssembly handler, the code of the Rust `nightside-drop` too; both drops answer the vectors of `test-vectors/v1/http/receipts/` byte for byte.
+
+What the store holds, per receipt, all written create if absent and never rewritten, each a plain store entry:
+
+- `t/` and the 32-byte receipt id: its own expiry, 8 bytes big-endian. Written when a message whose header has a 32-byte `receipt` is committed, by `POST {addr}/messages`, the no-script paths or an upload's commit, after the message entry and before the index entry.
+- `a/` and the receipt id: empty. Written when the owner acknowledges the message, before its index entry is deleted, and only if `t/` is filed.
+- `p/` and the receipt id: the owner's `reply` body, as received. Written when the owner's reply passes every check.
+
+All three expire at the message's expiry (`hour + 3,600 + ttl`), whether or not the owner acknowledged it.
+
+Nothing else: no envelope id, no commit hour, no header. Once an ack deletes the message (a profile that does not archive), nothing in the store ties a receipt id to it. The first receipt filed under an id is kept: a repeat of the message, or another message with the same receipt id, files nothing new. A message whose `receipt` is not 32 bytes is taken as before and files nothing. With `receipts: false` nothing is filed at commit or ack and both paths are 404, as on a drop before 0.4. A store's quota counts these entries like any other; `drop.sweep()` and the store's own expiry remove them, as every expired entry. The tokens and receipt ids travel in request paths, which this package never logs. There is no rate limit here (as for every path): a host that limits rates does it before the handler, and answers 429 `busy`.
 
 ## The Store interface
 
@@ -109,10 +123,11 @@ What it cannot guarantee:
 ```
 node dist/serve.js --descriptor FILE --store DIR [--listen HOST:PORT]
   [--no-script [--onion-location ADDR]] [--form-script FILE --form-wasm FILE]
-  [--quota BYTES] [--no-uploads | --max-open-uploads COUNT] [--insecure-test-clock SECONDS]
+  [--quota BYTES] [--no-uploads | --max-open-uploads COUNT] [--no-receipts]
+  [--insecure-test-clock SECONDS]
 ```
 
-A drop on `node:http` over `fileStore(DIR)`, for tests and local use. It listens on `127.0.0.1:8787` by default (port `0` picks a free one) and prints one line once it listens, with the address it listens on, and nothing per request. It keeps each `Authorization` and `Content-Type` field apart and passes the request target exactly as received. A request whose body it does not read to the end gets `Connection: close`; serve.js then reads and drops what the client still sends, for at most 2 seconds and 1 MiB (never more than the announced `Content-Length`), before it closes, so a client still uploading reads the answer rather than a reset (RFC 9112, section 9.6). `--no-script`, `--onion-location` and `--form-script` with `--form-wasm` are the options of the same names above; serve.js passes no carrier address, so it never sends `Onion-Location`. `--no-uploads` and `--max-open-uploads` are `uploads: false` and `maxOpenUploads`; `--quota` is `fileStore`'s quota (none by default). A chunk body is read up to 1,048,592 bytes and no further. It runs `drop.sweep()` at start and every hour, with no lazy sweep. `--insecure-test-clock` answers every request as if the time were SECONDS, for conformance tests only, as `nightside-drop`'s option of that name. There is no TLS: put a TLS front end before it, or serve it as an onion service, whose addresses may be plain `http` (H15).
+A drop on `node:http` over `fileStore(DIR)`, for tests and local use. It listens on `127.0.0.1:8787` by default (port `0` picks a free one) and prints one line once it listens, with the address it listens on, and nothing per request. It keeps each `Authorization` and `Content-Type` field apart and passes the request target exactly as received. A request whose body it does not read to the end gets `Connection: close`; serve.js then reads and drops what the client still sends, for at most 2 seconds and 1 MiB (never more than the announced `Content-Length`), before it closes, so a client still uploading reads the answer rather than a reset (RFC 9112, section 9.6). `--no-script`, `--onion-location` and `--form-script` with `--form-wasm` are the options of the same names above; serve.js passes no carrier address, so it never sends `Onion-Location`. `--no-uploads` and `--max-open-uploads` are `uploads: false` and `maxOpenUploads`, and `--no-receipts` is `receipts: false`; `--quota` is `fileStore`'s quota (none by default). A chunk body is read up to 1,048,592 bytes and no further. It runs `drop.sweep()` at start and every hour, with no lazy sweep. `--insecure-test-clock` answers every request as if the time were SECONDS, for conformance tests only, as `nightside-drop`'s option of that name. There is no TLS: put a TLS front end before it, or serve it as an onion service, whose addresses may be plain `http` (H15).
 
 ## Cloudflare KV and R2
 

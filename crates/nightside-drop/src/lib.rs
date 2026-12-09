@@ -75,7 +75,7 @@ nightside-drop: the Nightside drop server (HTTP carrier)
 Usage: nightside-drop --descriptor FILE --store DIR [--listen ADDR:PORT]
          [--quota BYTES] [--log] [--no-script [--onion-location ADDR]]
          [--form-script FILE --form-wasm FILE]
-         [--no-uploads | --max-open-uploads COUNT]
+         [--no-uploads | --max-open-uploads COUNT] [--no-receipts]
 
 Serve the owner's signed descriptor and take sealed envelopes for the
 owner, over plain HTTP. Put a TLS reverse proxy or an onion service in
@@ -94,6 +94,14 @@ compact limit is sent in chunks of 1 MiB to {addr}/uploads and committed
 with its manifest. Every hour, and at start, the drop removes expired
 entries and the chunks of uploads that expired uncommitted or whose
 message is gone.
+
+Receipts and replies (spec/carriers/http.md H32 to H34): a message whose
+header carries a 32-byte receipt id gets a receipt, which the sender reads
+at GET {addr}/receipts/{token} (held, or acknowledged once the owner acks
+it) and under which the owner may post one signed reply at POST
+{addr}/replies/{receipt-id}. The drop keeps the receipt id, whether the
+owner acknowledged, and the reply, until the message's expiry, and nothing
+that ties them to the message once it is deleted.
 
 Options:
   --descriptor FILE  The owner's signed descriptor
@@ -130,6 +138,10 @@ Options:
                      it gets 503 full. An upload counts until it expires,
                      25 hours after its open hour at most, committed or
                      not. Default: no cap
+  --no-receipts      Keep no receipts: file none at commit, and answer
+                     GET {addr}/receipts/{token} and POST
+                     {addr}/replies/{receipt-id} with 404, as a drop
+                     before 0.4 does. Messages are taken either way
   -h, --help         Print this help
   -V, --version      Print the version
 
@@ -155,6 +167,9 @@ pub struct Options {
     pub uploads: bool,
     /// `--max-open-uploads`: the most uploads held at once, if capped.
     pub max_open_uploads: Option<u32>,
+    /// Whether to offer receipts and replies (`--no-receipts` turns this
+    /// off).
+    pub receipts: bool,
 }
 
 impl Default for Options {
@@ -165,6 +180,7 @@ impl Default for Options {
             clock: Clock::System,
             uploads: true,
             max_open_uploads: None,
+            receipts: true,
         }
     }
 }
@@ -255,7 +271,7 @@ pub fn parse_args(args: &[OsString]) -> Result<Command, Failure> {
         "form-wasm",
         "max-open-uploads",
     ];
-    const FLAGS: [&str; 3] = ["log", "no-script", "no-uploads"];
+    const FLAGS: [&str; 4] = ["log", "no-script", "no-uploads", "no-receipts"];
     let mut values: Vec<(&'static str, Option<OsString>)> = Vec::new();
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -359,6 +375,7 @@ pub fn parse_args(args: &[OsString]) -> Result<Command, Failure> {
             clock,
             uploads,
             max_open_uploads,
+            receipts: !values.iter().any(|(n, _)| *n == "no-receipts"),
         },
         pages: Pages {
             no_script,
@@ -427,6 +444,7 @@ pub fn prepare(
         HttpDrop::new(descriptor).map_err(|e| Failure::Start(format!("refusing to start: {e}")))?;
     drop.set_uploads(options.uploads);
     drop.set_max_open_uploads(options.max_open_uploads);
+    drop.set_receipts(options.receipts);
     let store = FolderStore::open_with_clock(store_dir, options.quota, options.clock)
         .map_err(|e| Failure::Start(e.0))?;
     sweep(&store, options.clock.now())
@@ -618,6 +636,7 @@ mod tests {
                 clock: Clock::System,
                 uploads: true,
                 max_open_uploads: None,
+                receipts: true,
             }
         );
         assert_eq!(parse_args(&os(&["--help"])), Ok(Command::Help));
@@ -658,6 +677,14 @@ mod tests {
             (a.options.uploads, a.options.max_open_uploads),
             (false, None)
         );
+        assert!(a.options.receipts);
+        let Ok(Command::Serve(a)) =
+            parse_args(&os(&["--descriptor", "d", "--store", "s", "--no-receipts"]))
+        else {
+            panic!("did not parse");
+        };
+        assert!(!a.options.receipts);
+        assert!(a.options.uploads);
         let Ok(Command::Serve(a)) = parse_args(&os(&[
             "--descriptor",
             "d",
@@ -695,6 +722,15 @@ mod tests {
             &["--descriptor", "d", "--store", "s", "extra"],
             &["--descriptor"],
             &["--descriptor", "d", "--store", "s", "--no-script=yes"],
+            &["--descriptor", "d", "--store", "s", "--no-receipts=yes"],
+            &[
+                "--descriptor",
+                "d",
+                "--store",
+                "s",
+                "--no-receipts",
+                "--no-receipts",
+            ],
             &["--descriptor", "d", "--store", "s", "--onion-location", "x"],
             &["--descriptor", "d", "--store", "s", "--form-script", "f"],
             &["--descriptor", "d", "--store", "s", "--form-wasm", "f"],

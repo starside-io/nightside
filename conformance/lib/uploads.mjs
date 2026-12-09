@@ -151,3 +151,17 @@ export function loadUploads(root) {
     ...JSON.parse(readFileSync(join(root, "http", u.file), "utf8")),
   }));
 }
+
+/**
+ * The receipt scenarios of http/index.json (test-vectors/README.md,
+ * "Receipts"), each with its JSON read. Their steps have the form of the
+ * upload steps; their bodies are hex, a run of one byte, or the message's
+ * envelope or chunks.
+ */
+export function loadReceipts(root) {
+  const index = JSON.parse(readFileSync(join(root, "http/index.json"), "utf8"));
+  return (index.receipts ?? []).map((r) => ({
+    ...r,
+    ...JSON.parse(readFileSync(join(root, "http", r.file), "utf8")),
+  }));
+}

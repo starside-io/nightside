@@ -9,8 +9,9 @@
 use core::fmt;
 
 use nightside_core::{
-    Carrier, CarrierKind, Descriptor, Envelope, EnvelopeId, Error, FULL, Header, ProfileId, TAG,
-    WRAPPED_KEY_LEN, chunk_count, compact_envelope_len, enc_len, sealed_chunk_len,
+    Carrier, CarrierKind, Descriptor, Envelope, EnvelopeId, Error, FULL, Header, ProfileId,
+    REPLY_KID, ReceiptId, ReplyObject, TAG, WRAPPED_KEY_LEN, chunk_count, compact_envelope_len,
+    enc_len, sealed_chunk_len, verify_reply,
 };
 
 use super::addr::{AddrError, check_addr};
@@ -237,6 +238,10 @@ pub struct Accepted {
     pub profile: ProfileId,
     /// The message's ttl in seconds (H11).
     pub ttl: u64,
+    /// The header's `receipt` when it is exactly 32 bytes: the receipt id
+    /// a drop that offers receipts files at commit (H32). `None` for no
+    /// receipt or one of another length, which is ignored (decision 68).
+    pub receipt: Option<ReceiptId>,
 }
 
 /// [`check_message_via`] with the carrier named by an address: `via` is
@@ -293,7 +298,70 @@ pub fn check_message_via(
         envelope_id,
         profile: header.profile,
         ttl,
+        receipt: ReceiptId::from_header(header),
     })
+}
+
+/// The extra bytes a `POST {addr}/replies/{receipt-id}` body may carry on
+/// top of the compact cap: the two owner signatures and their framing
+/// (H33 step 2, decision 74).
+pub const REPLY_OVERHEAD: u64 = 8_192;
+
+/// The body cap of `POST {addr}/replies/{receipt-id}` for a compact cap
+/// `C`: `C + 8,192` (H33 step 2, H15).
+pub const fn reply_body_cap(compact_cap: u64) -> u64 {
+    compact_cap.saturating_add(REPLY_OVERHEAD)
+}
+
+/// H33 steps 4 to 7 on a `POST {addr}/replies/{receipt-id}` body, in that
+/// order, for a receipt already found filed under `receipt_id` (step 3),
+/// returning the code of the first that fails:
+///
+/// - 4, decode: strictly one `reply` object, its envelope decoding as H6
+///   step 4 says, or `malformed`.
+/// - 5, shape, in the order of H6: the header's suite is in `suites`, or
+///   `suite`; no `receipt`, `gate` or `sealed` field, or `malformed`;
+///   exactly one wrap, with kid `reply`, an `enc` of the suite's Nenc and a
+///   48-byte `key`, or `recipient`; the chunk lengths match the header, or
+///   `layout`.
+/// - 6, envelope size: the envelope is at most `compact_cap` bytes, or
+///   `too-large` (a reply is compact only).
+/// - 7, signature: both owner signatures verify over `reply-to-sign`
+///   (spec/sealing.md S19), or `malformed`.
+///
+/// The reply's profile is not checked: once the message is acknowledged,
+/// the drop no longer knows the profile of the message it answers.
+///
+/// # Errors
+///
+/// The [`ErrorCode`] of the first failing step.
+pub fn check_reply(
+    descriptor: &Descriptor,
+    compact_cap: u64,
+    receipt_id: &ReceiptId,
+    body: &[u8],
+) -> Result<(), ErrorCode> {
+    let reply = ReplyObject::decode(body).map_err(|_| ErrorCode::Malformed)?;
+    let envelope = Envelope::decode(&reply.envelope).map_err(|_| ErrorCode::Malformed)?;
+    let header = envelope.header();
+    if !descriptor.suites.contains(&header.suite) {
+        return Err(ErrorCode::Suite);
+    }
+    if header.receipt.is_some() || header.gate.is_some() || header.sealed.is_some() {
+        return Err(ErrorCode::Malformed);
+    }
+    let one_reply_wrap = matches!(header.wraps.as_slice(), [w]
+        if w.kid.as_bytes() == REPLY_KID
+            && w.enc.len() == enc_len(header.suite)
+            && w.key.len() == WRAPPED_KEY_LEN);
+    if !one_reply_wrap {
+        return Err(ErrorCode::Recipient);
+    }
+    check_layout(&envelope).map_err(|()| ErrorCode::Layout)?;
+    if reply.envelope.len() as u64 > compact_cap {
+        return Err(ErrorCode::TooLarge);
+    }
+    verify_reply(&descriptor.owner, receipt_id, &reply).map_err(|_| ErrorCode::Malformed)
 }
 
 /// H6 step 9 (decision 20): the part count and every chunk length.

@@ -47,6 +47,14 @@ pub const FORM_WASM_PATH: &str = "/nightside-form.wasm";
 /// {addr}/uploads/{id}/commit` (H26), when the drop takes uploads.
 pub const UPLOADS_PATH: &str = "/uploads";
 
+/// The prefix of `GET {addr}/receipts/{token}` (H32), when the drop offers
+/// receipts.
+pub const RECEIPTS_PATH: &str = "/receipts";
+
+/// The prefix of `POST {addr}/replies/{receipt-id}` (H33), when the drop
+/// offers receipts.
+pub const REPLIES_PATH: &str = "/replies";
+
 /// The last segment of `POST {addr}/uploads/{id}/commit` (H26).
 pub const COMMIT_SEGMENT: &str = "commit";
 
@@ -230,6 +238,15 @@ pub enum Route<'a> {
         /// The `{n}` segment.
         index: &'a str,
     },
+    /// `{addr}/receipts/{token}` (H32). Holds the `{token}` segment as
+    /// received, not yet checked: a token that does not decode is a
+    /// receipt the drop does not hold, 404. Known only when the drop
+    /// offers receipts; the handler answers 404 otherwise.
+    Receipt(&'a str),
+    /// `{addr}/replies/{receipt-id}` (H33). Holds the `{receipt-id}`
+    /// segment as received, checked after owner authentication. Known
+    /// only when the drop offers receipts, as [`Route::Receipt`].
+    Reply(&'a str),
 }
 
 /// Reads a `{part}` or `{n}` path segment: decimal with no sign and no
@@ -274,6 +291,23 @@ fn endpoint(rest: &str) -> Option<Route<'_>> {
         FORM_SCRIPT_PATH => Some(Route::FormScript),
         FORM_WASM_PATH => Some(Route::FormWasm),
         UPLOADS_PATH => Some(Route::Uploads),
+        _ if rest.starts_with(RECEIPTS_PATH) || rest.starts_with(REPLIES_PATH) => {
+            // `/receipts/` or `/replies/`, then exactly one segment, not
+            // empty.
+            let (reply, tail) = match rest.strip_prefix(RECEIPTS_PATH) {
+                Some(tail) => (false, tail),
+                None => (true, rest.strip_prefix(REPLIES_PATH)?),
+            };
+            let segment = tail.strip_prefix('/')?;
+            if segment.is_empty() || segment.contains('/') {
+                return None;
+            }
+            Some(if reply {
+                Route::Reply(segment)
+            } else {
+                Route::Receipt(segment)
+            })
+        }
         _ => {
             // `/messages/` or `/uploads/`, then one to three segments, none
             // of them empty.
@@ -464,6 +498,14 @@ mod tests {
                 Some(0)
             ))
         );
+        assert_eq!(
+            route(&paths, "/v1/receipts/tok"),
+            Some((Route::Receipt("tok"), Some(0)))
+        );
+        assert_eq!(
+            route(&paths, "/replies/id"),
+            Some((Route::Reply("id"), Some(1)))
+        );
         // "/v1/messages/abc" under "" would be an unknown path; "/v1" wins.
         for unknown in [
             "/v1/messages/",
@@ -476,6 +518,14 @@ mod tests {
             "/v1/uploads/a",
             "/v1/uploads/a/head",
             "/v1/uploads//commit",
+            "/v1/receipts",
+            "/v1/receipts/",
+            "/v1/receipts/a/b",
+            "/v1/receiptsx/a",
+            "/v1/replies",
+            "/v1/replies/",
+            "/v1/replies/a/",
+            "/v1/repliesa",
             "/v2/inbox",
             "/v1/inbox/",
             "/v1",

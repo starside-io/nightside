@@ -426,6 +426,11 @@ impl DropHandler {
         self.inner.takes_uploads()
     }
 
+    /// Turns receipts and replies off (`false`), or back on; on by default.
+    pub fn configure_receipts(&mut self, receipts: bool) {
+        self.inner.configure_receipts(receipts);
+    }
+
     /// Starts a sweep of dead chunks after the chunk key `after` (empty
     /// for the first); returns the first step.
     pub fn sweep(&mut self, after: &[u8]) -> Result<Box<[u8]>, JsValue> {

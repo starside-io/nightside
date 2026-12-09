@@ -48,6 +48,17 @@
 //! comes in [`Request::random`], from the caller's entropy, as the time
 //! comes in [`Request::now`]. [`super::upload::sweep`] removes dead chunks
 //! (H29); a drop runs it at least once a day.
+//!
+//! # Receipts and replies (0.4)
+//!
+//! On by default; [`HttpDrop::set_receipts`] turns them off, and then
+//! `GET {addr}/receipts/{token}` and `POST {addr}/replies/{receipt-id}`
+//! are 404 `not-found` and no receipt is filed (H32, decision 68). On, a
+//! commit of a message whose header has a 32-byte `receipt` files it, by
+//! every way a message arrives (H6, H18, H26), and an ack marks it
+//! acknowledged (H10, H34). `GET {addr}/receipts/{token}` does the same
+//! work whatever the token: one SHA-256 (of a fixed token when the path
+//! does not decode as one) and three `get`s, then 200 or 404.
 
 use alloc::borrow::Cow;
 use alloc::boxed::Box;
@@ -59,16 +70,18 @@ use nightside_armor::{ArmorError, armor_cap, dearmor, read_nightside_file};
 
 use nightside_core::CarrierKind;
 use nightside_core::{
-    AUTHORIZATION_SCHEME, Carrier, Descriptor, EnvelopeId, OwnerAuth, ProfileId, REQUEST_WINDOW,
-    ReceivedRequest, base32, body_hash, owner_request, verify_authorization,
+    AUTHORIZATION_SCHEME, Carrier, Descriptor, Envelope, EnvelopeHead, EnvelopeId, OwnerAuth,
+    ProfileId, REQUEST_WINDOW, ReceiptId, ReceiptToken, ReceivedRequest, base32, body_hash,
+    owner_request, verify_authorization,
 };
 
 use super::MEDIA_TYPE;
 use super::addr::parse_number;
 use super::addr::{REQUEST_TARGET_MAX_LEN, Route, route, split_target};
 use super::check::{
-    StartError, api_carriers, check_descriptor, check_message_via, check_upload_header,
-    compact_cap, declared_bytes, descriptor_takes_uploads, message_cap,
+    StartError, api_carriers, check_descriptor, check_message_via, check_reply,
+    check_upload_header, compact_cap, declared_bytes, descriptor_takes_uploads, message_cap,
+    reply_body_cap,
 };
 use super::date::http_date;
 use super::error::{ErrorCode, encode_error};
@@ -76,9 +89,10 @@ use super::expiry::{TAKEN_PROFILES, commit_hour, expires_at, ttl};
 use super::form::{boundary, single_part};
 use super::page::{CSP, HTML_MEDIA_TYPE, paste_page, result_page};
 use super::store::{
-    Cursor, GENERATION_LEN, INDEX_PREFIX, PutOutcome, Store, StoreOp, StoreReply, StoredMessage,
-    apply, index_key, index_value, message_key, message_value, next_cursor, parse_index_key,
-    parse_index_value, replay_key, upload_key,
+    Cursor, GENERATION_LEN, INDEX_PREFIX, PutOutcome, Store, StoreOp, StoreReply, StoredBody,
+    StoredMessage, acked_key, answer_key, apply, index_key, index_value, message_key,
+    message_value, next_cursor, parse_index_key, parse_index_value, parse_receipt_value,
+    receipt_key, receipt_value, replay_key, upload_key,
 };
 use super::upload::{ChunkPut, CommitUpload, Flow, Next, Open, Read, ReadKind, Ttls};
 use super::wire::{Ack, CURSOR_MAX_LEN, Inbox, InboxEntry, PAGE};
@@ -265,7 +279,11 @@ enum Plan {
     Respond(Response),
     Inbox(Option<Cursor>),
     Read(Read),
-    Ack(Vec<[u8; 32]>, Vec<ProfileId>),
+    Ack(Vec<[u8; 32]>, Vec<ProfileId>, bool),
+    /// `POST {addr}/replies/{receipt-id}` once H33 steps 1 and 2 pass:
+    /// the receipt id, the body, and the result of steps 4 to 7, which
+    /// need no store and are answered only once step 3 has passed.
+    Reply(ReceiptId, Vec<u8>, Result<(), ErrorCode>),
 }
 
 #[derive(Debug)]
@@ -277,15 +295,63 @@ enum State {
     },
     SendMessage(Commit),
     SendRepair(Commit),
+    /// The receipt entry was put; the index entry of `hour` and `size`
+    /// comes next (H34: the receipt before the commit point).
+    SendReceipt {
+        commit: Commit,
+        hour: u64,
+        size: u64,
+    },
     SendIndex,
     Replay(Plan),
     InboxList(Option<Cursor>),
     InboxGet(InboxPage),
     AckGet(AckRun),
+    /// The receipt entry of the message being acknowledged was asked for.
+    AckReceipt(AckRun, [u8; 32]),
+    /// The acknowledged entry was put.
+    AckAcked(AckRun),
     AckDeleteIndex(AckRun),
     AckDeleteMessage(AckRun),
     AckDeleteUpload(AckRun),
     Upload(Box<Flow>),
+    /// `GET {addr}/receipts/{token}`: the receipt entry was asked for.
+    ReceiptFiled(Lookup),
+    /// The acknowledged entry was asked for.
+    ReceiptAcked(Lookup),
+    /// The reply entry was asked for.
+    ReceiptAnswer(Lookup),
+    /// `POST {addr}/replies/{receipt-id}`: the receipt entry was asked
+    /// for.
+    ReplyReceipt(ReplyRun),
+    /// The quota was asked about.
+    ReplyRoom(ReplyRun),
+    /// The reply entry was put, create if absent.
+    ReplyPut(ReplyRun),
+    /// The reply already filed was asked for, to compare.
+    ReplyCompare(ReplyRun),
+}
+
+/// A `GET {addr}/receipts/{token}` on its way through the store.
+#[derive(Debug)]
+struct Lookup {
+    /// Whether the token decoded; when it did not, `id` is that of a fixed
+    /// token, read only so that a miss does the work of a hit.
+    known: bool,
+    id: [u8; 32],
+    filed: bool,
+    acked: bool,
+}
+
+/// A `POST {addr}/replies/{receipt-id}` on its way through the store.
+#[derive(Debug)]
+struct ReplyRun {
+    id: ReceiptId,
+    body: Vec<u8>,
+    /// The result of H33 steps 4 to 7.
+    verdict: Result<(), ErrorCode>,
+    /// The receipt's expiry, once read.
+    expiry: u64,
 }
 
 /// What the index write of a commit needs.
@@ -295,6 +361,10 @@ pub(super) struct Commit {
     pub(super) hour: u64,
     pub(super) ttl: u64,
     pub(super) size: u64,
+    /// The receipt id to file before the index entry (H32, H34): set when
+    /// the drop offers receipts and the header has a 32-byte `receipt`.
+    /// Boxed, so a request waiting for the store stays small.
+    pub(super) receipt: Option<Box<[u8; 32]>>,
 }
 
 impl Commit {
@@ -306,6 +376,33 @@ impl Commit {
             key: index_key(hour, &self.id),
             value: index_value(size),
             expiry: expires_at(hour, self.ttl),
+        }
+    }
+
+    /// The next write of a commit whose message entry holds commit hour
+    /// `hour` and size `size`: the receipt entry, create if absent, when
+    /// there is a receipt to file, else the index entry.
+    fn after_message(self, hour: u64, size: u64, mut pending: Pending) -> Step {
+        match self.receipt.as_deref() {
+            Some(receipt) => {
+                let expiry = expires_at(hour, self.ttl);
+                let op = StoreOp::Put {
+                    key: receipt_key(receipt),
+                    value: receipt_value(expiry),
+                    expiry,
+                };
+                pending.state = State::SendReceipt {
+                    commit: self,
+                    hour,
+                    size,
+                };
+                Step::Store(op, pending)
+            }
+            None => {
+                let op = self.index_put(hour, size);
+                pending.state = State::SendIndex;
+                Step::Store(op, pending)
+            }
         }
     }
 }
@@ -324,6 +421,12 @@ struct AckRun {
     ids: Vec<[u8; 32]>,
     next: usize,
     archive: Vec<ProfileId>,
+    /// Whether the drop offers receipts, so an ack marks them.
+    receipts: bool,
+    /// The commit hour of the message being acknowledged.
+    hour: u64,
+    /// Whether its profile archives, so the ack deletes nothing.
+    keep: bool,
 }
 
 /// A drop: its verified descriptor and the addresses it serves.
@@ -349,6 +452,8 @@ pub struct HttpDrop {
     uploads: bool,
     /// The most uploads open at once, if capped (H27).
     max_open_uploads: Option<u32>,
+    /// Whether receipts and replies are offered (H32, H33).
+    receipts: bool,
 }
 
 impl HttpDrop {
@@ -387,7 +492,21 @@ impl HttpDrop {
             bundle: None,
             uploads: true,
             max_open_uploads: None,
+            receipts: true,
         })
+    }
+
+    /// Turns receipts and replies off, or back on (H32, decision 68). On
+    /// by default. Off, `GET {addr}/receipts/{token}` and `POST
+    /// {addr}/replies/{receipt-id}` are 404 `not-found`, as on a drop
+    /// that does not offer them, and nothing is filed at commit or ack.
+    pub fn set_receipts(&mut self, on: bool) {
+        self.receipts = on;
+    }
+
+    /// Whether this drop offers receipts and replies.
+    pub fn offers_receipts(&self) -> bool {
+        self.receipts
     }
 
     /// Turns the upload API off, or back on (H23, decision 51). Uploads
@@ -535,6 +654,9 @@ impl HttpDrop {
             ("PUT", Some((Route::UploadChunk { .. }, _))) if self.takes_uploads() => {
                 nightside_core::FULL as u64
             }
+            ("POST", Some((Route::Reply(_), base))) if self.receipts => {
+                reply_body_cap(compact_cap(&self.descriptor, self.carrier_of(via, base)))
+            }
             _ => 0,
         }
     }
@@ -651,6 +773,7 @@ impl HttpDrop {
             Route::Uploads | Route::UploadChunk { .. } | Route::UploadCommit(_) => {
                 !self.takes_uploads()
             }
+            Route::Receipt(_) | Route::Reply(_) => !self.receipts,
             _ => false,
         };
         if off {
@@ -686,7 +809,103 @@ impl HttpDrop {
             Route::FormScript | Route::FormWasm => {
                 Step::Done(self.bundle_response(request, found, query, has_body))
             }
+            Route::Receipt(token) => self.receipt(request, query, has_body, token),
+            Route::Reply(id) => self.reply(request, query, base, id),
         }
+    }
+
+    /// `GET {addr}/receipts/{token}` (H32): step 2 here (step 1, the rate,
+    /// is the caller's), then the receipt, acknowledged and reply entries,
+    /// read whatever the token so a miss costs what a hit does.
+    fn receipt(
+        &self,
+        request: &Request<'_>,
+        query: Option<&str>,
+        has_body: bool,
+        token: &str,
+    ) -> Step {
+        let now = request.now;
+        if request.method != "GET" {
+            return Step::Done(method_not_allowed(now, ALLOW_GET));
+        }
+        if query.is_some() || has_body {
+            return done_error(now, ErrorCode::Malformed);
+        }
+        let derived = ReceiptToken::from_base32(token).and_then(|t| t.receipt_id());
+        let (known, id) = match derived {
+            Ok(id) => (true, id.0),
+            // The same SHA-256 on a fixed token, so a malformed token
+            // costs what a well-formed one does. Its id is read and then
+            // ignored: anyone can file any 32 bytes as a receipt id.
+            Err(_) => (
+                false,
+                ReceiptToken::from_bytes(&[0; 32])
+                    .and_then(|t| t.receipt_id())
+                    .map_or([0; 32], |id| id.0),
+            ),
+        };
+        let op = StoreOp::Get {
+            key: receipt_key(&id),
+        };
+        let pending = Pending {
+            now,
+            retry_after: self.retry_after,
+            html: None,
+            state: State::ReceiptFiled(Lookup {
+                known,
+                id,
+                filed: false,
+                acked: false,
+            }),
+        };
+        Step::Store(op, pending)
+    }
+
+    /// `POST {addr}/replies/{receipt-id}` (H33): owner authentication
+    /// first, then media type and size; the rest through the store.
+    fn reply(
+        &self,
+        request: &Request<'_>,
+        query: Option<&str>,
+        base: Option<usize>,
+        id: &str,
+    ) -> Step {
+        let now = request.now;
+        if request.method != "POST" {
+            return Step::Done(method_not_allowed(now, ALLOW_POST));
+        }
+        let cap = compact_cap(&self.descriptor, self.carrier_of(request.via, base));
+        let body_cap = reply_body_cap(cap);
+        let over = request.content_length.is_some_and(|len| len > body_cap)
+            || request.body.len() as u64 > body_cap;
+        // A body over the cap is not read, so its signed hash cannot be
+        // checked: every other check of H7 still is, and an owner whose
+        // request passes them gets 413 (step 2), anyone else 401.
+        let authenticated = if over {
+            self.authenticate_unread(request)
+        } else {
+            self.authenticate(request)
+        };
+        let Some((replay, time)) = authenticated else {
+            return done_error(now, ErrorCode::Auth);
+        };
+        let plan = if request.content_type != [MEDIA_TYPE] {
+            Plan::Respond(error(now, ErrorCode::MediaType))
+        } else if over {
+            Plan::Respond(error(now, ErrorCode::TooLarge))
+        } else if query.is_some() {
+            Plan::Respond(error(now, ErrorCode::Malformed))
+        } else {
+            match ReceiptId::from_base32(id) {
+                Ok(id) => {
+                    let verdict = check_reply(&self.descriptor, cap, &id, request.body);
+                    Plan::Reply(id, request.body.to_vec(), verdict)
+                }
+                // Not a receipt id, so none is filed under it (step 3).
+                Err(_) => Plan::Respond(error(now, ErrorCode::NotFound)),
+            }
+        };
+        self.replay_then(now, replay, time, plan)
     }
 
     /// `GET {addr}/nightside-form.js` and `GET {addr}/nightside-form.wasm`
@@ -890,7 +1109,12 @@ impl HttpDrop {
         let hour = commit_hour(now);
         let id = accepted.envelope_id.as_bytes();
         let value = message_value(hour, accepted.profile, envelope);
-        let bytes = value.len() as u64;
+        let receipt = accepted
+            .receipt
+            .filter(|_| self.receipts)
+            .map(|r| Box::new(r.0));
+        // The receipt entry's value counts too (H34).
+        let bytes = value.len() as u64 + receipt.as_ref().map_or(0, |_| 8);
         let pending = Pending {
             now,
             retry_after: self.retry_after,
@@ -903,6 +1127,7 @@ impl HttpDrop {
                     hour,
                     ttl: accepted.ttl,
                     size,
+                    receipt,
                 },
             },
         };
@@ -1013,6 +1238,7 @@ impl HttpDrop {
             message_cap(&self.descriptor, carrier),
             self.ttls(),
             now,
+            self.receipts,
         );
         self.upload_step(now, commit.first())
     }
@@ -1099,10 +1325,16 @@ impl HttpDrop {
                 }
             }
             _ => match (query, Ack::decode(request.body)) {
-                (None, Ok(ack)) => Plan::Ack(ack.0, self.archiving()),
+                (None, Ok(ack)) => Plan::Ack(ack.0, self.archiving(), self.receipts),
                 _ => Plan::Respond(error(now, ErrorCode::Malformed)),
             },
         };
+        self.replay_then(now, replay, time, plan)
+    }
+
+    /// The replay cache put of an authenticated owner request (H7 check
+    /// 9), then `plan`.
+    fn replay_then(&self, now: u64, replay: [u8; 32], time: u64, plan: Plan) -> Step {
         let op = StoreOp::Put {
             key: replay_key(&replay),
             value: Vec::new(),
@@ -1122,13 +1354,34 @@ impl HttpDrop {
     /// H7 checks 1 to 8. Returns the replay cache hash and the request's
     /// `time`.
     fn authenticate(&self, request: &Request<'_>) -> Option<([u8; 32], u64)> {
+        self.authenticate_with(request, body_hash(request.body).ok()?)
+    }
+
+    /// H7 checks 1 to 8 for a request whose body was not read (over its
+    /// cap): check 6 takes the body hash the request signed, so every
+    /// other check is made.
+    fn authenticate_unread(&self, request: &Request<'_>) -> Option<([u8; 32], u64)> {
+        let [value] = request.authorization else {
+            return None;
+        };
+        let auth = owner_request::parse_authorization(value)
+            .and_then(|bytes| OwnerAuth::decode(&bytes))
+            .ok()?;
+        self.authenticate_with(request, auth.request.body)
+    }
+
+    fn authenticate_with(
+        &self,
+        request: &Request<'_>,
+        body: nightside_core::Sha256,
+    ) -> Option<([u8; 32], u64)> {
         let [value] = request.authorization else {
             return None;
         };
         let received = ReceivedRequest {
             method: request.method,
             request_target: request.target,
-            body: body_hash(request.body).ok()?,
+            body,
         };
         let hash = verify_authorization(
             value,
@@ -1211,10 +1464,10 @@ impl Pending {
                 Step::Store(op, next(State::SendMessage(commit)))
             }
             (State::SendMessage(commit), StoreReply::Put(outcome)) => match outcome {
-                PutOutcome::Created => Step::Store(
-                    commit.index_put(commit.hour, commit.size),
-                    next(State::SendIndex),
-                ),
+                PutOutcome::Created => {
+                    let (hour, size) = (commit.hour, commit.size);
+                    commit.after_message(hour, size, next(State::SendIndex))
+                }
                 // A repeat stores no message and answers as a commit
                 // (decision 10). It reads the stored commit hour so that
                 // it can complete a commit a crash left without its
@@ -1231,13 +1484,18 @@ impl Pending {
                 None => committed(),
                 // The hour and the size are the stored copy's: a repeat
                 // with the same header may carry other chunks (H6).
+                // A repeat files the receipt create if absent: nothing new
+                // when the first commit filed it, and the receipt a crash
+                // left unfiled otherwise (H32, H34).
                 Some(value) => match StoredMessage::parse(&value).map(|m| (m.hour, m.size())) {
-                    Some((hour, size)) => {
-                        Step::Store(commit.index_put(hour, size), next(State::SendIndex))
-                    }
+                    Some((hour, size)) => commit.after_message(hour, size, next(State::SendIndex)),
                     None => Step::Done(bare(now, 500)),
                 },
             },
+            // Filed now or already: either way the index entry follows.
+            (State::SendReceipt { commit, hour, size }, StoreReply::Put(_)) => {
+                Step::Store(commit.index_put(hour, size), next(State::SendIndex))
+            }
             (State::SendIndex, StoreReply::Put(_)) => committed(),
             (State::Replay(plan), StoreReply::Put(outcome)) => {
                 if outcome == PutOutcome::Existed {
@@ -1261,14 +1519,31 @@ impl Pending {
                         Next::Done(response) => Step::Done(response),
                         Next::Commit(..) => Step::Done(bare(now, 500)),
                     },
-                    Plan::Ack(ids, archive) => ack_next(
+                    Plan::Ack(ids, archive, receipts) => ack_next(
                         next(State::SendIndex),
                         AckRun {
                             ids,
                             next: 0,
                             archive,
+                            receipts,
+                            hour: 0,
+                            keep: false,
                         },
                     ),
+                    Plan::Reply(id, body, verdict) => {
+                        let op = StoreOp::Get {
+                            key: receipt_key(&id.0),
+                        };
+                        Step::Store(
+                            op,
+                            next(State::ReplyReceipt(ReplyRun {
+                                id,
+                                body,
+                                verdict,
+                                expiry: 0,
+                            })),
+                        )
+                    }
                 }
             }
             (State::InboxList(cursor), StoreReply::List(mut keys)) => {
@@ -1309,20 +1584,38 @@ impl Pending {
                     run.next += 1;
                     return ack_next(next(State::SendIndex), run);
                 };
-                let (Some(stored), Some(id)) =
-                    (StoredMessage::parse(&value), run.ids.get(run.next))
-                else {
+                let Some(stored) = StoredMessage::parse(&value) else {
                     return Step::Done(bare(now, 500));
                 };
-                if run.archive.contains(&stored.profile) {
-                    run.next += 1;
-                    return ack_next(next(State::SendIndex), run);
+                run.hour = stored.hour;
+                run.keep = run.archive.contains(&stored.profile);
+                // H34: the acknowledged entry is written before the index
+                // entry is deleted, so an ack never loses its status. It is
+                // written only under a receipt that is filed.
+                match receipt_of(&stored).filter(|_| run.receipts) {
+                    Some(receipt) => {
+                        let op = StoreOp::Get {
+                            key: receipt_key(&receipt),
+                        };
+                        Step::Store(op, next(State::AckReceipt(run, receipt)))
+                    }
+                    None => ack_delete(next(State::SendIndex), run),
                 }
-                let op = StoreOp::Delete {
-                    key: index_key(stored.hour, id),
-                };
-                Step::Store(op, next(State::AckDeleteIndex(run)))
             }
+            (State::AckReceipt(run, receipt), StoreReply::Get(value)) => {
+                match value.as_deref().and_then(parse_receipt_value) {
+                    Some(expiry) => {
+                        let op = StoreOp::Put {
+                            key: acked_key(&receipt),
+                            value: Vec::new(),
+                            expiry,
+                        };
+                        Step::Store(op, next(State::AckAcked(run)))
+                    }
+                    None => ack_delete(next(State::SendIndex), run),
+                }
+            }
+            (State::AckAcked(run), StoreReply::Put(_)) => ack_delete(next(State::SendIndex), run),
             (State::AckDeleteIndex(run), StoreReply::Delete) => {
                 let Some(id) = run.ids.get(run.next) else {
                     return Step::Done(bare(now, 500));
@@ -1351,6 +1644,75 @@ impl Pending {
                 Next::Store(op, flow) => Step::Store(op, next(State::Upload(flow))),
                 Next::Done(response) => Step::Done(response),
                 Next::Commit(op, commit) => Step::Store(op, next(State::SendMessage(commit))),
+            },
+            // ---- Receipts (H32): three gets, whatever the token. ----
+            (State::ReceiptFiled(mut lookup), StoreReply::Get(value)) => {
+                lookup.filed = value.is_some();
+                let op = StoreOp::Get {
+                    key: acked_key(&lookup.id),
+                };
+                Step::Store(op, next(State::ReceiptAcked(lookup)))
+            }
+            (State::ReceiptAcked(mut lookup), StoreReply::Get(value)) => {
+                lookup.acked = value.is_some();
+                let op = StoreOp::Get {
+                    key: answer_key(&lookup.id),
+                };
+                Step::Store(op, next(State::ReceiptAnswer(lookup)))
+            }
+            (State::ReceiptAnswer(lookup), StoreReply::Get(answer)) => {
+                if !(lookup.known && lookup.filed) {
+                    return done_error(now, ErrorCode::NotFound);
+                }
+                Step::Done(cbor_response(
+                    now,
+                    receipt_state(lookup.acked, answer.as_deref()),
+                ))
+            }
+            // ---- Replies (H33 steps 3 to 9) ----
+            (State::ReplyReceipt(mut run), StoreReply::Get(value)) => {
+                let Some(expiry) = value.as_deref().and_then(parse_receipt_value) else {
+                    return done_error(now, ErrorCode::NotFound);
+                };
+                run.expiry = expiry;
+                // Steps 4 to 7, made at the start, answered now.
+                if let Err(code) = run.verdict {
+                    return done_error(now, code);
+                }
+                // 8. Room.
+                let op = StoreOp::HasRoom {
+                    bytes: run.body.len() as u64,
+                };
+                Step::Store(op, next(State::ReplyRoom(run)))
+            }
+            (State::ReplyRoom(run), StoreReply::HasRoom(room)) => {
+                if !room {
+                    return Step::Done(error_with_retry(now, ErrorCode::Full, retry_after));
+                }
+                // 9. Store: one reply per receipt, create if absent, with
+                // the receipt's expiry (decision 74).
+                let op = StoreOp::Put {
+                    key: answer_key(&run.id.0),
+                    value: run.body.clone(),
+                    expiry: run.expiry,
+                };
+                Step::Store(op, next(State::ReplyPut(run)))
+            }
+            (State::ReplyPut(run), StoreReply::Put(outcome)) => match outcome {
+                PutOutcome::Created => Step::Done(bare(now, 204)),
+                PutOutcome::Existed => {
+                    let op = StoreOp::Get {
+                        key: answer_key(&run.id.0),
+                    };
+                    Step::Store(op, next(State::ReplyCompare(run)))
+                }
+            },
+            (State::ReplyCompare(run), StoreReply::Get(value)) => match value {
+                // Sent again, the same reply gets the same answer.
+                Some(stored) if stored == run.body => Step::Done(bare(now, 204)),
+                Some(_) => done_error(now, ErrorCode::Conflict),
+                // Expired between the put and this get, with its receipt.
+                None => done_error(now, ErrorCode::NotFound),
             },
             _ => Step::Done(bare(now, 500)),
         }
@@ -1384,6 +1746,53 @@ fn inbox_next(mut pending: Pending, page: InboxPage) -> Step {
     match inbox.encode() {
         Ok(body) => Step::Done(cbor_response(now, body)),
         Err(_) => Step::Done(bare(now, 500)),
+    }
+}
+
+/// The 32-byte receipt id in the header of a stored message, if any.
+fn receipt_of(stored: &StoredMessage<'_>) -> Option<[u8; 32]> {
+    let receipt = match stored.body {
+        StoredBody::Envelope(envelope) => {
+            ReceiptId::from_header(Envelope::decode(envelope).ok()?.header())
+        }
+        StoredBody::Upload { head, .. } => {
+            ReceiptId::from_header(EnvelopeHead::decode(head).ok()?.header())
+        }
+    };
+    receipt.map(|r| r.0)
+}
+
+/// An ack once the message's receipt, if any, is marked: an archiving
+/// profile keeps the message (H11), any other deletes its index entry,
+/// then its message and upload entries.
+fn ack_delete(mut pending: Pending, mut run: AckRun) -> Step {
+    if run.keep {
+        run.next += 1;
+        return ack_next(pending, run);
+    }
+    let Some(id) = run.ids.get(run.next) else {
+        return Step::Done(bare(pending.now, 500));
+    };
+    let op = StoreOp::Delete {
+        key: index_key(run.hour, id),
+    };
+    pending.state = State::AckDeleteIndex(run);
+    Step::Store(op, pending)
+}
+
+/// The body of a 200 answer to `GET {addr}/receipts/{token}` (H32): the
+/// deterministic CBOR of `receipt-state`, with the reply exactly as stored
+/// (it was strictly decoded before it was stored, H33 step 4).
+fn receipt_state(acked: bool, answer: Option<&[u8]>) -> Vec<u8> {
+    let status = if acked { 0x02 } else { 0x01 };
+    match answer {
+        Some(reply) => {
+            let mut out = Vec::with_capacity(4 + reply.len());
+            out.extend_from_slice(&[0xa2, 0x01, status, 0x02]);
+            out.extend_from_slice(reply);
+            out
+        }
+        None => alloc::vec![0xa1, 0x01, status],
     }
 }
 

@@ -122,6 +122,8 @@ impl Context {
             Some((Route::UploadCommit(_), _)) => "commit",
             Some((Route::MessageHead(_), _)) => "head",
             Some((Route::MessageChunk { .. }, _)) => "part",
+            Some((Route::Receipt(_), _)) => "receipts",
+            Some((Route::Reply(_), _)) => "replies",
             None => "unknown",
         }
     }

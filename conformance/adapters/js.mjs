@@ -4,12 +4,29 @@
 // imported by path (run `pnpm install` and `pnpm build` first). The drop
 // runs as a child process from its own dist/serve.js.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chunkFiles, startServer } from "../lib/util.mjs";
 
 /** Why checks 8 to 10 do not apply to this binding yet. */
+/** The bytes of a fileStore name: lower-case base32hex without padding. */
+function base32hex(name) {
+  const alphabet = "0123456789abcdefghijklmnopqrstuv";
+  const out = [];
+  let bits = 0;
+  let value = 0;
+  for (const c of name) {
+    value = ((value << 5) | alphabet.indexOf(c)) & 0xfff;
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return new Uint8Array(out);
+}
+
 const LATER = "JavaScript bindings for receipts, replies and discovery arrive with the 0.4 library work";
 
 export function create(root) {
@@ -158,7 +175,16 @@ export function create(root) {
 
     async startDrop(
       descriptorPath,
-      { port = 0, room = true, dir, noScript = false, clock, uploads = true, maxOpenUploads },
+      {
+        port = 0,
+        room = true,
+        dir,
+        noScript = false,
+        clock,
+        uploads = true,
+        maxOpenUploads,
+        receipts = true,
+      },
     ) {
       return startServer(process.execPath, [
         serveJs,
@@ -173,10 +199,42 @@ export function create(root) {
         ...(clock === undefined ? [] : ["--insecure-test-clock", String(clock)]),
         ...(uploads ? [] : ["--no-uploads"]),
         ...(maxOpenUploads === undefined ? [] : ["--max-open-uploads", String(maxOpenUploads)]),
+        ...(receipts ? [] : ["--no-receipts"]),
       ]);
     },
     /** Chunk files of the drop's store in `dir` (fileStore: store/c/GROUP/SLOT). */
     chunkFiles: (dir) => chunkFiles(join(dir, "store")),
+    /**
+     * Every entry of the drop's store in `dir`, `{ key, value }`: fileStore
+     * keeps one file per entry named by its key in base32hex (a chunk in
+     * store/c/GROUP/SLOT), holding be(expiry, 8) and the value.
+     */
+    storeEntries(dir) {
+      const store = join(dir, "store");
+      const out = [];
+      const add = (name, path) => {
+        out.push({ key: base32hex(name), value: new Uint8Array(readFileSync(path).subarray(8)) });
+      };
+      for (const name of readdirSync(store)) {
+        if (name.startsWith(".")) {
+          continue;
+        }
+        if (name === "c") {
+          for (const group of readdirSync(join(store, "c"))) {
+            for (const slot of readdirSync(join(store, "c", group))) {
+              const key = new Uint8Array([...base32hex(group), ...base32hex(slot)]);
+              out.push({
+                key,
+                value: new Uint8Array(readFileSync(join(store, "c", group, slot)).subarray(8)),
+              });
+            }
+          }
+        } else {
+          add(name, join(store, name));
+        }
+      }
+      return out;
+    },
     dropVia: "serve.js passes no carrier address to the drop, so a request cannot come `via` one",
 
     client: {
