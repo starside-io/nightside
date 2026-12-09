@@ -12,8 +12,9 @@ The HTTP API that the `http` carrier (carrier kind 1) and the `onion` carrier (k
 - Expiry, profiles and archive on a 0.1 drop (H11), the sender gate question (H12), the storage contract (H13), what a drop may store and log (H14), and transport rules (H15).
 - The 0.1 browser form (H16).
 - Built in 0.2: the no-JavaScript paths, `POST {addr}/paste` and `POST {addr}/file`, their HTML responses and the no-script page at `GET {addr}/paste` (H17 to H20); a drop serving the form bundle itself (H21); and the browser form with scripts off (H22). The armor text block they carry is in [spec/armor.md](../armor.md), and the client rules for onion addresses are in [spec/carriers/onion.md](onion.md).
+- Specified for 0.3, not built yet: multi-part messages (H23), the upload API (`POST {addr}/uploads`, `PUT {addr}/uploads/{id}/{part}/{n}`, `POST {addr}/uploads/{id}/commit`, H24 to H27), reading a message by head and chunk (H28), storage for uploads (H29), streaming (H30), and the no-script paths and the browser form with uploads (H31).
 
-Out of scope, and listed under [Deferred](#deferred): the service sealed form, the multi-part upload API, part and chunk fetch, receipts, replies, the DNS and relay carriers, discovery beyond the well-known location, and any proof of work algorithm.
+Out of scope, and listed under [Deferred](#deferred): the service sealed form, receipts, replies, the DNS and relay carriers, discovery beyond the well-known location, and any proof of work algorithm.
 
 A drop is the server side of this API. It holds the owner's signed descriptor (public keys only) and sealed envelopes. It never holds a private key and never reads a plaintext.
 
@@ -46,11 +47,16 @@ cursor = bstr .size (1..64)   ; opaque to the owner, chosen by the drop
 | `POST {addr}/paste` (0.2, optional) | Sender's browser | `multipart/form-data`, field `armor` | 200, an HTML page | H18, H19 |
 | `POST {addr}/file` (0.2, optional) | Sender's browser | `multipart/form-data`, field `file` | 200, an HTML page | H18, H19 |
 | `GET {addr}/nightside-form.js` and `GET {addr}/nightside-form.wasm` (0.2, optional) | Sender's browser | none | 200, the form script or its module | H21 |
+| `POST {addr}/uploads` (0.3, optional) | Sender | `header` | 200, `upload-state` | H24 |
+| `PUT {addr}/uploads/{id}/{part}/{n}` (0.3, optional) | Sender | one chunk, `application/octet-stream` | 204, no body | H25 |
+| `POST {addr}/uploads/{id}/commit` (0.3, optional) | Sender | `part-chunks` (part 0) | 204, no body | H26 |
+| `GET {addr}/messages/{id}/head` (0.3) | Owner, signed | none | 200, `envelope-head` | H28 |
+| `GET {addr}/messages/{id}/{part}/{n}` (0.3) | Owner, signed | none | 200, one chunk, `application/octet-stream` | H28 |
 | `OPTIONS` on any path above | Browser preflight | none | 204 | H15 |
 
 - A request to any other path under `{addr}`, or to `/.well-known/nightside` with any method but GET, HEAD or OPTIONS, gets the error of H4: 404 `not-found` for an unknown path, 405 `method` for a known path with another method.
 - The only query parameter defined is `after` on `GET {addr}/inbox`. Any other query parameter, or a query on any other endpoint, gets 400 `malformed`. A preflight `OPTIONS` (H15) is answered whatever its query, because a browser sends it to the URL of the request it precedes, query included.
-- On the three owner endpoints the drop checks owner authentication (H7) before anything else that depends on the path, the query or the body. An unauthenticated request gets 401 `auth` whether or not the id, the cursor or the body is valid, so a caller without the owner keys cannot tell whether a message id exists (decision 22).
+- On the owner endpoints (three in 0.1, five from 0.3) the drop checks owner authentication (H7) before anything else that depends on the path, the query or the body. An unauthenticated request gets 401 `auth` whether or not the id, the cursor or the body is valid, so a caller without the owner keys cannot tell whether a message id exists (decision 22).
 
 ## Addresses and versioning (H2)
 
@@ -68,9 +74,9 @@ cursor = bstr .size (1..64)   ; opaque to the owner, chosen by the drop
 
 ## Encodings and media types (H3)
 
-**Bodies.** Every request and response body is either absent or exactly one CBOR value in deterministic encoding: the descriptor, the envelope, `inbox`, `ack` or `error`. Everything else is plain HTTP: the method, the path, the status code and a few header fields (decision 4). There is no JSON anywhere in this API. The paths for browsers without scripts (0.2) are the one exception: `POST {addr}/paste` and `POST {addr}/file` take `multipart/form-data` and answer with HTML (H17 to H19), `GET {addr}/paste` returns HTML (H20), and the form bundle is JavaScript and WebAssembly (H21).
+**Bodies.** Every request and response body is either absent or exactly one CBOR value in deterministic encoding: the descriptor, the envelope, `inbox`, `ack` or `error`. Everything else is plain HTTP: the method, the path, the status code and a few header fields (decision 4). There is no JSON anywhere in this API. The paths for browsers without scripts (0.2) are the one exception: `POST {addr}/paste` and `POST {addr}/file` take `multipart/form-data` and answer with HTML (H17 to H19), `GET {addr}/paste` returns HTML (H20), and the form bundle is JavaScript and WebAssembly (H21). From 0.3 a chunk travels bare, as `application/octet-stream`, in `PUT {addr}/uploads/{id}/{part}/{n}` and in the response to `GET {addr}/messages/{id}/{part}/{n}` (H25, H28).
 
-**Media type.** Every body is sent with `Content-Type: application/cbor`, registered by RFC 8949, section 9.3. The endpoint says which object a body is. This document registers nothing and defines no new media type (decision 5). A drop rejects a `POST` whose `Content-Type` is not `application/cbor` (parameters are not allowed) with 415 `media-type`, except on `POST {addr}/paste` and `POST {addr}/file`, which take `multipart/form-data` instead (H17).
+**Media type.** Every body is sent with `Content-Type: application/cbor`, registered by RFC 8949, section 9.3. The endpoint says which object a body is. This document registers nothing and defines no new media type (decision 5). A drop rejects a `POST` whose `Content-Type` is not `application/cbor` (parameters are not allowed) with 415 `media-type`, except on `POST {addr}/paste` and `POST {addr}/file`, which take `multipart/form-data` instead (H17). A `PUT` of a chunk (0.3) takes exactly `application/octet-stream`, or 415 `media-type` (H25).
 
 **Text forms.** An envelope id in a path, and a cursor in a query, is written as lowercase base32 (RFC 4648, section 6, the standard alphabet in lower case) without padding, the same text form as the owner fingerprint (schema decision 11): an envelope id is always 52 characters (decision 12). A drop compares these strings exactly; uppercase or padded forms are not the same id and get 404 `not-found` (for an id) or 400 `malformed` (for a cursor).
 
@@ -86,7 +92,7 @@ error = {
 error-code = &(
   malformed: 1, too-large: 2, media-type: 3, suite: 4, profile: 5,
   recipient: 6, layout: 7, sealed: 8, auth: 9, not-found: 10,
-  method: 11, busy: 12, full: 13,
+  method: 11, busy: 12, full: 13, conflict: 14, incomplete: 15,
 )
 ```
 
@@ -96,8 +102,10 @@ error-code = &(
 | 401 | `auth` (9) | Owner authentication fails or is missing, for any reason (H7). Sent with `WWW-Authenticate: Nightside` |
 | 404 | `not-found` (10) | An unknown path, or (owner authenticated) an envelope id the drop does not hold |
 | 405 | `method` (11) | A known path with a method it does not take. Sent with `Allow` |
+| 409 | `conflict` (14) | A chunk slot of an upload already holds other bytes (H25, 0.3) |
+| 409 | `incomplete` (15) | A commit before every chunk of the upload is stored (H26, 0.3) |
 | 413 | `too-large` (2) | A body over the cap for the endpoint (H6, H15) |
-| 415 | `media-type` (3) | A `POST` body without `Content-Type: application/cbor` |
+| 415 | `media-type` (3) | A `POST` body without `Content-Type: application/cbor`, or a chunk `PUT` without `application/octet-stream` |
 | 422 | `suite` (4), `profile` (5), `recipient` (6), `layout` (7), `sealed` (8) | An envelope that decodes but that this drop does not take (H6) |
 | 429 | `busy` (12) | The drop limits the request rate. Sent with `Retry-After` |
 | 503 | `full` (13) | The drop has no room for the message. Sent with `Retry-After` |
@@ -371,7 +379,7 @@ inbox = {
 
 inbox-entry = {
   1 => envelope-id,         ; id
-  2 => uint,                ; size: the envelope's length in bytes
+  2 => uint,                ; size: the compact envelope's length in bytes
   3 => unix-time,           ; time: start of the hour in which it was committed
 }
 ```
@@ -384,6 +392,7 @@ inbox-entry = {
 - The inbox lists every message held: unacknowledged messages, and acknowledged messages of an archiving profile, which stay until they expire (H11).
 - `time` is the commit time rounded down to a multiple of `HOUR` (3,600). It is the only time a drop keeps for a message (H14).
 - The entry does not carry the profile: the owner reads it from the header, which it fetches anyway in compact mode (decision 13).
+- `size` is the length of the message's compact envelope, also for a message that arrived as an upload (H23, decision 58). An owner's client reads a message larger than the compact cap with the head and chunk calls of H28.
 - Response: 200, `Content-Type: application/cbor`, `Cache-Control: no-store`.
 
 ### Example
@@ -430,7 +439,7 @@ Returns one whole envelope. Owner authentication (H7) is required.
 - Otherwise 404 `not-found`, for an authenticated owner only (H1).
 - Fetching does not delete or change the message. Deletion happens on ack (H10) or at expiry (H11).
 
-0.1 fetches the whole envelope, because a compact envelope is at most `limits.compact` bytes (256 KiB in the schema example) and the owner needs every part of it anyway (decision 11). The part and chunk form of spec/nightside.md, `GET /v1/messages/{id}/{part}/{n}`, arrives with the upload API at 0.3 as a longer path under the same prefix: it does not conflict with this one, and a 0.3 drop serves compact messages both ways.
+0.1 fetches the whole envelope, because a compact envelope is at most `limits.compact` bytes (256 KiB in the schema example) and the owner needs every part of it anyway (decision 11). The part and chunk form, `GET {addr}/messages/{id}/{part}/{n}`, and the head, `GET {addr}/messages/{id}/head`, are specified for 0.3 (H28) as longer paths under the same prefix: they do not conflict with this one, and a 0.3 drop serves every message both ways, except that it MAY refuse this call for a message larger than the compact cap (decision 61).
 
 ### Example
 
@@ -462,6 +471,7 @@ ack = [+ envelope-id]       ; at most 256 ids, no repeats
 - An empty list, more than 256 ids, or a repeated id gets 400 `malformed`. The body cap is 16,384 bytes (H15).
 - Response: 204 No Content, once every deletion in the list is durable. If the drop fails partway, it answers 5xx and the owner sends the same ack again.
 - An owner SHOULD ack a message once it has stored it locally, including a message that failed to open: a drop cannot tell a bad message from a good one, and an unacknowledged message only waits for its expiry.
+- From 0.3, ack of a message that arrived as an upload also deletes its upload, and its chunks are removed within 86,400 seconds (H27, H29). An ack covers every part, fetched or not (H28).
 
 ### Example
 
@@ -536,6 +546,7 @@ No operation spans two keys, so no store needs transactions. The drop orders its
 - **Commit** (H6 step 11) writes the message entry first, then the index entry. The index entry is the commit point: a message is listed only once both exist. A crash in between leaves a message entry nobody lists, which expires on its own, unless the sender repeats the POST: a repeat that finds the message entry puts the index entry for the stored commit hour, create if absent, which completes the commit without changing its hour or expiry.
 - **Ack** (H10) deletes the index entry first, then the message entry. A crash in between leaves a message entry nobody lists, which expires on its own.
 - **Owner replay cache** (H7) is one `put` per accepted owner request, expiring at `time + 301`, one past the last second at which the request still passes the time check.
+- **Uploads** (0.3) add entries, not operations: H29.
 
 **Layout (informative).** One layout that meets every rule above, with `be(x, n)` as in spec/sealing.md:
 
@@ -557,6 +568,7 @@ THREAT_MODEL.md promises no IP logs, coarse timestamps, and nothing readable on 
 - A drop MUST NOT keep any record of a message after its ack deletes it or after it expires, apart from bytes waiting for physical removal under H13, and MUST NOT keep the ids of acknowledged messages.
 - A drop MUST NOT store any secret: no private key, no token, no password. The only owner material it holds is the signed descriptor.
 - A drop MUST NOT store anything about the owner's requests except the replay cache hashes of H7.
+- For uploads (0.3), the rules of H29 apply in addition.
 
 **Logged**
 
@@ -586,12 +598,13 @@ THREAT_MODEL.md promises no IP logs, coarse timestamps, and nothing readable on 
 
 ```
 Access-Control-Allow-Origin: *
-Access-Control-Allow-Methods: GET, POST
+Access-Control-Allow-Methods: GET, POST, PUT
 Access-Control-Allow-Headers: Authorization, Content-Type
 Access-Control-Max-Age: 7200
 ```
 
 - A `POST` with `Content-Type: application/cbor` is not a CORS-safelisted request (Fetch, "CORS-safelisted request-header": only `application/x-www-form-urlencoded`, `multipart/form-data` and `text/plain` are), so browsers send a preflight first. 7,200 seconds is the most Chromium caches (Firefox caches up to 86,400).
+- `PUT` (0.3, H25) is listed because a chunk upload uses it.
 - `Authorization` is listed by name: the wildcard `*` in `Access-Control-Allow-Headers` does not cover it.
 - Responses also carry `Access-Control-Expose-Headers: Date, Retry-After`, so a browser client can read the clock skew and the retry time.
 - A drop MUST NOT send `Access-Control-Allow-Credentials`. The wildcard is safe because nothing here uses ambient credentials such as cookies: the owner's authentication is a signature that another origin cannot produce.
@@ -605,6 +618,9 @@ Access-Control-Max-Age: 7200
 | `POST {addr}/messages` body | The compact cap of H6 step 3. Over it: 413 `too-large` |
 | `POST {addr}/inbox/ack` body | 16,384 bytes (256 ids take 8,707). Over it: 413 `too-large` |
 | `POST {addr}/paste` and `POST {addr}/file` body | `A(C) + 4,096` bytes, with `C` the compact cap of H6 step 3 and `A` the armor cap of [spec/armor.md, A4](../armor.md#size-a4) (H17). Over it: 413 `too-large`, as an HTML page |
+| `POST {addr}/uploads` body (0.3) | The compact cap of H6 step 3. Over it: 413 `too-large` |
+| `PUT {addr}/uploads/{id}/{part}/{n}` body (0.3) | 1,048,592 bytes, and exactly the chunk's length (H25). Over it: 413 `too-large` |
+| `POST {addr}/uploads/{id}/commit` body (0.3) | The compact cap of H6 step 3. Over it: 413 `too-large` |
 | Any `GET` or `OPTIONS` body | 0 bytes. Any body: 400 `malformed` |
 | `Authorization` field value | 7,168 characters. Over it: 401 `auth` |
 | Request target | 512 bytes. Over it: 414, with no body |
@@ -829,11 +845,235 @@ Built in 0.2. A drop MAY serve the one-file form script and its WebAssembly modu
 
 Built in 0.2. A browser that runs no script shows the element's fallback content, which the embedding page writes. Where the drop of `to` offers the no-script page (H17), the fallback SHOULD be a link to `{addr}/paste` for the address the sender should use (the onion address on an onion page), with a sentence saying that page needs no JavaScript (decision 49). Where the drop does not offer it, the fallback stays the note to seal with the `nightside` CLI of decision 33. With scripts on, the form behaves as H16 says, and sends to an onion address when `to` is one ([spec/carriers/onion.md, O4](onion.md#choosing-an-address-o4)).
 
+## Multi-part messages (H23)
+
+Specified for 0.3, not built yet. A message too large for one request travels as an upload: the sender opens it with the header, sends the sealed chunks of parts 1 to N one per request, and commits it with the sealed manifest (part 0). The owner reads the header and the manifest first and fetches only the chunks it wants. Nothing about the message changes: it is the same header, the same envelope id, the same manifest and the same chunks as the compact envelope of that message (spec/schema.md, "Compact envelope"), carried in pieces.
+
+**Compact or multi-part** (decision 51). With `C` the compact cap (H6 step 3) and `M` the message cap below:
+
+- A sender SHOULD send a message whose compact envelope is at most `C` bytes compactly (`POST {addr}/messages`, H6), and MUST send a larger one as an upload (H24 to H26). It MAY upload a smaller one too, for example to resume over a bad connection; a drop that offers uploads takes any size up to `M` that way.
+- `M` is the smaller of the descriptor's `limits.message` and the `max` of the carrier entry the request arrived through, if it has one, as decision 23 does for `C`. A drop that cannot tell the carrier entry uses the smallest `max` of its `http` and `onion` entries.
+- What `limits.message` counts (spec/schema.md, decision 38): the length in bytes of the message's compact envelope, the deterministic CBOR encoding of `[header, part 0, part 1, ..., part N]`, whichever way the message travels. A sender knows it once the manifest is sealed, and within a few bytes from the header alone; a drop computes it from the header, the chunk lengths the header fixes, and part 0 at commit.
+- **A drop MAY offer no uploads.** It then answers every upload path with 404 `not-found` (H1), and its descriptor SHOULD set `limits.message` equal to `limits.compact`, so a sender knows before sealing that nothing larger than `C` is taken. No descriptor field says whether a drop takes uploads.
+- **One inbox.** A committed upload is listed, fetched, acknowledged and expires exactly as a compact message (H8 to H11). The owner cannot tell from the drop's answers which way a message came, and need not.
+
+**The upload is named by its envelope id** (decision 52). The paths are `{addr}/uploads/{id}`, with `{id}` the 52-character text form of the envelope id (H3), not a value the drop issues. Why:
+
+- Opening an upload needs the header bytes, whose SHA-256 is the id, so only the sender, or a party that copied the header on its way, can open one. Either could already post the whole envelope (H6, "Duplicates and why they are not an oracle").
+- A drop-issued capability would sit in the same URL path as the envelope id, so it would be exposed to exactly the same parties (a TLS terminator, a platform's request log). It would protect nothing the id does not, and it would be a token stored on the host (THREAT_MODEL.md: "No tokens").
+- A sender that lost its connection or restarted resumes from what it already has (the sealed message, or its header), with nothing else to keep.
+
+What a party that knows an id but not the header can do, and why it is accepted: it can learn by sending a chunk whether an upload with that id is open, and it can fill a chunk slot the sender has not yet sent with bytes of the right length (every chunk but the last of a part is 1,048,592 bytes). The sender's own chunk then gets 409 `conflict` (H25), and the message cannot be opened; the sender seals it again (a new header, so a new id) and sends that. That is a loss of availability for one message, which anyone able to drop the sender's requests can cause anyway; it is never a loss of confidentiality. An operator who cannot keep request paths out of its platform's logs SHOULD offer the onion carrier (H14).
+
+**Comparable protocols.** The upload follows the shape of S3 multipart upload, because a Nightside message is already cut into fixed, separately sealed and numbered chunks whose lengths the header fixes:
+
+| Protocol | How an upload is named | How data is sent | Resume | Completion | What Nightside takes |
+|---|---|---|---|---|---|
+| tus 1.0 | `POST` with `Upload-Length` returns `201 Created` and a `Location` | `PATCH` at `Upload-Offset`, `application/offset+octet-stream`, in order; parallel only through the Concatenation extension | `HEAD` returns `Upload-Offset`; a wrong offset gets `409 Conflict` | When the offset reaches the length | 409 for a conflict; an expiry (the Expiration extension) |
+| IETF resumable uploads, draft-ietf-httpbis-resumable-upload-16 | Any request with content; a `104` interim response carries `Location` | `PATCH` with `application/partial-upload` and `Upload-Offset`, in order | `HEAD` returns `Upload-Offset`; a wrong offset gets 409 | `Upload-Complete` set to true | Its security consideration: a URI that alone grants access is in effect a credential |
+| S3 multipart upload | Create returns an upload ID | Numbered parts (1 to 10,000), "in any order", in parallel; re-sending a part number overwrites | List the parts uploaded | Complete with the part list; the object exists only after it; incomplete parts are billed until aborted, so a lifecycle rule should abort them | The shape: open, numbered pieces in any order, commit; nothing visible before commit; incomplete uploads cleaned up by expiry |
+| Google Cloud Storage resumable upload | A session URI that "acts as an authentication token", active for up to a week | Sequential chunks, multiples of 256 KiB | Query the persisted offset | The last chunk | Persisted bytes "cannot be overwritten" |
+
+The offset-based protocols (tus, the IETF draft, Google) send one byte stream in order, so resuming means agreeing on an offset. Nightside's pieces are already defined by the wire format (part, index, length), so the drop can check each one on arrival and the sender can send them in any order and in parallel with no offset arithmetic, no new header fields and no Structured Fields codec. Unlike S3, a stored chunk is never overwritten (as Google), because a second, different chunk at the same place is either a sender bug or tampering, and the drop cannot tell which bytes are right.
+
+## Opening an upload: POST {addr}/uploads (H24)
+
+The body is the header, exactly the bytes that are the first element of the message's compact envelope, with `Content-Type: application/cbor`. A drop MUST make these checks in this order and answer with the first that fails (decision 53), so that a message the drop would refuse costs the sender one small request:
+
+1. **Rate.** As H6 step 1: 429 `busy`.
+2. **Media type.** `Content-Type` is exactly `application/cbor`, or 415 `media-type`.
+3. **Size.** The body is at most `C` bytes, or 413 `too-large`.
+4. **Decode.** The body decodes strictly as one `header` (spec/schema.md): deterministic form, no trailing bytes, no unknown keys, version 1, unique kids (S13). Otherwise 400 `malformed`.
+5. **Suite, profile, sealing marker, recipients.** H6 steps 5 to 8, unchanged: 422 `suite`, `profile`, `sealed` or `recipient`.
+6. **Message size.** The compact envelope length with part 0 at its smallest (one chunk of 17 bytes) is at most `M`, or 413 `too-large`. Every other length in it is fixed by the header's `sizes` (S5).
+7. **Room.** If the drop could not hold the chunks the header declares within its quota right now, 503 `full`. This check reserves nothing (decision 65).
+8. **Open.** The drop computes the envelope id and creates the upload, or finds the one it already holds for that id (H27). It answers 200 with the upload's state.
+
+The state is (decision 67):
+
+```cddl
+upload-state = {
+  1 => [* bstr],            ; have: one bitmap per part 1 to N, in part order
+  2 => unix-time,           ; expires: when the upload expires (H27)
+}
+```
+
+- `have` has exactly `len(sizes)` entries. Entry `n-1` is the bitmap of part `n`: `ceil(k / 8)` bytes for its `k` chunks (S5), chunk `i` present when bit `7 - (i mod 8)` of byte `floor(i / 8)` is 1 (the first chunk is the high bit of the first byte), with unused bits 0. A part with no chunk stored has all bits 0.
+- Response: 200, `Content-Type: application/cbor`, `Cache-Control: no-store`.
+- Opening is idempotent. Opening the same header again returns the same upload and its current state; this is how a sender resumes (H27).
+
+**Example.** The header of `test-vectors/v1/sealed/xwing-one-recipient.cbor` is its 1,195 bytes from offset 1 (`a5 01 01 02 19 64 7a ...`), with `sizes: [32]`: one part of one 48-byte chunk. Opened in the hour starting 2026-12-10T10:00:00Z (1796896800):
+
+```
+POST /v1/uploads HTTP/1.1
+Host: drop.example.com
+Content-Type: application/cbor
+Content-Length: 1195
+
+<the 1,195 header bytes>
+
+HTTP/1.1 200 OK
+Content-Type: application/cbor
+Cache-Control: no-store
+Content-Length: 11
+
+{1: [h'00'], 2: 1796986800}            / no chunk yet; expires 2026-12-11T11:00:00Z /
+```
+
+Hex `a201814100021a6b1bd7b0`. The envelope id is `h'2c60b69aac845481d16d59bf3a8ab8562a18f864d190dc1e52627374f06ebba5'`, text form `frqlngvmqrkidulnlg7tvcvykyvbr6de2ginyhssmjzxj4doxosq`.
+
+## Sending a chunk: PUT {addr}/uploads/{id}/{part}/{n} (H25)
+
+One sealed chunk of part `{part}` (1 to N) at index `{n}` (0 to `k-1`), both in decimal with no sign and no leading zero. The body is the bare chunk (spec/schema.md, "Part and chunks": the AEAD ciphertext and its tag, no CBOR), with `Content-Type: application/octet-stream` (decision 54). Checks, in order:
+
+1. **Rate.** 429 `busy`.
+2. **Media type.** `Content-Type` is exactly `application/octet-stream`, or 415 `media-type`.
+3. **Upload and slot.** The drop holds an unexpired upload for `{id}`, `{part}` is from 1 to N and `{n}` is below the part's chunk count, all in canonical form. Otherwise 404 `not-found`.
+4. **Length.** A body over 1,048,592 bytes (`FULL`) gets 413 `too-large`, without reading it when `Content-Length` says so. A body of another length than the one the header fixes for that chunk (`sealed_chunk_len`, S5: `FULL` for every chunk but the last, and for the last the rest of the padded size plus 16) gets 422 `layout`.
+5. **Room.** If storing it would take the drop over its quota, 503 `full`.
+6. **Store.** If the slot is empty, the drop stores the chunk. If it holds exactly these bytes, nothing changes. If it holds other bytes, 409 `conflict` (decision 66) and nothing changes (decision 55).
+
+On success, 204 No Content. A PUT is idempotent: the same chunk sent twice, or while an earlier copy is still in flight, is stored once and answered 204 both times. Chunks MAY be sent in any order and in parallel (decision 56); a sender SHOULD keep at most 4 PUTs of one upload in flight, and a drop MAY answer more with 429 `busy`. Part 0 is never sent this way: it is the body of the commit (H26).
+
+A drop never opens, decrypts or checks the tag of a chunk (H6, "What a drop MUST NOT check or do"): the length is all it can check, and the owner checks the rest (S8).
+
+## Committing: POST {addr}/uploads/{id}/commit (H26)
+
+The body is part 0, the sealed manifest, as `part-chunks` (spec/schema.md): exactly the second element of the compact envelope, `[+ chunk]`, with `Content-Type: application/cbor`. The overview's name for this call was `/seal`; it is `/commit` because the drop seals nothing: the sender sealed the manifest, and "sealed" already names the edge sealing marker (decision 57). Checks, in order:
+
+1. **Rate.** 429 `busy`.
+2. **Media type.** `Content-Type` is exactly `application/cbor`, or 415 `media-type`.
+3. **Size.** The body is at most `C` bytes, or 413 `too-large`.
+4. **Upload.** The drop holds an unexpired upload for `{id}`, or 404 `not-found`.
+5. **Decode.** The body decodes strictly as `part-chunks`: an array of at least one byte string, nothing after it. Otherwise 400 `malformed`.
+6. **Layout of part 0.** Every chunk but the last is exactly 1,048,592 bytes and the last is from 17 to 1,048,592 bytes (H6 step 9, part 0). Otherwise 422 `layout`.
+7. **Complete.** Every chunk of every part 1 to N is stored. Otherwise 409 `incomplete` (decision 66); the sender opens the upload again (H24) to see which are missing.
+8. **Message size.** The compact envelope length, now exact, is at most `M`, or 413 `too-large`.
+9. **Room.** If storing part 0 would take the drop over its quota, 503 `full`.
+10. **Commit.** As H6 step 11: if the drop already holds an unexpired message with this id, it stores nothing new, makes sure its index entry exists, and answers exactly as for a new commit (H6, "Duplicates and why they are not an oracle"; the first stored copy, part 0 included, is kept). Otherwise it stores part 0 and commits the message atomically (H29): the message becomes visible to the owner's next listing all at once, never in part.
+
+On commit, 204 No Content, as H6: a sender MUST treat any 2xx as committed and ignore any body. A commit sent again, after a lost response, gets the same answer while the upload lasts (H27).
+
+**What is stored is the compact envelope.** After commit the drop holds exactly the header, part 0 and the chunks of parts 1 to N of one envelope, which is byte for byte the envelope a `POST {addr}/messages` of the same message would have stored. Its envelope id, its inbox `size` and every byte the owner fetches are the same either way (decision 58).
+
+## Upload lifetime, resume and cost (H27)
+
+**Lifetime** (decision 59). With `hour` the open time rounded down to a multiple of 3,600, an upload expires at `hour + 3,600 + 86,400`: between 24 and 25 hours after it was opened, computed from the hour only, as H11 does for messages. Sending chunks or opening it again does not extend it. From that second on, the upload is absent to every request (404 `not-found`), and the drop removes its chunks as H29 says. A message committed before then lives on with its own expiry (H11); its upload stays as it was until the upload expires, so that a resent chunk or commit gets the same answer as before. An ack that deletes the message deletes its upload at once (H10), so the drop keeps no record of an acknowledged id. There is no call to cancel an upload: a sender that gives up lets it expire, and no one else can cancel it.
+
+**Resume.** Every request is idempotent, so a sender recovers from any lost request or response by sending it again:
+
+| What was lost | What the sender does |
+|---|---|
+| The answer to an open | Opens again: same upload, current state |
+| The answer to a chunk | Sends the same chunk again: 204 whether or not the first copy arrived |
+| The answer to a commit | Commits again with the same part 0: 204 |
+| The connection, mid-upload | Opens again with the same header and sends the chunks whose bit is 0 |
+| Its own memory (a crash, a restart) | Opens again with the header from its sealed message and sends what is missing. It can do so only if it still has the sealed chunks, or the content key and the plaintext to seal them again (chunk sealing is deterministic, S5). A sender that has neither starts over with a new message: a new content key gives a new header and a new id |
+| The upload itself (it expired) | Opens again: a new upload with no chunks, and sends everything again |
+
+The drop answers the same whether a commit happened or not: after a commit, opening again shows every chunk present, which is also what a complete uncommitted upload shows, and a resent commit gets 204 either way. Only a party holding the header can open, so this tells no one more than H6 already lets the same party learn, and only while the upload lasts.
+
+**What an incomplete upload costs a drop, and how it is bounded.** Senders are anonymous, there is no account, and there is no proof of work (H12). A drop bounds what uploads that are never committed can cost it with:
+
+- The size caps: `M` per message, and one chunk per request.
+- The lifetime: an uncommitted upload is gone 25 hours after its open hour at most, and its bytes within a further 86,400 seconds (H29).
+- The quota: the bytes of uncommitted uploads count toward the same storage quota as committed messages (503 `full`, H24 step 7, H25 step 5). Opening reserves nothing (decision 65), so an attacker cannot hold room by sending headers alone: to take room it must send the chunks.
+- An optional cap on the number of open uploads, answered with 503 `full` at open.
+- Request rate limits (H14).
+
+The worst case is the one H12 accepts for compact messages: a flood can fill the quota for about two days and turn away real uploads, a loss of availability, never of confidentiality. A drop behind Tor can also turn on Tor's onion service proof of work (spec/carriers/onion.md, O8).
+
+## Reading a multi-part message (H28)
+
+Every message, however it arrived, can be read in pieces with two calls. Both need owner authentication (H7) and come before every other check, as H1 says for the owner endpoints.
+
+| Method and path | Response body |
+|---|---|
+| `GET {addr}/messages/{id}/head` | `envelope-head`, with `Content-Type: application/cbor` |
+| `GET {addr}/messages/{id}/{part}/{n}` | One chunk of part `{part}` (1 to N) at index `{n}`, bare, with `Content-Type: application/octet-stream` |
+
+```cddl
+envelope-head = [
+  header,
+  part-chunks,              ; part 0, the sealed manifest
+]
+```
+
+- `envelope-head` is the first two elements of the compact envelope, unchanged: the header bytes and part 0 exactly as committed. It is everything the owner needs to open the manifest (S8 steps 1 to 5) and to know every part's size, chunk count and chunk lengths from the header (decision 60).
+- `{part}` and `{n}` are decimal with no sign and no leading zero. A part outside 1 to N, or an index at or above the part's chunk count, gets 404 `not-found`, as an unknown id does.
+- Responses: 200, `Cache-Control: no-store`. A drop ignores a `Range` header field and serves the whole chunk (decision 60): a chunk is checked whole (S5), so a fraction of one is of no use.
+
+**Lazy download.** The owner's client fetches the head, checks that SHA-256 of the header bytes is `{id}`, opens the manifest, and then fetches only the parts it wants, chunk by chunk, checking each chunk's length against the header before opening it and each part as S8 step 6 says. It MAY fetch chunks in any order and in parallel, and it resumes after a lost connection by fetching the chunks it does not yet hold. A signed request per chunk costs about 4.8 KB (H7), under 0.5% of a full chunk.
+
+**How the owner knows a message is large.** From the inbox: `size` is the compact envelope length of every message (H8, decision 58), so no new field is needed. A drop MUST serve `GET {addr}/messages/{id}` (H9) for every message of at most `C` bytes, however it arrived. For a larger one it MAY serve it, streamed, or answer 413 `too-large` (decision 61); an owner's client SHOULD read a message larger than `C` with the head and chunk calls.
+
+**Ack.** `POST {addr}/inbox/ack` (H10) is unchanged: it acknowledges the whole message. On a profile that does not archive, the drop deletes the message with every part, fetched or not, and its upload. An owner's client SHOULD ack a message only once it holds every part it wants from it, including parts it chose not to open yet.
+
+## Storage for uploads (H29)
+
+The five operations of H13 are enough: uploads add entries, not operations (decision 62). What changes:
+
+- **Value size.** A store that takes uploads MUST hold values of at least 1,048,592 bytes plus a few bytes of framing (one chunk per entry). Object stores and most key-value stores do (Cloudflare Workers KV allows 25 MiB per value); a database whose items are smaller keeps chunks in a blob store beside it.
+- **Commit point.** As for a compact message, the index entry is the commit point and is written last (H13). Before it, a commit has written the message entry, which records where the message's chunks are; a crash in between leaves a message entry nobody lists, which a resent commit completes, as H13 says for a resent compact POST.
+- **Chunk entries are written once.** A chunk is put create-if-absent at its slot (H25 step 6); a slot that holds bytes is never rewritten. The chunks of an upload are the chunks of the message it commits: a commit moves and copies no chunk.
+- **Removal.** Chunks become dead when their upload expires uncommitted, when their message expires, or when an ack deletes their message. A drop that takes uploads MUST remove the bytes of dead chunks within 86,400 seconds, as H13 already requires for expired entries, by a sweep it runs (on a serverless platform, a scheduled job). An ack only deletes the index, message and upload entries; the chunks are left to the sweep, so an ack costs a few writes however large the message.
+- **No new record of an acknowledged id.** A chunk left for the sweep MUST NOT be taken for a stored chunk by a later upload with the same id: once the upload entry is deleted, a new upload of that id starts empty.
+- **Serverless limits.** One request carries at most one chunk (1,048,592 bytes, under the 6 MB synchronous payload of AWS Lambda and the 100 MB request body of Cloudflare's smallest plan), opening and committing need a bounded number of store operations (about one listing page per 1,000 chunks to check that an upload is complete, which stays within the 50 subrequests of a free Cloudflare Worker for messages of many GiB), and nothing has to happen in the background except the sweep.
+
+**Layout (informative).** One layout that meets the rules above, next to the layout of H13:
+
+| Key | Value | Expiry |
+|---|---|---|
+| `u/` and the envelope id | `be(open hour, 8)`, a 16-byte generation the drop chose at random for this upload, then the header bytes | the upload's expiry (H27) |
+| `c/`, the envelope id, the generation, `be(part, 8)` and `be(n, 8)` | the chunk | `open hour + 90,000 + ttl`, the latest its message could expire (a commit happens at the latest in the hour starting `open hour + 86,400`); the sweep removes it earlier when it is dead |
+| `m/` and the envelope id | as H13, with in place of the envelope bytes a marker, the generation, the header and part 0 | `hour + 3,600 + ttl` (H11) |
+| `i/`, `be(hour, 8)` and the envelope id | as H13 (`be(size, 4)` holds sizes up to 4 GiB; a drop that takes larger messages widens it) | the same |
+
+A chunk entry is live while the `u/` entry or the `m/` entry of its id holds its generation; the sweep lists `c/` and deletes every chunk entry that is not. Checking that an upload is complete is `list("c/" + id + generation, ...)` page by page. The random generation is what keeps an old upload's chunks, waiting for the sweep, out of a new upload of the same id; it is not a secret and is never sent.
+
+**What a drop stores and logs** (H14, extended for uploads):
+
+- For an upload a drop MUST store nothing but the header bytes, the chunks as received, the open hour, the expiry and what its layout needs to find them (the generation above). It MUST NOT store a more precise time, a sender address, any request header, which chunk arrived when, or in what order.
+- Once committed, the message is stored as H14 says, with its commit hour. The open hour stays in the upload entry until the upload expires, at most 25 hours later, or until an ack deletes it.
+- A drop MUST NOT log an envelope id, a part number or a chunk index (they are in the request path). It MAY log the endpoint names `uploads`, `chunk`, `commit`, `head` and `part` with the status and the error code, as H14 allows.
+
+## Streaming (H30)
+
+Informative, except where it points at a rule of spec/sealing.md. Nothing here changes how a message is sealed or opened: it says how an implementation handles a large one without holding it in memory, and producing the same bytes.
+
+**Sealing.** The header needs only each part's size and the wraps (S7 steps 2 to 5), not the part hashes, so a sealer can build the header from the file sizes, open the upload, then read each part once, chunk by chunk: hash it, pad the last chunk, seal each chunk (S5) and send it. The manifest, with every part's SHA-256, is sealed last and sent as the commit body. The bytes are exactly those of S7 in its own order (S7 note). A sealer of a large message MUST NOT need more memory than a few chunks, and:
+
+- MUST read exactly `size` bytes of each part, and stop with an error if the file is longer or shorter than when its size was taken; a part changed while it is sealed cannot open (S1).
+- Can seal a chunk again, to resend it, from the part key, the index and the same plaintext: chunk sealing takes no randomness (S5), so the bytes are the same.
+- For a `text` part (S16), checks UTF-8 as it reads, and stops before committing if it fails.
+- To resume after a restart, keeps either the sealed message (the CLI writes it to a `.nightside` file first and uploads from that file, which holds no key) or nothing, and then starts a new message. It MUST NOT write the content key or a part key to disk to resume.
+
+**Opening.** An opener of a large message opens the head (S8 steps 1 to 5), then each part it wants chunk by chunk (S5), with memory for one chunk and a running SHA-256:
+
+- It hands out a chunk's plaintext only after that chunk's tag verifies, and treats everything handed out as provisional until the part is accepted: final chunk verified, length and padding checked, SHA-256 equal to the manifest's (S15). A client that writes a part to disk writes it under a temporary name and gives it its real name only once the part is accepted, and deletes it if the part is rejected.
+- A part of kind `secret` is buffered whole and released only once accepted (S15).
+- It checks every chunk's length against the header before opening it (S8), and that SHA-256 of the header bytes is the envelope id before anything else.
+
+## Paths without scripts, and the browser form (H31)
+
+**No-script paths stay compact** (decision 63). `POST {addr}/paste` and `POST {addr}/file` (H17, H18) take one compact envelope, up to `C`, as in 0.2. A browser without scripts cannot cut a file into chunks or resume, and an armored block of a large message would be larger still. A sender with scripts off and a message over `C` sends it with the CLI's `send`, which uploads it and resumes, through Tor when the drop is an onion address (spec/carriers/onion.md).
+
+**The browser form** (H16) MAY use the upload API, and SHOULD when the message is larger than `C` and the drop's `limits.message` allows it (decision 64). It then MUST:
+
+- read each file in slices of one chunk (a `File` is a `Blob`, read by slices), seal each chunk as it goes, and keep at most a few chunks in memory, never a whole file or the whole sealed message;
+- keep the content key, the part keys and the upload's progress in memory only, and write nothing to browser storage (H16: no cookies, `localStorage`, `sessionStorage`, IndexedDB or Cache API), so a resume is possible only while the page stays open; a page closed or reloaded abandons the upload, which expires on the drop (H27);
+- not hand the upload to a service worker or any background mechanism that outlives the page;
+- refuse, before sealing anything, a message whose compact envelope length would exceed `M`, and show the sender how far the upload has gone.
+
+The form contacts the same origins as before (H16). A `PUT` and a body of `application/octet-stream` are not CORS-safelisted, so a browser sends a preflight, which H15 answers.
+
+**`ref` parts** stay deferred (spec/schema.md, Deferred): multi-part needs none.
+
 ## Decisions
 
 The owner answers by number.
 
-The owner accepted decisions 1 to 34 as proposed for wire version 1. Decisions 35 to 50 are the defaults taken for 0.2 under the owner's standing instruction; each can be overturned by number.
+The owner accepted decisions 1 to 34 as proposed for wire version 1. Decisions 35 to 50 are the defaults taken for 0.2, and decisions 51 to 67 the defaults taken for 0.3, under the owner's standing instruction; each can be overturned by number.
 
 | # | Decision | Draft proposes | Alternatives | Why |
 |---|---|---|---|---|
@@ -887,8 +1127,27 @@ The owner accepted decisions 1 to 34 as proposed for wire version 1. Decisions 3
 | 48 | Bundle pin | Served only when the descriptor's `form` equals SHA-256 of the script; otherwise the drop refuses to start with it on | Serve whatever is configured | A drop never serves a script its own descriptor does not pin |
 | 49 | Scripts off, from 0.2 | Where the drop offers the no-script page, the fallback links to `{addr}/paste`; decision 33 otherwise | Always the CLI note | The page is the path that works in Tor Browser at its Safest level |
 | 50 | Service sealed form (`POST {addr}/form`) | Stays deferred, with no target version | Specify it for 0.2 with the onion carrier, as the Deferred table had it | It sends plaintext to a server; no client can check that the server is the owner's own machine; the CLI and the no-script page already serve senders without scripts |
+| 51 | Compact or multi-part | Compact up to `C` (SHOULD), upload above it (MUST), upload allowed below it; message cap `M` = smaller of `limits.message` and the carrier's `max`; a drop MAY offer no uploads (404) and then SHOULD set `limits.message` to `limits.compact` | A descriptor flag for uploads; uploads only above `C` | No new field; a small message may still want resume; `max` means the same as in decision 23 |
+| 52 | Upload name | The envelope id, in the path | A random capability the drop issues at open (the IETF draft's "hard to guess" URI, Google's session URI) | A capability would sit in the same path as the id and so be exposed to the same parties; opening needs the header anyway; a restarted sender resumes with nothing extra kept; no token on the host |
+| 53 | Open | `POST {addr}/uploads` with the header as body; checks rate, media type, size, strict decode, H6 steps 5 to 8, message size, room, in that order; 200 with the upload's state | 201 with `Location`; send the declared length as in tus | A refused message costs one small request; the same checks as H6 in the same order; the state answers a resume in the same call |
+| 54 | Chunk body | The bare chunk, `application/octet-stream`, in `PUT` and in the chunk fetch | A CBOR byte string as everywhere else | The chunk has no CBOR form (schema decision 31); streams with no parsing; a registered media type |
+| 55 | Rewriting a chunk | Never: identical bytes 204, other bytes 409 `conflict` | Last write wins, as S3 | A different chunk at the same place is a bug or tampering, and the drop cannot tell which is right; Google Cloud Storage does not overwrite persisted bytes either |
+| 56 | Chunk order | Any order and in parallel; at most 4 in flight per upload recommended; 429 above what the drop takes | In order with an offset, as tus and the IETF draft | Every chunk is addressed and length-checked on its own; parallel sends speed up a slow link |
+| 57 | Commit | `POST {addr}/uploads/{id}/commit`, body part 0 (`part-chunks`); checks part 0 layout, completeness, size, room; then H6 step 11 | Keep the overview's `/seal`; send part 0 as `PUT` chunks and a part-0 chunk count at commit | The drop seals nothing; part 0 has no length in the header, so it is best checked whole, and it is small |
+| 58 | What a committed upload is | Byte for byte the compact envelope of the same message; inbox `size` is the compact envelope length either way | A separate size for uploads; a flag in the inbox entry | One inbox, one id, one set of bytes; the owner needs no new field |
+| 59 | Upload lifetime | Expires at `open hour + 3,600 + 86,400`, not extended by activity; stays answerable after commit until then; deleted by ack; no cancel call | Extend on every chunk; a week, as Google; a `DELETE` as tus and the IETF draft | Bounds what an abandoned upload costs; a day covers a gigabyte over slow Tor; a cancel call would let anyone who saw the id cancel |
+| 60 | Owner reads | `GET {addr}/messages/{id}/head` (the header and part 0) and `GET {addr}/messages/{id}/{part}/{n}` (one bare chunk, parts 1 to N); `Range` ignored | A separate header call and part 0 by chunk with a probe for its last chunk; byte ranges | The head is all the owner needs to open the manifest and plan the rest; part 0's chunk count is not in the header |
+| 61 | Whole fetch of a large message | MUST for any message up to `C`; MAY, streamed, or 413 `too-large` above it | MUST always | A serverless drop cannot answer with gigabytes in one response |
+| 62 | Store for uploads | The five operations of H13 unchanged; values of at least 1,048,592 bytes; chunks written once; index entry still the commit point; dead chunks removed within 86,400 seconds by a sweep; ack leaves chunks to the sweep | New operations (update expiry, multi-key commit); delete every chunk at ack | Fits folder, object and key-value stores and serverless request limits; an ack costs a few writes |
+| 63 | No-script paths | Stay compact only | Accept an armored or binary multi-part message on `/file` | A browser without scripts cannot cut, resume or show progress; the CLI covers large messages |
+| 64 | Browser form | MAY, and SHOULD above `C`, use uploads; slices of one chunk, a few chunks in memory, nothing in browser storage, resume only while the page is open | Compact only in the browser | Large tips from a browser, without breaking H16's nothing-kept rule |
+| 65 | Room at open | Counts bytes actually stored; opening reserves nothing | Reserve the declared size at open | Otherwise anyone could hold a drop's room by sending headers alone |
+| 66 | New error codes | `conflict` (14) and `incomplete` (15), both 409 | Reuse `layout` (422) | Both are fixable by the sender in different ways: give up on that message, or send the missing chunks |
+| 67 | Upload state | `{have, expires}`: one bitmap per part, high bit first, and the expiry time | A list of missing chunk numbers; an offset per part | 128 bytes for a gigabyte; parallel sends leave holes an offset cannot describe |
 
 ## Deferred
+
+Specified for 0.3, and so no longer deferred: the multi-part upload API, `POST {addr}/uploads`, `PUT {addr}/uploads/{id}/{part}/{n}` and `POST {addr}/uploads/{id}/commit` (H23 to H27, the overview's `/seal` renamed `/commit`, decision 57), and part and chunk fetch with `GET {addr}/messages/{id}/head` and `GET {addr}/messages/{id}/{part}/{n}` (H28).
 
 Specified for 0.2, and so no longer deferred: the no-JavaScript paths `POST {addr}/paste` and `POST {addr}/file` (H17 to H19), the no-script page (H20), a drop serving the form bundle itself (H21, in place of decision 34 for drops that turn it on), the armor text block, which has no header lines ([spec/armor.md](../armor.md)), and the client rules for onion addresses ([spec/carriers/onion.md](onion.md)).
 
@@ -897,8 +1156,7 @@ Specified for 0.2, and so no longer deferred: the no-JavaScript paths `POST {add
 | `POST {addr}/form`, the service sealed form on the owner's own onion service (decision 50) | Not scheduled: it sends plaintext to a server, and needs a way for a sender to know the server is the owner's own machine |
 | Tor embedded in a Nightside package (Arti or any other) | Not scheduled. Never in an existing package: if ever built, it is a separate transport package ([spec/carriers/onion.md, O1](onion.md#what-02-ships-o1)) |
 | Tor's onion service proof of work | Not protocol: a setting of the operator's tor (`HiddenServicePoWDefensesEnabled`), which needs nothing from the drop ([spec/carriers/onion.md, O8](onion.md#running-a-drop-as-an-onion-service-o8)) |
-| Multi-part upload API (`POST /v1/uploads`, `PUT /v1/uploads/{id}/{part}/{n}`, `POST /v1/uploads/{id}/seal`) | 0.3 |
-| `GET {addr}/messages/{id}/{part}/{n}`, part and chunk fetch | 0.3 |
+| Splitting one message across several carriers (a manifest by one carrier, chunks by another) | Not in 0.3: every chunk of an upload goes to one drop |
 | `POST {addr}/messages/{id}/reply`, `GET {addr}/receipts/{id}`, receipts and replies, a receipt body on the `POST {addr}/messages` response, and a receipt on the success page of H19 | 0.4 |
 | Discovery beyond `/.well-known/nightside` (DNS record, key addresses) | 0.4 |
 | DNS carrier | 0.5 |
@@ -962,5 +1220,12 @@ Spec/schema.md is not edited by this document. No new field is needed in any obj
 | `text/javascript`, module scripts in UTF-8 | RFC 9239 | 2, 4 | [rfc9239](https://www.rfc-editor.org/rfc/rfc9239.html) |
 | `application/wasm`, checked exactly when compiling a response | WebAssembly Web API | 2, 5 | [w3.org/TR/wasm-web-api-2](https://www.w3.org/TR/wasm-web-api-2/) |
 | Subresource Integrity requires CORS | W3C Subresource Integrity | 3.3.4, 5.3 | [w3.org/TR/SRI](https://www.w3.org/TR/SRI/) |
+| tus resumable upload protocol 1.0: creation, `HEAD` and `Upload-Offset`, `PATCH`, 409 on a wrong offset, Expiration, Concatenation, Termination | tus.io | Core Protocol, Protocol Extensions | [tus.io](https://tus.io/protocols/resumable-upload) |
+| Resumable uploads for HTTP: `104` with `Location`, offset retrieval, `PATCH` with `application/partial-upload`, 409, cancellation, `Upload-Limit`, upload URIs as credentials | draft-ietf-httpbis-resumable-upload-16 (November 2026) | 5, 6, 7, 8, 9, 20.1 | [datatracker](https://datatracker.ietf.org/doc/draft-ietf-httpbis-resumable-upload/) |
+| S3 multipart upload: upload ID, parts in any order and in parallel, overwrite of a re-sent part, complete with a part list, incomplete uploads billed, lifecycle abort; 10,000 parts, 5 MiB to 5 GiB | Amazon S3 User Guide | Uploading and copying objects using multipart upload; Amazon S3 multipart upload limits | [docs.aws.amazon.com](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html) |
+| Google Cloud Storage resumable uploads: session URI as an authentication token, a week, 256 KiB multiples, persisted bytes not overwritten | Google Cloud Storage documentation | Resumable uploads | [docs.cloud.google.com](https://docs.cloud.google.com/storage/docs/resumable-uploads) |
+| Cloudflare Workers request body (100 MB on Free and Pro) and subrequests (50 on Free) | Cloudflare documentation | Workers limits | [developers.cloudflare.com](https://developers.cloudflare.com/workers/platform/limits/) |
+| Workers KV value size (25 MiB) | Cloudflare documentation | KV limits | [developers.cloudflare.com](https://developers.cloudflare.com/kv/platform/limits/) |
+| AWS Lambda synchronous invocation payload (6 MB request and response) | AWS Lambda Developer Guide | Lambda quotas | [docs.aws.amazon.com](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html) |
 
-Fetched and checked: RFC 9421, the IANA HTTP signature algorithm registry, C2SP httpsig-pq, RFC 9530, RFC 9449, NIP-98, the Matrix Server-Server API (the first part of the page; replay protection was not found there, and the rest of the page was not read), the SecureDrop journalist API and install pages, the Signal sealed sender post, the Magic Wormhole server protocol, RFC 9052 section 4.4, RFC 8615, the IANA well-known registry, RFC 8949 (table of contents only for sections 9.3 and 4.2.1), RFC 9457, the Fetch safelist, the MDN preflight cache page, the nginx and Cloudflare limits. Not verified: how Signal's service authenticates a recipient fetching its messages (secondary sources only say HTTP Basic with the account password); RFC 9110 section text for `token68`, 401 and `Date` (cited from the RFC's structure, not re-read); RFC 9325 and RFC 4648 (not re-fetched); request header limits on AWS Lambda function URLs and API Gateway (not found in the page read); how often each object store's lifecycle rules actually run. For H17 to H22, fetched and checked in December 2026: the Tor support page on security levels, RFC 7578, HTML sections 4.10.19.6, 4.10.22.4, 4.10.22.6 and 4.10.22.8, CSP Level 3 sections 6.1.3 and 6.4.2, the MDN `form-action` and `<a>` pages, Referrer Policy 3.1 and 4.1, RFC 9111 5.2.2.5, the OWASP cheat sheet, SecureDrop's `source.conf` and OnionShare's `web.py` (main branches), RFC 9239, the WebAssembly Web API and SRI.
+Fetched and checked: RFC 9421, the IANA HTTP signature algorithm registry, C2SP httpsig-pq, RFC 9530, RFC 9449, NIP-98, the Matrix Server-Server API (the first part of the page; replay protection was not found there, and the rest of the page was not read), the SecureDrop journalist API and install pages, the Signal sealed sender post, the Magic Wormhole server protocol, RFC 9052 section 4.4, RFC 8615, the IANA well-known registry, RFC 8949 (table of contents only for sections 9.3 and 4.2.1), RFC 9457, the Fetch safelist, the MDN preflight cache page, the nginx and Cloudflare limits. Not verified: how Signal's service authenticates a recipient fetching its messages (secondary sources only say HTTP Basic with the account password); RFC 9110 section text for `token68`, 401 and `Date` (cited from the RFC's structure, not re-read); RFC 9325 and RFC 4648 (not re-fetched); request header limits on AWS Lambda function URLs and API Gateway (not found in the page read); how often each object store's lifecycle rules actually run. For H17 to H22, fetched and checked in December 2026: the Tor support page on security levels, RFC 7578, HTML sections 4.10.19.6, 4.10.22.4, 4.10.22.6 and 4.10.22.8, CSP Level 3 sections 6.1.3 and 6.4.2, the MDN `form-action` and `<a>` pages, Referrer Policy 3.1 and 4.1, RFC 9111 5.2.2.5, the OWASP cheat sheet, SecureDrop's `source.conf` and OnionShare's `web.py` (main branches), RFC 9239, the WebAssembly Web API and SRI. For H23 to H31, fetched and checked on 10 December 2026: the tus protocol page, draft-ietf-httpbis-resumable-upload-16, the S3 multipart overview and limits pages, the Google Cloud Storage resumable uploads page, and the Cloudflare Workers, Workers KV and AWS Lambda limits pages.

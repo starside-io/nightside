@@ -2,7 +2,7 @@
 
 Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design/nightside-protocol.html`).
 
-This is the overview. The normative wire version 1 rules are in [spec/schema.md](schema.md), [spec/sealing.md](sealing.md), [spec/carriers/http.md](carriers/http.md) and [spec/suites.md](suites.md); where this page and those differ, they win. Receipts, replies, the multi-part upload API, the armor text block, the DNS and relay carriers and the no-JavaScript paths are not built in 0.1: what this page says about them is design intent and may change. The armor text block ([spec/armor.md](armor.md)), the no-JavaScript paths ([spec/carriers/http.md, H17 to H22](carriers/http.md#no-script-paths-h17)) and the client rules for onion addresses ([spec/carriers/onion.md](carriers/onion.md)) are built in 0.2.
+This is the overview. The normative wire version 1 rules are in [spec/schema.md](schema.md), [spec/sealing.md](sealing.md), [spec/carriers/http.md](carriers/http.md) and [spec/suites.md](suites.md); where this page and those differ, they win. Receipts, replies, the multi-part upload API, the armor text block, the DNS and relay carriers and the no-JavaScript paths are not built in 0.1: what this page says about them is design intent and may change. The armor text block ([spec/armor.md](armor.md)), the no-JavaScript paths ([spec/carriers/http.md, H17 to H22](carriers/http.md#no-script-paths-h17)) and the client rules for onion addresses ([spec/carriers/onion.md](carriers/onion.md)) are built in 0.2. The multi-part upload API and reading a message by part and chunk are specified for 0.3, not built yet ([spec/carriers/http.md, H23 to H31](carriers/http.md#multi-part-messages-h23)).
 
 ## Principles, in order of priority
 
@@ -88,7 +88,7 @@ The descriptor is a CBOR map with integer keys, public keys and signatures as ra
 
 HTTP and onion carriers share this API ([spec/carriers/http.md](carriers/http.md)); I2P is a later carrier kind. DNS, relays and files map the same operations onto their own medium.
 
-`{addr}` is one carrier address from the descriptor, which by convention ends in `/v1`; the descriptor sits at `/.well-known/nightside` on its origin ([spec/carriers/http.md, H2](carriers/http.md#addresses-and-versioning-h2)). Only the descriptor, `POST {addr}/messages`, `GET {addr}/inbox`, `GET {addr}/messages/{id}` and `POST {addr}/inbox/ack` are built in 0.1, as [spec/carriers/http.md, H1](carriers/http.md#endpoints-h1) specifies them. `POST {addr}/paste` and `POST {addr}/file` are built in 0.2, as optional paths ([H17 to H19](carriers/http.md#no-script-paths-h17)); the other rows are design intent and may change ([spec/carriers/http.md, Deferred](carriers/http.md#deferred)).
+`{addr}` is one carrier address from the descriptor, which by convention ends in `/v1`; the descriptor sits at `/.well-known/nightside` on its origin ([spec/carriers/http.md, H2](carriers/http.md#addresses-and-versioning-h2)). Only the descriptor, `POST {addr}/messages`, `GET {addr}/inbox`, `GET {addr}/messages/{id}` and `POST {addr}/inbox/ack` are built in 0.1, as [spec/carriers/http.md, H1](carriers/http.md#endpoints-h1) specifies them. `POST {addr}/paste` and `POST {addr}/file` are built in 0.2, as optional paths ([H17 to H19](carriers/http.md#no-script-paths-h17)). The upload rows and the head and chunk reads are specified for 0.3, not built yet ([H23 to H28](carriers/http.md#multi-part-messages-h23)); the other rows are design intent and may change ([spec/carriers/http.md, Deferred](carriers/http.md#deferred)).
 
 | Call | Who | Does |
 |---|---|---|
@@ -97,12 +97,13 @@ HTTP and onion carriers share this API ([spec/carriers/http.md](carriers/http.md
 | `POST {addr}/paste` | Sender | No-JavaScript path: a plain textarea that takes a sealed text block from the CLI. The drop de-armors it and makes the checks of `POST {addr}/messages`, never reading the content. |
 | `POST {addr}/file` | Sender | No-JavaScript path: a plain file input that takes a `.nightside` file, binary or armored. |
 | `POST {addr}/form` | Sender | Service sealed form. Only allowed on an onion service running on the owner's own machine. Not scheduled. |
-| `POST {addr}/uploads` | Sender | Opens a multi-part upload with the header. Returns chunk slots. |
+| `POST {addr}/uploads` | Sender | Opens a multi-part upload with the header. Returns which chunks the drop already holds. |
 | `PUT {addr}/uploads/{id}/{part}/{n}` | Sender | One sealed chunk. Safe to retry. |
-| `POST {addr}/uploads/{id}/seal` | Sender | Adds the sealed manifest and commits. Only now is the message visible. |
+| `POST {addr}/uploads/{id}/commit` | Sender | Adds the sealed manifest and commits. Only now is the message visible. |
 | `GET {addr}/inbox?after={cursor}` | Owner, signed | Lists committed messages. |
 | `GET {addr}/messages/{id}` | Owner, signed | The whole compact envelope. |
-| `GET {addr}/messages/{id}/{part}/{n}` | Owner, signed | Manifest (part 0) or any chunk, on demand. |
+| `GET {addr}/messages/{id}/head` | Owner, signed | The header and the sealed manifest (part 0). |
+| `GET {addr}/messages/{id}/{part}/{n}` | Owner, signed | Any chunk of parts 1 to N, on demand. |
 | `POST {addr}/inbox/ack` | Owner, signed | Confirms receipt. Deletes, unless the profile archives. |
 | `POST {addr}/messages/{id}/reply` | Owner, signed | Leaves a reply sealed to the sender's one-time reply key. |
 | `GET {addr}/receipts/{id}` | Sender, receipt | Delivery status and any sealed reply. |
@@ -123,7 +124,7 @@ In 0.1 a drop takes `tip`, `contact` and `file` only, and refuses `secret`, `rep
 
 ## Multi-part messages
 
-The message shape (header, manifest as part 0, numbered parts 1 to N, 1 MiB chunks) is normative in [spec/schema.md, Part and chunks](schema.md#part-and-chunks). The multi-part upload API, part and chunk fetch, resuming and splitting across carriers are not built in 0.1: in 0.1 every message travels whole as one compact envelope.
+The message shape (header, manifest as part 0, numbered parts 1 to N, 1 MiB chunks) is normative in [spec/schema.md, Part and chunks](schema.md#part-and-chunks). The multi-part upload API, part and chunk fetch and resuming are specified for 0.3, not built yet ([spec/carriers/http.md, H23 to H31](carriers/http.md#multi-part-messages-h23)); until they are built every message travels whole as one compact envelope. Splitting one message across several carriers is not specified.
 
 Every message has the same shape, whether it is one line or a tip with forty documents. Small messages travel whole. Large ones move in chunks, resume after a dropped connection, and can be split across several carriers.
 
@@ -158,7 +159,7 @@ The owner reads the manifest first and pulls only what it wants. A suspected spa
 
 #### Resumable
 
-Chunks are idempotent by message, part and index. A source on a bad connection picks up where it stopped. Nothing is visible until sealed.
+Chunks are idempotent by message, part and index. A source on a bad connection picks up where it stopped. Nothing is visible until the upload is committed.
 
 #### Split across carriers
 

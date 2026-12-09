@@ -134,7 +134,7 @@ profile-rules = {
 | 3 | suites | [+ suite-id] | yes | Suites the drop accepts, in the owner's order of preference. |
 | 4 | recipients | [+ recipient] | yes | Device keys. Each has a kid and one public key per suite. |
 | 5 | carriers | [+ carrier] | yes | Where to send. |
-| 6 | limits | limits | yes | Size limits in bytes. Which bytes `message` counts is set with the upload API ([Deferred](#deferred)). |
+| 6 | limits | limits | yes | Size limits in bytes. `compact` is the largest compact envelope a drop takes in one request; `message` is the largest message, counted as the length of its compact envelope whichever way it travels, as one request or as an upload (decision 38; [spec/carriers/http.md, H23](carriers/http.md#multi-part-messages-h23)). |
 | 7 | accepts | [+ msg-type] | yes | Message types the owner takes. |
 | 8 | profiles | profiles | yes | Profiles the drop offers, with optional ttl and archive overrides. |
 | 9 | form | sha256 | no | SHA-256 of the published form script file, its SRI digest ([spec/carriers/http.md, H16](carriers/http.md#browser-form-in-01-h16)). |
@@ -391,7 +391,7 @@ The rest of the record grammar and the six words ship with discovery at 0.4.
 
 The owner answers by number.
 
-The owner accepted every decision below as proposed for wire version 1.
+The owner accepted decisions 1 to 37 as proposed for wire version 1. Decision 38 is a default taken for 0.3 under the owner's standing instruction, with no change to the wire format; it can be overturned by number.
 
 | # | Decision | Draft proposes | Alternatives | Why |
 |---|---|---|---|---|
@@ -432,10 +432,11 @@ The owner accepted every decision below as proposed for wire version 1.
 | 35 | Unknown map keys | Reject in every object for wire version 1; a new field means a new `v` | Ignore unknown keys everywhere; ignore them in the manifest only; a COSE-style list of critical keys | The descriptor is signed and the header is hashed for the envelope id: a decoder that drops a key it does not know re-encodes different bytes, so the signature or id no longer matches, and a carrier could miss a field that changes meaning (a new gate kind). The manifest is neither signed nor hashed and is read only by the owner's client, so ignoring there would be safe for bytes, but it could silently drop a field the sender relied on, and that client updates with the protocol anyway. One rule for all three is simplest. |
 | 36 | Read once | No field. `secret` is read once and every other profile is not, as the profile table says; the `file` profile's "Optional" is deferred | A descriptor profile rule (`? 3 => true` in `profile-rules`), set by the owner per drop; a header flag set by the sender per message | Read once is enforced by the carrier, so it cannot live in the sealed manifest. Who chooses it for `file` (owner or sender) is open. |
 | 37 | Archive outside `tip` | Invalid: only the `tip` entry of `profiles` may set `archive`; a decoder rejects any other, and a signer refuses to sign it | Ignore `archive` where the profile table does not allow it; leave the check to carriers | The profile table allows archive on `tip` only. A flag that is signed but ignored promises a retention no carrier keeps, and a check in the decoder reaches every client and drop at once. |
+| 38 | Which bytes `limits.message` counts | The length of the message's compact envelope (the deterministic CBOR of `[header, + part-chunks]`), whether it is sent as one request or as an upload | The sum of the sealed chunks; the sum of the padded plaintexts; the plaintext size | One number for both ways a message travels, the same number the inbox reports as `size`, computable by a sender before sending and by a drop from the header and part 0, with no wire change |
 
 ## Deferred
 
-Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE parameters and content key wrapping (S1, S2), and the padding scheme (S6, S11, S14) are resolved in [spec/sealing.md](sealing.md#decisions). The bytes the form hash covers are resolved in [spec/carriers/http.md, H16](carriers/http.md#browser-form-in-01-h16). The armor text block is specified for 0.2 in [spec/armor.md](armor.md), with no header lines (armor decision 2); it wraps the compact envelope's bytes and changes nothing in this document.
+Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE parameters and content key wrapping (S1, S2), and the padding scheme (S6, S11, S14) are resolved in [spec/sealing.md](sealing.md#decisions). The bytes the form hash covers are resolved in [spec/carriers/http.md, H16](carriers/http.md#browser-form-in-01-h16). The armor text block is specified for 0.2 in [spec/armor.md](armor.md), with no header lines (armor decision 2); it wraps the compact envelope's bytes and changes nothing in this document. The upload API's request and response bodies are specified for 0.3 in [spec/carriers/http.md, H23 to H28](carriers/http.md#multi-part-messages-h23): they carry the header, the chunks and part 0 exactly as this document defines them, and add no field to any object here. Which bytes `limits.message` counts is decision 38.
 
 | What | Needed by |
 |---|---|
@@ -445,9 +446,7 @@ Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE
 | Proof of work algorithm and gate bytes, and the descriptor's `abuse` field (difficulty). Not in 0.1 ([spec/carriers/http.md](carriers/http.md#sender-gate-in-01-h12), decision 19). If the gate specification fixes difficulty per profile, the `abuse` field is not needed at all | A gate specification, before `contact` requires proof of work |
 | Invite token format | Before the `secret` profile ships |
 | Owner request signatures for reply calls. Inbox, fetch and ack are resolved by [spec/carriers/http.md, H7](carriers/http.md#owner-request-authentication-h7), which reply reuses | 0.4 |
-| Upload API request and response bodies | 0.3 |
-| Which bytes `limits.message` counts | 0.3, with the upload API |
-| `ref` part target format | 0.3 or later |
+| `ref` part target format | After 0.3: multi-part messages do not need it ([spec/carriers/http.md, H31](carriers/http.md#paths-without-scripts-and-the-browser-form-h31)) |
 | Receipt passphrase, wordlist, receipt id derivation and size, reply key derivation, reply format | 0.4 |
 | DNS TXT grammar beyond `k=`, key address grammar, six words | 0.4 |
 | I2P, file, QR and folder carrier kinds | 0.5 |

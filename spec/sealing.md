@@ -176,6 +176,8 @@ In this order, the only one that works, because each step needs the output of th
 
 The header goes out first (`POST /v1/uploads` returns the envelope id before any chunk exists), so steps 1 to 5 complete before any part is sent.
 
+**Streaming (informative).** Step 4 needs only the part sizes from step 1; the part hashes are needed only by the manifest, which is sealed in step 7. A sealer of a large message can therefore take each part's size, complete steps 2 to 6, and then hash each part while it seals and sends it, sealing the manifest last. The bytes are exactly those of the order above. How an upload and a lazy download use this, and the memory bounds, are in [spec/carriers/http.md, H30](carriers/http.md#streaming-h30); what an opener may release before a part is accepted is S15.
+
 **Text parts are UTF-8 (S16).** The plaintext of a part of kind `text` (part-kind 1), meaning its `size` bytes before padding (S6), is valid UTF-8 (RFC 3629). A sealer refuses to seal a `text` part that is not. An opener rejects the message when one is not (S8 step 6).
 
 ## Opening a message (S8)
