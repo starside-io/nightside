@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+// The JS binding: nightside-core compiled to WebAssembly, through the built
+// @nightside/js (packages/js/dist) and @nightside/drop (packages/drop/dist),
+// imported by path (run `pnpm install` and `pnpm build` first). The drop
+// runs as a child process from its own dist/serve.js.
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { startServer } from "../lib/util.mjs";
+
+export function create(root) {
+  const jsDist = join(root, "packages/js/dist/index.js");
+  const dropDist = join(root, "packages/drop/dist/index.js");
+  const serveJs = join(root, "packages/drop/dist/serve.js");
+  let js;
+  let drop;
+  const load = async () => {
+    js ??= await import(pathToFileURL(jsDist).href);
+    drop ??= await import(pathToFileURL(dropDist).href);
+  };
+
+  const normalize = (opened) => ({
+    id: opened.id,
+    type: opened.type,
+    from: opened.from,
+    parts: opened.parts.map((p) => ({
+      kind: p.kind,
+      name: p.name,
+      media: p.media,
+      bytes: p.bytes,
+    })),
+  });
+
+  const sealOptions = (message, suite) => ({
+    message: message.text,
+    files: message.files.map((f) => ({ name: f.name, bytes: f.bytes })),
+    ...(message.from === undefined ? {} : { from: message.from }),
+    ...(suite === undefined ? {} : { suite }),
+  });
+
+  /**
+   * Runs a call that may be refused. A refusal is a NightsideError; any
+   * other error means this adapter called the package wrongly, so it is
+   * marked `harness` and does not count as a rejection.
+   */
+  const refusable = async (call) => {
+    try {
+      return await call();
+    } catch (e) {
+      if (!(e instanceof js.NightsideError)) {
+        e.harness = true;
+      }
+      throw e;
+    }
+  };
+
+  /** The drops listen on plain http; their addresses say https on loopback. */
+  const plainFetch = (url, init) => fetch(String(url).replace(/^https:/, "http:"), init);
+
+  return {
+    name: "js",
+
+    available() {
+      for (const path of [jsDist, dropDist, serveJs]) {
+        if (!existsSync(path)) {
+          return `${path} not found; run "pnpm install" and "pnpm build"`;
+        }
+      }
+      return null;
+    },
+
+    decode:
+      "@nightside/js has no decode-only call: readDescriptor also verifies both signatures, " +
+      "which the placeholder signatures of the encoding vectors cannot pass, and there is no " +
+      "header, manifest or envelope decoder",
+
+    async readDescriptor(path) {
+      await load();
+      const d = await refusable(() => js.readDescriptor(new Uint8Array(readFileSync(path))));
+      return { fingerprint: d.fingerprint };
+    },
+
+    async open(envelope, keys) {
+      await load();
+      const opened = await refusable(() =>
+        js.open(
+          envelope,
+          keys.map((k) => ({ kid: k.kid, suite: k.suite, privateKey: k.privateKey })),
+        ),
+      );
+      return normalize(opened);
+    },
+
+    deterministicSeal:
+      "seal() reads its 32 bytes of entropy from crypto.getRandomValues and has no option to " +
+      "supply them; the sealed vectors also set media text/plain on the text part, which " +
+      "seal() never sets",
+
+    async seal(owner, message, suite) {
+      await load();
+      const sealed = await js.seal(owner.descriptor, {
+        ...sealOptions(message, suite),
+        fingerprint: owner.fingerprint,
+      });
+      return sealed.envelope;
+    },
+
+    async dropStarts(path) {
+      await load();
+      await drop.createDrop({
+        descriptor: new Uint8Array(readFileSync(path)),
+        store: drop.memoryStore(),
+      });
+    },
+
+    async startDrop(descriptorPath, { port = 0, room = true, dir }) {
+      if (!room) {
+        throw new Error("serve.js has no quota option");
+      }
+      return startServer(process.execPath, [
+        serveJs,
+        "--descriptor",
+        descriptorPath,
+        "--store",
+        join(dir, "store"),
+        "--listen",
+        `127.0.0.1:${port}`,
+      ]);
+    },
+    dropNoRoom: "serve.js has no quota option, so a full store cannot be set up over HTTP",
+    dropVia: "serve.js passes no carrier address to the drop, so a request cannot come `via` one",
+
+    client: {
+      steps: {},
+      async session(owner, address) {
+        await load();
+        const options = { fetch: plainFetch };
+        const ids = new Map();
+        let d;
+        return {
+          async descriptor() {
+            d = await js.getDescriptor(address, {
+              fetch: plainFetch,
+              fingerprint: owner.fingerprint,
+            });
+            return d.fingerprint;
+          },
+          async send(message) {
+            const sealed = await js.seal(d, sealOptions(message));
+            const sent = await js.send(d, sealed, options);
+            ids.set(sent.idText, sent.id);
+            return sent.idText;
+          },
+          async list() {
+            const page = await js.inbox(d, owner.signing, options);
+            for (const e of page.entries) {
+              ids.set(e.idText, e.id);
+            }
+            return page.entries.map((e) => e.idText);
+          },
+          async fetchOpen(id) {
+            const envelope = await js.fetchMessage(d, owner.signing, ids.get(id), options);
+            return normalize(await js.open(envelope, owner.keys));
+          },
+          async ack(id) {
+            await js.ack(d, owner.signing, [ids.get(id)], options);
+          },
+        };
+      },
+    },
+  };
+}

@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+// Reads the vector indexes under a vectors root (test-vectors/v1 by
+// default) and checks that the indexes and the files on disk agree: every
+// index entry points to a file that exists, and every file on disk is an
+// index, the generator, a file an index names, or the .diag or .json
+// companion of one.
+
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+
+const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
+
+function walk(dir, out = []) {
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) {
+      walk(path, out);
+    } else {
+      out.push(path);
+    }
+  }
+  return out;
+}
+
+/**
+ * Loads every index. Returns the vectors by family, each with absolute
+ * paths, and `problems`: one { name, detail } per index entry whose file is
+ * missing and per file on disk that no index names.
+ */
+export function loadVectors(root) {
+  const problems = [];
+  const named = new Set();
+  const name = (rel, by) => {
+    const path = join(root, rel);
+    named.add(path);
+    if (!existsSync(path)) {
+      problems.push({ name: rel, detail: `${by} names ${rel}, which does not exist` });
+    }
+    return path;
+  };
+
+  const top = readJson(join(root, "index.json"));
+  const encoding = {
+    valid: top.valid.map((v) => ({ ...v, path: name(v.file, "index.json") })),
+    invalid: top.invalid.map((v) => ({ ...v, path: name(v.file, "index.json") })),
+  };
+
+  const signedIndex = readJson(join(root, "signed/index.json"));
+  const signed = {
+    valid: signedIndex.valid.map((v) => ({
+      ...v,
+      path: name(`signed/${v.file}`, "signed/index.json"),
+      sidecar: name(`signed/${v.name}.json`, "signed/index.json"),
+    })),
+    invalid: signedIndex.invalid.map((v) => ({
+      ...v,
+      path: name(`signed/${v.file}`, "signed/index.json"),
+    })),
+  };
+
+  const sealedIndex = readJson(join(root, "sealed/index.json"));
+  const sealed = {};
+  for (const kind of ["valid", "invalid"]) {
+    sealed[kind] = sealedIndex[kind].map((v) => ({
+      ...v,
+      path: name(`sealed/${v.file}`, "sealed/index.json"),
+      sidecar: name(`sealed/${v.file.replace(/\.cbor$/, ".json")}`, "sealed/index.json"),
+    }));
+  }
+
+  const httpIndex = readJson(join(root, "http/index.json"));
+  for (const list of ["examples", "envelopes", "owner_requests"]) {
+    for (const v of httpIndex[list]) {
+      name(`http/${v.file}`, `http/index.json (${list})`);
+    }
+  }
+  const http = {
+    descriptors: httpIndex.descriptors.map((v) => ({
+      ...v,
+      path: name(`http/${v.file}`, "http/index.json (descriptors)"),
+    })),
+    messages: httpIndex.messages.map((v) => ({
+      ...v,
+      descriptorPath: name(v.descriptor, `http/index.json (message ${v.name})`),
+      bodyPath: name(v.body, `http/index.json (message ${v.name})`),
+    })),
+    errorBody: (code) => join(root, "http/examples", `error-${code}.cbor`),
+  };
+
+  // Every file on disk must be accounted for.
+  const indexes = ["index.json", "signed/index.json", "sealed/index.json", "http/index.json"];
+  const allowed = new Set([...indexes, "generate.py"].map((rel) => join(root, rel)));
+  for (const path of walk(root)) {
+    if (allowed.has(path) || named.has(path)) {
+      continue;
+    }
+    const companion = path.replace(/\.(diag|json)$/, ".cbor");
+    if (companion !== path && named.has(companion)) {
+      continue;
+    }
+    const rel = relative(root, path);
+    problems.push({ name: rel, detail: `${rel} is on disk but in no index` });
+  }
+
+  // An entry whose files are missing is reported above and not run, so
+  // that a missing invalid vector cannot pass as "rejected".
+  const present = (list) =>
+    list.filter((v) =>
+      [v.path, v.sidecar, v.descriptorPath, v.bodyPath].every(
+        (p) => p === undefined || existsSync(p),
+      ),
+    );
+  for (const set of [encoding, signed, sealed]) {
+    set.valid = present(set.valid);
+    set.invalid = present(set.invalid);
+  }
+  http.descriptors = present(http.descriptors);
+  http.messages = present(http.messages);
+
+  return { encoding, signed, sealed, http, problems };
+}

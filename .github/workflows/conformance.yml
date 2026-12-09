@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Will run every binding against the vectors in test-vectors/ and check that
-# each binding opens what every other binding sealed (RELEASING.md, step 4).
+# Runs every binding against the vectors in test-vectors/ and checks that
+# each binding opens what every other binding sealed and talks to every
+# other binding's drop (RELEASING.md, step 4). See conformance/README.md.
 
 name: conformance
 
@@ -26,9 +27,44 @@ jobs:
         with:
           persist-credentials: false
 
-      # Placeholder: replace with the conformance suite once test vectors and
-      # bindings exist.
-      - name: Conformance (placeholder)
+      # rustup is preinstalled; this installs what rust-toolchain.toml pins,
+      # the wasm32-unknown-unknown target included.
+      - name: Install toolchain
         run: |
-          echo "No test vectors or bindings exist yet, so there is nothing to check."
-          echo "See test-vectors/README.md and conformance/README.md."
+          rustup toolchain install
+          rustup show
+
+      # wasm-bindgen-cli at the exact version of the wasm-bindgen pin in the
+      # root Cargo.toml, installed under the git-ignored target/ directory.
+      - name: Install wasm-bindgen-cli
+        run: |
+          set -eu
+          version=$(sed -n 's/^wasm-bindgen = { version = "=\([0-9.]*\)".*/\1/p' Cargo.toml)
+          test -n "$version"
+          cargo install --locked --version "$version" --root target/tools wasm-bindgen-cli
+
+      # The Rust binding: the suite runs target/debug/nightside and
+      # target/debug/nightside-drop.
+      - name: Build the nightside CLI and drop
+        run: cargo build -p nightside-cli -p nightside-drop
+
+      # No version input: the action reads "packageManager" (pnpm@10.32.1)
+      # from package.json, so the version lives in one place.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # The JS binding: the suite imports packages/js/dist and
+      # packages/drop/dist and runs packages/drop/dist/serve.js.
+      - name: Build
+        run: pnpm build
+
+      # Built-in Node modules only; exits non-zero on any failure.
+      - name: Conformance
+        run: node conformance/run.mjs

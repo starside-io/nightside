@@ -1,0 +1,343 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+// The Rust binding: nightside-core through the `nightside` CLI and the
+// `nightside-drop` server, both run as built binaries
+// (cargo build -p nightside-cli -p nightside-drop). Everything goes through
+// their command lines; nothing is linked.
+//
+// The CLI opens with a key file, its own private format (documented in
+// crates/nightside-cli/src/keyfile.rs). To open with a vector's keys, this
+// adapter writes a key file holding them, one device per key.
+
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { decode, encode } from "../lib/cbor.mjs";
+import { makeTemp, run, startServer, utf8 } from "../lib/util.mjs";
+
+const SUITE_IDS = { "mlkem1024-p384": 0x0051, xwing: 0x647a };
+const SUITE_NAMES = Object.fromEntries(Object.entries(SUITE_IDS).map(([k, v]) => [v, k]));
+const KINDS = { 1: "text", 2: "json", 3: "file", 4: "secret", 5: "ref" };
+const PLAIN = "--insecure-plain-http-loopback";
+
+export function create(root) {
+  const cli = process.env.NIGHTSIDE_CLI ?? join(root, "target/debug/nightside");
+  const dropBin = process.env.NIGHTSIDE_DROP ?? join(root, "target/debug/nightside-drop");
+  let scratch;
+  let counter = 0;
+  const fresh = (label) => {
+    scratch ??= makeTemp("rust");
+    const dir = join(scratch, `${label}-${++counter}`);
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  };
+
+  /**
+   * Runs the CLI. Exit 1 is a refusal; exit 2 is a usage error, which
+   * means this adapter called it wrongly, so it is marked `harness` and a
+   * check that expects a rejection does not count it as one.
+   */
+  async function nightside(args, what) {
+    const out = await run(cli, args);
+    if (out.code !== 0) {
+      const error = new Error(`nightside ${what} failed (exit ${out.code}): ${out.stderr.trim()}`);
+      error.harness = out.code !== 1;
+      throw error;
+    }
+    return out;
+  }
+
+  /** Writes a key file (mode 0600) holding `keys`, one device per kid. */
+  function writeKeyFile(dir, keys, owner) {
+    const byKid = new Map();
+    for (const k of keys) {
+      const id = Buffer.from(k.kid).toString("hex");
+      if (!byKid.has(id)) {
+        byKid.set(
+          id,
+          new Map([
+            [1, k.kid],
+            [2, new Map()],
+            [3, new Map()],
+          ]),
+        );
+      }
+      byKid.get(id).get(2).set(SUITE_IDS[k.suite], k.privateKey);
+      byKid.get(id).get(3).set(SUITE_IDS[k.suite], k.publicKey);
+    }
+    const devices = [...byKid.values()];
+    const file = new Map([
+      [1, 1],
+      [
+        2,
+        new Map([
+          [-19, owner?.ed25519Seed ?? new Uint8Array(32).fill(1)],
+          [-50, owner?.mlDsa87Seed ?? new Uint8Array(32).fill(2)],
+        ]),
+      ],
+      [3, devices],
+    ]);
+    const path = join(dir, "key.cbor");
+    writeFileSync(path, encode(file), { mode: 0o600 });
+    return path;
+  }
+
+  /** The manifest `nightside open` and `inbox` print, as an opened message. */
+  function parseManifest(text) {
+    const str = (re, s) => {
+      const m = s.match(re);
+      return m ? JSON.parse(m[1]) : undefined;
+    };
+    const [top, ...blocks] = text.split(/\/ part \d+ \/ \{/);
+    const parts = blocks.map((block) => {
+      const kind = KINDS[Number(block.match(/\/ kind \/ 1: (\d+)/)[1])];
+      return {
+        kind,
+        name: str(/\/ name \/ 2: ("(?:[^"\\]|\\.)*")/, block),
+        media: str(/\/ media \/ 3: ("(?:[^"\\]|\\.)*")/, block),
+      };
+    });
+    return {
+      type: str(/\/ type \/ 1: ("(?:[^"\\]|\\.)*")/, top),
+      from: str(/\/ from \/ 2: ("(?:[^"\\]|\\.)*")/, top),
+      parts,
+    };
+  }
+
+  /** Opened message from a printed manifest and the part-n files in `dir`. */
+  function readOpened(manifest, dir) {
+    const opened = parseManifest(manifest);
+    opened.parts.forEach((part, i) => {
+      part.bytes = new Uint8Array(readFileSync(join(dir, `part-${i + 1}`)));
+    });
+    return opened;
+  }
+
+  /** Writes a message's inputs as files and returns the seal options. */
+  function messageArgs(dir, message) {
+    const args = [];
+    const text = join(dir, "message.txt");
+    writeFileSync(text, utf8(message.text));
+    args.push("--message", text);
+    if (message.from !== undefined) {
+      args.push("--from", message.from);
+    }
+    message.files.forEach((f, i) => {
+      // The CLI names a part after the file's last path component.
+      const sub = join(dir, `file-${i}`);
+      mkdirSync(sub);
+      writeFileSync(join(sub, f.name), f.bytes);
+      args.push("--file", join(sub, f.name));
+    });
+    return args;
+  }
+
+  return {
+    name: "rust",
+
+    available() {
+      for (const [bin, crate] of [
+        [cli, "nightside-cli"],
+        [dropBin, "nightside-drop"],
+      ]) {
+        if (!existsSync(bin)) {
+          return `${bin} not found; run "cargo build -p ${crate}"`;
+        }
+      }
+      return null;
+    },
+
+    // Check 1. `inspect --as KIND` decodes strictly; for a descriptor it
+    // also reports whether the signatures verify and the fingerprint.
+    async decode(object, path) {
+      await nightside(["inspect", path, "--as", object], "inspect");
+    },
+
+    async readDescriptor(path) {
+      const out = await nightside(["inspect", path, "--as", "descriptor"], "inspect");
+      const text = out.stdout.toString("utf8");
+      const verdict = text.match(/\/ signatures: ([^/]*) \//)?.[1]?.trim();
+      if (verdict !== "verify") {
+        throw new Error(`signatures: ${verdict}`);
+      }
+      return { fingerprint: text.match(/\/ fingerprint: ([a-z2-7]{52}) \//)?.[1] };
+    },
+
+    async open(envelope, keys) {
+      const dir = fresh("open");
+      const key = writeKeyFile(dir, keys);
+      const envelopePath = join(dir, "envelope.nightside");
+      writeFileSync(envelopePath, envelope);
+      const outDir = join(dir, "out");
+      const out = await nightside(
+        ["open", envelopePath, "--out-dir", outDir, "--key", key],
+        "open",
+      );
+      return readOpened(out.stdout.toString("utf8"), outDir);
+    },
+
+    // Check 2.
+    deterministicSeal:
+      "the CLI reads its entropy from the OS (getrandom) and has no option to supply it; " +
+      "the sealed vectors also set media text/plain on the text part, which `seal` never sets",
+
+    // Check 3.
+    async seal(owner, message, suite) {
+      const dir = fresh("seal");
+      const descriptor = join(dir, "descriptor.cbor");
+      writeFileSync(descriptor, owner.descriptor);
+      const envelope = join(dir, "envelope.nightside");
+      await nightside(
+        [
+          "seal",
+          "--to",
+          descriptor,
+          "--fingerprint",
+          owner.fingerprint,
+          "--suite",
+          suite,
+          ...messageArgs(dir, message),
+          "--out",
+          envelope,
+        ],
+        "seal",
+      );
+      return new Uint8Array(readFileSync(envelope));
+    },
+
+    // Owner keys and a descriptor: `init`, then `descriptor` with an http
+    // carrier at `address`. The key file is read back so that every other
+    // binding gets the same keys.
+    async makeOwner(address) {
+      const dir = fresh("owner");
+      await nightside(["init", "--dir", join(dir, "keys")], "init");
+      const keyPath = join(dir, "keys", "key.cbor");
+      const descriptorPath = join(dir, "descriptor.cbor");
+      await nightside(
+        [
+          "descriptor",
+          "--key",
+          keyPath,
+          "--out",
+          descriptorPath,
+          "--carrier",
+          `http=${address}`,
+          "--limit-compact",
+          "262144",
+          "--limit-message",
+          "100000000",
+          "--accept",
+          "tip/v1",
+          "--profile",
+          "tip",
+        ],
+        "descriptor",
+      );
+      const file = decode(new Uint8Array(readFileSync(keyPath)));
+      const ownerSeeds = file.get(2);
+      const keys = file.get(3).flatMap((device) =>
+        [...device.get(2)].map(([suite, privateKey]) => ({
+          kid: device.get(1),
+          suite: SUITE_NAMES[suite],
+          privateKey,
+          publicKey: device.get(3).get(suite),
+        })),
+      );
+      const fingerprint = (await nightside(["fingerprint", descriptorPath], "fingerprint")).stdout
+        .toString("utf8")
+        .trim();
+      return {
+        descriptor: new Uint8Array(readFileSync(descriptorPath)),
+        descriptorPath,
+        fingerprint,
+        signing: { ed25519Seed: ownerSeeds.get(-19), mlDsa87Seed: ownerSeeds.get(-50) },
+        keys,
+      };
+    },
+
+    // Drops.
+    async dropStarts(path) {
+      const server = await startServer(dropBin, [
+        "--descriptor",
+        path,
+        "--store",
+        join(fresh("drop"), "store"),
+        "--listen",
+        "127.0.0.1:0",
+      ]);
+      await server.stop();
+    },
+
+    async startDrop(descriptorPath, { port = 0, room = true, dir }) {
+      return startServer(dropBin, [
+        "--descriptor",
+        descriptorPath,
+        "--store",
+        join(dir, "store"),
+        "--listen",
+        `127.0.0.1:${port}`,
+        ...(room ? [] : ["--quota", "0"]),
+      ]);
+    },
+
+    // Check 4, the client side. `inbox` signs with the key file's owner keys.
+    client: {
+      steps: {
+        descriptor: "`inbox --list` fetches it and checks its owner key against the key file",
+        send: "`send --fingerprint` fetches and verifies the descriptor again before sealing",
+        fetch: "`inbox --out-dir --no-ack` fetches and opens in one command",
+        ack: "`inbox --out-dir` again acknowledges what the first run stored",
+      },
+      async session(owner, address) {
+        const dir = fresh("client");
+        const key = writeKeyFile(dir, owner.keys, owner.signing);
+        const outDir = join(dir, "inbox");
+        return {
+          async descriptor() {
+            await nightside(
+              ["inbox", "--at", address, "--key", key, "--list", PLAIN],
+              "inbox --list",
+            );
+          },
+          async send(message) {
+            const out = await nightside(
+              [
+                "send",
+                "--to",
+                address,
+                "--fingerprint",
+                owner.fingerprint,
+                ...messageArgs(fresh("send"), message),
+                PLAIN,
+              ],
+              "send",
+            );
+            return out.stdout.toString("utf8").trim().split("\n").at(-1);
+          },
+          async list() {
+            const out = await nightside(
+              ["inbox", "--at", address, "--key", key, "--list", PLAIN],
+              "inbox --list",
+            );
+            return out.stdout
+              .toString("utf8")
+              .split("\n")
+              .filter(Boolean)
+              .map((line) => line.split(" ")[0]);
+          },
+          async fetchOpen(id) {
+            const out = await nightside(
+              ["inbox", "--at", address, "--key", key, "--out-dir", outDir, "--no-ack", PLAIN],
+              "inbox --no-ack",
+            );
+            return readOpened(out.stdout.toString("utf8"), join(outDir, id));
+          },
+          async ack() {
+            await nightside(
+              ["inbox", "--at", address, "--key", key, "--out-dir", outDir, PLAIN],
+              "inbox",
+            );
+          },
+        };
+      },
+    },
+  };
+}

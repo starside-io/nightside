@@ -1,5 +1,74 @@
 # Conformance
 
-This directory will hold the suite that runs every binding against the vectors in `test-vectors/`.
+The suite RELEASING.md step 4 runs: every binding against the vectors in `test-vectors/v1`, and every binding against every other binding. It is a small Node program with no dependencies (built-in modules only) that treats each binding as a black box behind one adapter.
 
-Nothing exists yet.
+## Running it
+
+Build both bindings first, then run the suite from the repository root:
+
+```
+cargo build -p nightside-cli -p nightside-drop
+pnpm install
+pnpm build
+node conformance/run.mjs
+```
+
+It needs Node 26. It prints one line per case, then a summary table (binding by check), a sealer by opener matrix, a client by drop matrix, every case that does not apply with the reason, and every failure. It exits 1 if any case fails, 0 otherwise. A full run takes about ten seconds.
+
+Options:
+
+- `--vectors DIR`: read the vectors from DIR instead of `test-vectors/v1`, for example a copy with one byte changed, to see the suite fail.
+- `--only NAME[,NAME]`: run only these bindings. Owner keys for checks 3 and 4 still come from any built binding that can make them.
+
+`NIGHTSIDE_CLI` and `NIGHTSIDE_DROP` override the paths of the two Rust binaries (default `target/debug/nightside` and `target/debug/nightside-drop`).
+
+Everything the suite writes (key files, envelopes, drop stores) goes in folders it makes under the OS temporary folder and removes at the end. It never reads or writes a key in your home folder. Drops listen on 127.0.0.1 only and are stopped through their process handle.
+
+## What it checks
+
+1. **Vectors in.** The four index files must agree with the files on disk: an index entry whose file is missing fails, and so does a file no index names (other than an index, `generate.py`, or the `.diag` or `.json` companion of an indexed `.cbor`). New vectors are picked up from the indexes without code changes. Then, per binding:
+   - every encoding vector (`valid/`, `invalid/`) decodes or is rejected as its object;
+   - every signed descriptor (`signed/`, `http/descriptors/`) verifies, with the fingerprint its sidecar gives, and every invalid one is rejected;
+   - every valid sealed vector opens with each recipient key on its own, to the manifest's type, sender details, part kinds, names and media types and to every part's plaintext, and every invalid one fails to open with all of its keys;
+   - every drop starts with, or refuses, each `http/descriptors/` file as its index says, and answers each `POST /v1/messages` vector with its status and the exact error body from `http/examples/`, five times in a row, over real loopback HTTP.
+
+   A byte mismatch prints the first differing offset.
+2. **Deterministic sealing.** A binding that could take fixed entropy would have to reproduce the sealed vectors byte for byte. Neither binding can today (see below), so both are covered by check 3 instead.
+3. **Cross sealing.** For each ordered pair of bindings (A seals, B opens, A = B included), each launch suite (`mlkem1024-p384`, `xwing`) and five messages (text only; text and sender details; text and two files, one empty; parts of 1,048,576 and 1,048,577 bytes, at the Padme and chunk boundary; non-ASCII text, sender details and file name), A seals to a freshly generated owner and B opens it to the same bytes, part kinds, names and sender details.
+4. **Cross carrier.** For each ordered pair (client binding, drop binding), over real loopback HTTP with a port the OS picks: the descriptor is fetched and verified, a message is sent, the inbox lists it, it is fetched and opened, it is acknowledged, and the inbox no longer lists it.
+
+## Adapters
+
+`adapters/rust.mjs` runs the built `nightside` CLI and `nightside-drop` server. `adapters/js.mjs` imports the built `packages/js/dist` and `packages/drop/dist` by path and runs `packages/drop/dist/serve.js` as the drop.
+
+Every `.mjs` file in `adapters/` is a binding. It exports `create(root)`, which returns an object with a `name` and the operations the binding has. An operation the binding lacks is a string instead of a function: the reason, printed as "not applicable".
+
+| Member | Used by | Contract |
+|---|---|---|
+| `name` | all | Short name shown in the report |
+| `available()` | all | `null` if the binding is built, otherwise what to run |
+| `decode(object, path)` | 1 | Strictly decode the file as `object`; throw if rejected |
+| `readDescriptor(path)` | 1 | Decode and verify a signed descriptor; resolve `{ fingerprint }` or throw |
+| `open(envelope, keys)` | 1, 3 | Open with `keys` (`{ kid, suite, privateKey, publicKey }`); resolve `{ type, from, parts: [{ kind, name, media, bytes }] }`, and `id` if known, or throw |
+| `deterministicSeal` | 2 | Reason string while no binding takes fixed entropy |
+| `seal(owner, message, suite)` | 3 | Seal `{ text, from, files: [{ name, bytes }] }` to `owner.descriptor`; resolve the envelope |
+| `makeOwner(address)` | 3, 4 | Optional: fresh owner keys and a descriptor with an http carrier at `address`; resolve `{ descriptor, descriptorPath, fingerprint, signing, keys }` |
+| `dropStarts(path)` | 1 | Start a drop with the descriptor; throw if it refuses |
+| `startDrop(path, { port, room, dir })` | 1, 4 | Start a drop listening on 127.0.0.1; resolve `{ port, stop }` |
+| `dropVia`, `dropNoRoom` | 1 | Optional reason strings when the drop cannot take a request through a named carrier, or cannot be started with no room |
+| `client.session(owner, address)` | 4 | Resolve `{ descriptor?, send, list, fetchOpen, ack }` for that drop; `client.steps` notes steps the binding merges |
+
+An error that means the adapter called its binding wrongly (a usage error from the CLI, a non-`NightsideError` from the JS package) carries `harness: true`, so it never counts as the rejection an invalid vector expects.
+
+To add a binding (Swift, Python), add `adapters/NAME.mjs` with the members it can offer, then add its build to `.github/workflows/conformance.yml`. Owner keys come from the first built binding with `makeOwner`; the others read them as plain values.
+
+## What it does not cover
+
+- **Byte-identical sealing.** Neither binding takes caller entropy: the CLI reads `getrandom` and `@nightside/js` reads `crypto.getRandomValues`, and no option supplies either. The sealed vectors also set `media` `text/plain` on text parts, which neither `nightside seal` nor `seal()` sets. Check 2 is therefore not applicable to both, and the sealed vectors are opened, not reproduced. Signing is not reproduced either: the CLI signs ML-DSA-87 hedged with OS entropy.
+- **Re-encoding.** No binding exposes re-encoding a decoded object, so "re-encoding gives the identical bytes" is checked only by the Rust crate tests (`crates/nightside-core/tests`).
+- **Encoding vectors in JS.** `@nightside/js` has no decode-only call; `readDescriptor` verifies signatures, which the encoding vectors' placeholder signatures cannot pass.
+- **Envelope id from the CLI.** `nightside open` does not print the envelope id, so only the JS binding's id is compared with the sealed vectors.
+- **HTTP vectors beyond messages and descriptors.** The `examples`, `envelopes` and `owner_requests` lists are checked for existence only; the crate and package tests (`crates/nightside-carriers`, `packages/drop`) cover them. Owner requests need the drop's clock set to the vector's `now`, which only `nightside-drop` offers (`--insecure-test-clock`), and reproducing a client's token needs signing randomness no client takes.
+- **Some message vectors.** `drop-offers-secret` vectors (a drop refuses to start with it), `via` vectors on the JS drop (`serve.js` passes no carrier address) and the `full` vector on the JS drop (`serve.js` has no quota option).
+- **Key generation and descriptor building in JS.** `@nightside/js` has neither, so the Rust binding makes every owner for checks 3 and 4. The CLI also merges steps: `send` fetches and verifies the descriptor, and `inbox --out-dir` fetches and opens in one command.
+- Browsers, other operating systems, release builds and the archive suites.
