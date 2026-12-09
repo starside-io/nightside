@@ -4,24 +4,43 @@
 //! `nightside_carriers::http::client`, and every response goes back to
 //! that module's readers.
 //!
-//! - `https` only, through ureq with rustls (the ring provider) and the
-//!   bundled webpki-roots trust anchors. TLS is transport only: a
-//!   descriptor is trusted for its owner signatures, never for TLS.
+//! - `https` through ureq with rustls (the ring provider) and the bundled
+//!   webpki-roots trust anchors. TLS is transport only: a descriptor is
+//!   trusted for its owner signatures, never for TLS.
+//! - With `--tor-proxy`, every request of the run goes through that SOCKS5
+//!   proxy ([`crate::socks`]), with one fresh username and password for
+//!   the run (spec/carriers/onion.md, O2, O3 and O5). Plain `http` is then
+//!   taken for an onion host only (H15); `https` runs TLS over the tunnel,
+//!   with the certificate validated as for any other address. No name is
+//!   resolved on this computer: the proxy gets every host as a name.
+//! - Without it, an onion host is refused before anything is sent, and
+//!   never reaches the system resolver (RFC 7686, section 2).
 //! - No redirect is followed (H14: a drop must not redirect to another
 //!   origin, and a client that follows redirects could be steered).
+//!   `Onion-Location` and every other response field but `Date` are
+//!   ignored (O7): addresses come from the signed descriptor only.
 //! - No `User-Agent`, no `Accept`, no `Accept-Encoding`, no cookies, and
-//!   no proxy from the environment.
+//!   no proxy from the environment (O2, decision 3).
 //! - Every call has a timeout, and every response body a cap.
 //! - The test-only switch `--insecure-plain-http-loopback` sends requests
 //!   for an `https` URL whose host is a loopback address as plain HTTP,
 //!   and refuses every other host.
 
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::cell::Cell;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use nightside_carriers::http::{ClientRequest, origin};
+use ureq::config::Config;
+use ureq::http::Uri;
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{Connector, DefaultConnector, NextTimeout, RustlsConnector};
 
 use crate::error::CliError;
+use crate::socks::{Credentials, SocksConnector, SocksError};
+use crate::{Io, note};
 
 /// The largest descriptor read, in bytes.
 pub(crate) const DESCRIPTOR_MAX: u64 = 1 << 20;
@@ -43,6 +62,15 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 /// The time to connect.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The time a whole call through a Tor proxy may take (O5: at least 300
+/// seconds per request).
+const TOR_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// The time to set up a connection through a Tor proxy, the SOCKS
+/// handshake and the circuit included (O5: at least 120 seconds, Tor's
+/// own `SocksTimeout` default).
+const TOR_CONNECT_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// A response: its status, its `Date` field (printable ASCII only, at
 /// most 64 characters), and its body, within the cap.
 #[derive(Debug)]
@@ -52,10 +80,33 @@ pub(crate) struct Reply {
     pub(crate) body: Vec<u8>,
 }
 
-/// The client for one command run.
+/// How the requests of one run leave this computer.
+#[derive(Debug)]
+pub(crate) enum Route {
+    /// Straight to the drop, `https` only. With `plain_loopback`, the
+    /// test-only switch is on.
+    Direct { plain_loopback: bool },
+    /// Every request through the Tor proxy at `proxy`, with the run's
+    /// SOCKS username and password.
+    Tor {
+        proxy: SocketAddr,
+        credentials: Credentials,
+    },
+}
+
+/// The client for one command run: one operation of spec/carriers/onion.md.
 pub(crate) struct Client {
     agent: ureq::Agent,
+    /// `None` when direct; else the proxy's address, for messages.
+    proxy: Option<SocketAddr>,
     plain_loopback: bool,
+    /// Set by the SOCKS connector when a proxy selected "no
+    /// authentication"; `warned` says the warning was printed.
+    no_auth: Arc<AtomicBool>,
+    warned: Cell<bool>,
+    /// Lookups handed to the system resolver, read by the tests.
+    #[cfg_attr(not(test), allow(dead_code))]
+    lookups: Arc<AtomicUsize>,
 }
 
 /// The host of an absolute URL, without the port, IPv6 brackets kept.
@@ -80,32 +131,194 @@ pub(crate) fn is_loopback(host: &str) -> bool {
     host.parse::<Ipv4Addr>().is_ok_and(|a| a.is_loopback())
 }
 
+/// Whether `host` is an onion name: it ends in `.onion`, in any case,
+/// with or without a final dot (RFC 7686).
+pub(crate) fn is_onion(host: &str) -> bool {
+    let host = host.strip_suffix('.').unwrap_or(host);
+    host.len() > 6
+        && host
+            .get(host.len() - 6..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(".onion"))
+}
+
+/// Why a `--tor-proxy` value is refused.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ProxyError {
+    /// `socks5://`: the client would resolve names itself.
+    Socks5,
+    /// Not `socks5h://HOST:PORT`.
+    Form,
+    /// HOST is not a loopback IP address or `localhost`.
+    NotLoopback,
+}
+
+/// Reads `socks5h://HOST:PORT` (spec/carriers/onion.md, O2 and O8). HOST
+/// is a loopback IP address (`127.0.0.1`, `[::1]`) or `localhost`, which
+/// is taken as 127.0.0.1 without asking any resolver. PORT is 1 to 65535.
+/// A final `/` is allowed; user information, a path or a query is not.
+pub(crate) fn parse_proxy(text: &str) -> Result<SocketAddr, ProxyError> {
+    let lower = text.to_ascii_lowercase();
+    let rest = match lower.split_once("://") {
+        Some(("socks5h", _)) => text.get("socks5h://".len()..).unwrap_or(""),
+        Some(("socks5", _)) => return Err(ProxyError::Socks5),
+        _ => return Err(ProxyError::Form),
+    };
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    let (host, port) = rest.rsplit_once(':').ok_or(ProxyError::Form)?;
+    if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ProxyError::Form);
+    }
+    let port: u16 = port
+        .parse()
+        .ok()
+        .filter(|p| *p != 0)
+        .ok_or(ProxyError::Form)?;
+    if host.is_empty() || host.contains(['@', '/', '?', '#']) {
+        return Err(ProxyError::Form);
+    }
+    if host.eq_ignore_ascii_case("localhost") {
+        return Ok(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)));
+    }
+    if host.contains(['[', ']', ':']) {
+        let v6 = host
+            .strip_prefix('[')
+            .and_then(|h| h.strip_suffix(']'))
+            .ok_or(ProxyError::Form)?;
+        let ip: Ipv6Addr = v6.parse().map_err(|_| ProxyError::Form)?;
+        return if ip.is_loopback() {
+            Ok(SocketAddr::V6(SocketAddrV6::new(ip, port, 0, 0)))
+        } else {
+            Err(ProxyError::NotLoopback)
+        };
+    }
+    match host.parse::<Ipv4Addr>() {
+        Ok(ip) if ip.is_loopback() => Ok(SocketAddr::V4(SocketAddrV4::new(ip, port))),
+        _ => Err(ProxyError::NotLoopback),
+    }
+}
+
+/// The agent's resolver. Through a Tor proxy it resolves nothing: the
+/// proxy gets every host as a name, and the SOCKS connector ignores the
+/// (empty) addresses. Direct, it refuses an onion name and hands every
+/// other host to the system resolver, counting the lookups.
+#[derive(Debug)]
+struct GuardResolver {
+    tor: bool,
+    lookups: Arc<AtomicUsize>,
+}
+
+impl Resolver for GuardResolver {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        if self.tor {
+            return Ok(self.empty());
+        }
+        if uri.host().is_none_or(is_onion) {
+            return Err(ureq::Error::HostNotFound);
+        }
+        self.lookups.fetch_add(1, Ordering::Relaxed);
+        DefaultResolver::default().resolve(uri, config, timeout)
+    }
+}
+
 impl Client {
-    /// A client. With `plain_loopback`, the test-only switch is on.
-    pub(crate) fn new(plain_loopback: bool) -> Self {
+    /// A client for one run.
+    pub(crate) fn new(route: Route) -> Self {
+        let (plain_loopback, tor) = match &route {
+            Route::Direct { plain_loopback } => (*plain_loopback, false),
+            Route::Tor { .. } => (false, true),
+        };
+        let (timeout, connect_timeout) = if tor {
+            (TOR_TIMEOUT, TOR_CONNECT_TIMEOUT)
+        } else {
+            (TIMEOUT, CONNECT_TIMEOUT)
+        };
         let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
-            .https_only(!plain_loopback)
+            // Through Tor, plain http is for onion hosts, which
+            // `transport_url` checks before every request.
+            .https_only(!plain_loopback && !tor)
             .max_redirects(0)
             .max_redirects_will_error(false)
             .proxy(None)
             .user_agent("")
             .accept("")
             .accept_encoding("")
-            .timeout_global(Some(TIMEOUT))
-            .timeout_connect(Some(CONNECT_TIMEOUT))
+            .timeout_global(Some(timeout))
+            .timeout_connect(Some(connect_timeout))
             .build();
+        let lookups = Arc::new(AtomicUsize::new(0));
+        let resolver = GuardResolver {
+            tor,
+            lookups: Arc::clone(&lookups),
+        };
+        let no_auth = Arc::new(AtomicBool::new(false));
+        let (agent, proxy) = match route {
+            Route::Direct { .. } => (
+                ureq::Agent::with_parts(config, DefaultConnector::new(), resolver),
+                None,
+            ),
+            Route::Tor { proxy, credentials } => {
+                let connector = ()
+                    .chain(SocksConnector {
+                        proxy,
+                        credentials,
+                        no_auth: Arc::clone(&no_auth),
+                        connect_timeout,
+                    })
+                    .chain(RustlsConnector::default());
+                (
+                    ureq::Agent::with_parts(config, connector, resolver),
+                    Some(proxy),
+                )
+            }
+        };
         Self {
-            agent: ureq::Agent::new_with_config(config),
+            agent,
+            proxy,
             plain_loopback,
+            no_auth,
+            warned: Cell::new(false),
+            lookups,
         }
     }
 
-    /// The URL the request is sent to: `https` as given, or, with the
-    /// test-only switch, `http` for a loopback host. Plain `http` is never
-    /// sent otherwise (decision 26; onion addresses need Tor, which this
-    /// build does not have).
+    /// Whether requests go through a Tor proxy.
+    pub(crate) fn through_tor(&self) -> bool {
+        self.proxy.is_some()
+    }
+
+    /// The number of lookups handed to the system resolver so far.
+    /// The number of lookups handed to the system resolver so far.
+    #[cfg(test)]
+    fn system_lookups(&self) -> usize {
+        self.lookups.load(Ordering::Relaxed)
+    }
+
+    /// The URL the request is sent to. Direct: `https` as given, or, with
+    /// the test-only switch, `http` for a loopback host; an onion host is
+    /// refused (O2). Through Tor: `https` as given, and plain `http` for
+    /// an onion host only (H15, decision 26).
     fn transport_url(&self, url: &str) -> Result<String, CliError> {
+        let onion = host(url).is_some_and(is_onion);
+        if self.proxy.is_some() {
+            return if url.starts_with("https://") || (url.starts_with("http://") && onion) {
+                Ok(url.to_owned())
+            } else {
+                Err(CliError::failure(format!(
+                    "refusing to send to {url}: only https is used, and plain http only for an onion address"
+                )))
+            };
+        }
+        if onion {
+            return Err(CliError::failure(format!(
+                "{url} is an onion address, reachable only through Tor: pass --tor-proxy socks5h://HOST:PORT with the SOCKS port of a Tor you run; nothing was sent"
+            )));
+        }
         let Some(rest) = url.strip_prefix("https://") else {
             return Err(CliError::failure(format!(
                 "refusing to send to {url}: only https is used"
@@ -123,6 +336,17 @@ impl Client {
         }
     }
 
+    /// Prints, once per run, that the proxy gave no stream isolation (O3).
+    fn warn_no_auth(&self, io: &mut Io<'_>) -> Result<(), CliError> {
+        if self.no_auth.load(Ordering::Relaxed) && !self.warned.replace(true) {
+            note(
+                io,
+                "warning: the Tor proxy accepts only no authentication, so this run's connections may share a Tor circuit with other traffic (no stream isolation)",
+            )?;
+        }
+        Ok(())
+    }
+
     /// Sends `request` and reads the response. A 2xx body is read up to
     /// `success_max` bytes (more is an error); any other body up to
     /// [`ERROR_MAX`] bytes, and dropped if it is longer.
@@ -130,9 +354,14 @@ impl Client {
         &self,
         request: &ClientRequest,
         success_max: u64,
+        io: &mut Io<'_>,
     ) -> Result<Reply, CliError> {
         let url = self.transport_url(&request.url)?;
         let shown = origin(&request.url).unwrap_or("the drop").to_owned();
+        let through = match self.proxy {
+            Some(proxy) => format!(" through the Tor proxy at {proxy}"),
+            None => String::new(),
+        };
         let mut builder = ureq::http::Request::builder()
             .method(request.method.as_str())
             .uri(url.as_str());
@@ -142,10 +371,11 @@ impl Client {
         let http_request = builder
             .body(request.body.clone())
             .map_err(|e| CliError::failure(format!("cannot build the request to {shown}: {e}")))?;
-        let response = self
-            .agent
-            .run(http_request)
-            .map_err(|e| CliError::failure(format!("cannot reach {shown}: {e}")))?;
+        let result = self.agent.run(http_request);
+        self.warn_no_auth(io)?;
+        let response = result.map_err(|e| {
+            CliError::failure(format!("cannot reach {shown}{through}: {}", describe(&e)))
+        })?;
         let status = response.status().as_u16();
         let date = response
             .headers()
@@ -168,9 +398,27 @@ impl Client {
     }
 }
 
+/// A ureq error as one clause; a SOCKS failure without ureq's prefix.
+fn describe(e: &ureq::Error) -> String {
+    if let ureq::Error::Other(inner) = e
+        && let Some(socks) = inner.downcast_ref::<SocksError>()
+    {
+        return socks.to_string();
+    }
+    e.to_string()
+}
+
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::Mutex;
+
+    fn direct(plain_loopback: bool) -> Client {
+        Client::new(Route::Direct { plain_loopback })
+    }
 
     #[test]
     fn hosts_and_loopback() {
@@ -192,21 +440,226 @@ mod tests {
     }
 
     #[test]
+    fn onion_names() {
+        for yes in ["abc.onion", "ABC.ONION", "abc.onion.", "a.b.onion"] {
+            assert!(is_onion(yes), "{yes}");
+        }
+        for no in ["onion", ".onion", "abc.onion.example", "abconion", ""] {
+            assert!(!is_onion(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn proxies() {
+        let v4 = |a: [u8; 4], p| SocketAddr::from((a, p));
+        assert_eq!(
+            parse_proxy("socks5h://127.0.0.1:9050"),
+            Ok(v4([127, 0, 0, 1], 9050))
+        );
+        assert_eq!(
+            parse_proxy("socks5h://127.0.0.1:9050/"),
+            Ok(v4([127, 0, 0, 1], 9050))
+        );
+        assert_eq!(
+            parse_proxy("SOCKS5H://127.1.2.3:1"),
+            Ok(v4([127, 1, 2, 3], 1))
+        );
+        assert_eq!(
+            parse_proxy("socks5h://localhost:9150"),
+            Ok(v4([127, 0, 0, 1], 9150))
+        );
+        assert_eq!(
+            parse_proxy("socks5h://[::1]:9050"),
+            Ok(SocketAddr::from((Ipv6Addr::LOCALHOST, 9050)))
+        );
+        assert_eq!(
+            parse_proxy("socks5://127.0.0.1:9050"),
+            Err(ProxyError::Socks5)
+        );
+        for form in [
+            "127.0.0.1:9050",
+            "socks4a://127.0.0.1:9050",
+            "http://127.0.0.1:9050",
+            "socks5h://127.0.0.1",
+            "socks5h://127.0.0.1:",
+            "socks5h://127.0.0.1:0",
+            "socks5h://127.0.0.1:65536",
+            "socks5h://127.0.0.1:+1",
+            "socks5h://a:b@127.0.0.1:9050",
+            "socks5h://127.0.0.1:9050/x",
+            "socks5h://:9050",
+            "socks5h://[::1:9050",
+        ] {
+            assert_eq!(parse_proxy(form), Err(ProxyError::Form), "{form}");
+        }
+        for remote in [
+            "socks5h://10.0.0.1:9050",
+            "socks5h://0.0.0.0:9050",
+            "socks5h://tor.example.com:9050",
+            "socks5h://localhost.example:9050",
+            "socks5h://[::2]:9050",
+        ] {
+            assert_eq!(
+                parse_proxy(remote),
+                Err(ProxyError::NotLoopback),
+                "{remote}"
+            );
+        }
+    }
+
+    #[test]
     fn transport_urls() -> Result<(), CliError> {
-        let strict = Client::new(false);
+        let strict = direct(false);
         assert_eq!(
             strict.transport_url("https://127.0.0.1:1/v1/messages")?,
             "https://127.0.0.1:1/v1/messages"
         );
         assert!(strict.transport_url("http://127.0.0.1:1/v1").is_err());
         assert!(strict.transport_url("http://abc.onion/v1").is_err());
-        let test = Client::new(true);
+        assert!(strict.transport_url("https://abc.onion/v1").is_err());
+        let test = direct(true);
         assert_eq!(
             test.transport_url("https://127.0.0.1:1/v1/messages")?,
             "http://127.0.0.1:1/v1/messages"
         );
         assert!(test.transport_url("https://drop.example.com/v1").is_err());
         assert!(test.transport_url("http://127.0.0.1:1/v1").is_err());
+        assert!(test.transport_url("https://abc.onion/v1").is_err());
+        let tor = Client::new(Route::Tor {
+            proxy: SocketAddr::from(([127, 0, 0, 1], 9)),
+            credentials: Credentials::fresh()?,
+        });
+        assert!(tor.through_tor());
+        assert_eq!(
+            tor.transport_url("http://abc.onion/v1")?,
+            "http://abc.onion/v1"
+        );
+        assert_eq!(
+            tor.transport_url("https://abc.onion/v1")?,
+            "https://abc.onion/v1"
+        );
+        assert_eq!(
+            tor.transport_url("https://drop.example.com/v1")?,
+            "https://drop.example.com/v1"
+        );
+        assert!(tor.transport_url("http://drop.example.com/v1").is_err());
+        assert!(tor.transport_url("http://127.0.0.1:1/v1").is_err());
+        Ok(())
+    }
+
+    /// One CONNECT a fake proxy took: address type, host, port, username,
+    /// password.
+    type Seen = (u8, String, u16, String, String);
+
+    /// A one-connection SOCKS5 proxy on 127.0.0.1 that takes username and
+    /// password, records the CONNECT, and answers the HTTP request itself.
+    fn fake_proxy() -> (SocketAddr, Arc<Mutex<Vec<Seen>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&seen);
+        std::thread::spawn(move || {
+            let Ok((mut s, _)) = listener.accept() else {
+                return;
+            };
+            let mut b = [0u8; 512];
+            s.read_exact(&mut b[..4]).unwrap();
+            s.write_all(&[5, 2]).unwrap();
+            s.read_exact(&mut b[..2]).unwrap();
+            let ulen = usize::from(b[1]);
+            s.read_exact(&mut b[..ulen + 1]).unwrap();
+            let user = String::from_utf8(b[..ulen].to_vec()).unwrap();
+            let plen = usize::from(b[ulen]);
+            s.read_exact(&mut b[..plen]).unwrap();
+            let pass = String::from_utf8(b[..plen].to_vec()).unwrap();
+            s.write_all(&[1, 0]).unwrap();
+            s.read_exact(&mut b[..5]).unwrap();
+            let (atyp, len) = (b[3], usize::from(b[4]));
+            s.read_exact(&mut b[..len + 2]).unwrap();
+            let host = String::from_utf8(b[..len].to_vec()).unwrap();
+            let port = u16::from_be_bytes([b[len], b[len + 1]]);
+            record.lock().unwrap().push((atyp, host, port, user, pass));
+            s.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).unwrap();
+            let _ = s.read(&mut b);
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nOnion-Location: http://other.onion/\r\nConnection: close\r\n\r\nok")
+                .unwrap();
+        });
+        (addr, seen)
+    }
+
+    fn get(url: &str) -> ClientRequest {
+        ClientRequest {
+            method: "GET".into(),
+            url: url.into(),
+            headers: Vec::new(),
+            body: Vec::new(),
+        }
+    }
+
+    fn with_io<T>(f: impl FnOnce(&mut Io<'_>) -> T) -> (T, String) {
+        let mut stdin: &[u8] = &[];
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let out = f(&mut Io {
+            stdin: &mut stdin,
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+        });
+        (out, String::from_utf8(stderr).unwrap())
+    }
+
+    #[test]
+    fn onion_name_never_reaches_the_system_resolver() -> Result<(), CliError> {
+        // Through the proxy: the name goes to it, unresolved, as ATYP 3.
+        let (proxy, seen) = fake_proxy();
+        let credentials = Credentials::fresh()?;
+        let tor = Client::new(Route::Tor {
+            proxy,
+            credentials: credentials.clone(),
+        });
+        let (reply, stderr) = with_io(|io| tor.send(&get("http://exampleabcxyz.onion/x"), 16, io));
+        let reply = reply?;
+        assert_eq!((reply.status, reply.body.as_slice()), (200, &b"ok"[..]));
+        assert_eq!(stderr, "", "no warning when the proxy takes the pair");
+        assert_eq!(tor.system_lookups(), 0);
+        assert_eq!(
+            seen.lock().unwrap().as_slice(),
+            &[(
+                3,
+                "exampleabcxyz.onion".to_owned(),
+                80,
+                credentials.username,
+                credentials.password
+            )]
+        );
+
+        // Direct: refused before any connection or lookup.
+        for plain_loopback in [false, true] {
+            let client = direct(plain_loopback);
+            for url in [
+                "http://exampleabcxyz.onion/x",
+                "https://exampleabcxyz.onion/x",
+            ] {
+                let (result, _) = with_io(|io| client.send(&get(url), 16, io));
+                let err = result.err().unwrap();
+                assert!(err.message().contains("pass --tor-proxy"), "{err}");
+            }
+            assert_eq!(client.system_lookups(), 0);
+        }
+        // Even asked directly, the resolver refuses an onion name.
+        let lookups = Arc::new(AtomicUsize::new(0));
+        let resolver = GuardResolver {
+            tor: false,
+            lookups: Arc::clone(&lookups),
+        };
+        let uri: Uri = "http://exampleabcxyz.onion/".parse().unwrap();
+        let config = Config::default();
+        assert!(
+            resolver
+                .resolve(&uri, &config, NextTimeout::default())
+                .is_err()
+        );
+        assert_eq!(lookups.load(Ordering::Relaxed), 0);
         Ok(())
     }
 }

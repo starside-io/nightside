@@ -7,6 +7,7 @@
 //! are named `part-<n>` by part number; the sender's `name` is shown in the
 //! printed manifest and is never used as a path.
 
+use std::borrow::Cow;
 use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
@@ -26,8 +27,10 @@ const CMD: &str = "open";
 pub(crate) const HELP: &str = "\
 Usage: nightside open ENVELOPE --out-dir DIR [--key KEYFILE]
 
-Open ENVELOPE ('-' for standard input) with every device key in the key
-file, verify every part, print the manifest in the 'inspect' format, and
+Open ENVELOPE ('-' for standard input), a binary envelope or an armor text
+block as 'seal --armor' writes (told apart by the first byte; text around
+the block is ignored), with every device key in the key file, verify every
+part, print the manifest in the 'inspect' format, and
 write part n to DIR/part-n (mode 0600). The sender's file names are shown
 in the manifest only and are never used as paths. Nothing is written unless
 the whole message verifies, and no existing file is overwritten.
@@ -47,7 +50,8 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
     let envelope_path = args::one_positional(CMD, &parsed, "ENVELOPE")?;
     let out_dir = PathBuf::from(parsed.required("out-dir", CMD)?);
     let keys = KeyFile::load(&key_path(parsed.value("key"))?)?;
-    let envelope = read_input(envelope_path, io)?;
+    let file = read_input(envelope_path, io)?;
+    let envelope = read_envelope_file(&file)?;
 
     let opened = open_message(&envelope, &keys)
         .map_err(|e| CliError::failure(format!("cannot open the envelope: {e}")))?;
@@ -56,6 +60,14 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
     text.push('\n');
     text.push_str(&opened.manifest);
     write_out(io, text.as_bytes())
+}
+
+/// The envelope of a `.nightside` file: its bytes when binary, or the
+/// envelope of its armor block (spec/armor.md, A5). No drop limit applies
+/// to a local file, so the compact cap is the largest there is.
+pub(crate) fn read_envelope_file(file: &[u8]) -> Result<Cow<'_, [u8]>, CliError> {
+    nightside_armor::read_nightside_file(file, u64::MAX)
+        .map_err(|e| CliError::failure(format!("cannot read the envelope: {e}")))
 }
 
 /// A message opened and verified in memory, shared with `inbox`.

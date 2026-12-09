@@ -26,6 +26,10 @@ use nightside_drop::log::Log;
 use nightside_drop::time::Clock;
 use nightside_drop::{Options, prepare, run_server};
 
+#[path = "support/fake_tor.rs"]
+mod fake_tor;
+use fake_tor::{FakeTor, Mode};
+
 const BIN: &str = env!("CARGO_BIN_EXE_nightside");
 const SWITCH: &str = "--insecure-plain-http-loopback";
 
@@ -363,9 +367,8 @@ fn send_list_receive_ack() {
             .contains("warning: --insecure-plain-http-loopback is for tests only")
     );
     assert!(
-        out.stderr.contains(
-            "skipping onion address http://exampleabcxyz.onion/v1: this build has no Tor"
-        )
+        out.stderr
+            .contains("skipping onion address http://exampleabcxyz.onion/v1: no --tor-proxy given")
     );
     assert!(out.stderr.contains(&format!(
         "sending to {base}, the descriptor's first http carrier address"
@@ -872,60 +875,101 @@ fn failed_open_is_reported_and_kept_unless_asked() {
     drop(server);
 }
 
+/// A signed descriptor for `key` with only the given carriers.
+fn descriptor_with(dir: &Scratch, log: &mut Vec<u8>, key: &str, out: &str, carriers: &[&str]) {
+    let out = dir.s(out);
+    let mut args = vec!["descriptor", "--key", key, "--out", &out];
+    for carrier in carriers {
+        args.extend(["--carrier", carrier]);
+    }
+    args.extend([
+        "--limit-compact",
+        "262144",
+        "--limit-message",
+        "1000000",
+        "--accept",
+        "tip/v1",
+        "--profile",
+        "tip",
+    ]);
+    run(dir, log, &args).ok();
+}
+
+const ONION: &str = "http://exampleabcxyz.onion/v1";
+
 #[test]
-fn onion_only_and_plain_http_are_refused() {
+fn onion_without_a_proxy_sends_nothing() {
     let dir = Scratch::new("onion");
     let mut log = Vec::new();
     let key = init(&dir, &mut log, "keys");
-    run(
+    let listener = bind();
+    let port = listener.local_addr().unwrap().port();
+    descriptor(&dir, &mut log, &key, "both.cbor", port, "262144");
+    let server = DropServer::start(listener, &dir.0.join("both.cbor"), dir.0.join("store"));
+    descriptor_with(
         &dir,
         &mut log,
-        &[
-            "descriptor",
-            "--key",
-            &key,
-            "--out",
-            &dir.s("d.cbor"),
-            "--carrier",
-            "onion=http://exampleabcxyz.onion/v1",
-            "--limit-compact",
-            "262144",
-            "--limit-message",
-            "1000000",
-            "--accept",
-            "tip/v1",
-            "--profile",
-            "tip",
-        ],
-    )
-    .ok();
+        &key,
+        "onion.cbor",
+        &["onion=http://exampleabcxyz.onion/v1"],
+    );
     fs::write(dir.0.join("m.txt"), b"hello").unwrap();
+
+    // An onion --to or --at: refused before any request.
     let out = run(
         &dir,
         &mut log,
-        &["send", "--to", &dir.s("d.cbor"), "--message", "m.txt"],
+        &["send", "--to", ONION, "--message", "m.txt"],
     )
     .failed();
     assert_eq!(
         out.last_error(),
-        "nightside: the descriptor has no https address of an http carrier, and this build cannot reach onion addresses"
+        "nightside: --to http://exampleabcxyz.onion/v1 is an onion address, reachable only through Tor: pass --tor-proxy socks5h://HOST:PORT with the SOCKS port of a Tor you run; nothing was sent"
     );
+    let out = run(
+        &dir,
+        &mut log,
+        &["inbox", "--at", ONION, "--key", &key, "--list"],
+    )
+    .failed();
+    assert!(
+        out.last_error()
+            .contains("pass --tor-proxy socks5h://HOST:PORT")
+    );
+
+    // A descriptor with only onion addresses (O4, 3).
+    let out = run(
+        &dir,
+        &mut log,
+        &["send", "--to", &dir.s("onion.cbor"), "--message", "m.txt"],
+    )
+    .failed();
+    assert_eq!(
+        out.last_error(),
+        "nightside: the descriptor lists only onion addresses, reachable only through Tor: pass --tor-proxy socks5h://HOST:PORT with the SOCKS port of a Tor you run; nothing was sent"
+    );
+    assert!(out.stderr.contains(
+        "nightside: skipping onion address http://exampleabcxyz.onion/v1: no --tor-proxy given\n"
+    ));
+
+    // --via onion without a proxy is a usage error.
     let out = run(
         &dir,
         &mut log,
         &[
             "send",
             "--to",
-            "http://exampleabcxyz.onion/v1",
+            &dir.s("both.cbor"),
+            "--via",
+            "onion",
             "--message",
             "m.txt",
         ],
-    )
-    .failed();
-    assert!(
-        out.last_error()
-            .contains("onion address, and this build has no Tor")
     );
+    assert_eq!(out.code, 2, "{}", out.stderr);
+    assert!(out.stderr.contains("--via onion needs --tor-proxy"));
+
+    // Plain http to a clearnet host stays a usage error.
     let out = run(
         &dir,
         &mut log,
@@ -938,6 +982,389 @@ fn onion_only_and_plain_http_are_refused() {
         ],
     );
     assert_eq!(out.code, 2);
+    assert!(server.log_lines().is_empty(), "the drop got nothing");
+}
+
+#[test]
+fn send_and_inbox_through_tor() {
+    let dir = Scratch::new("tor");
+    let mut log = Vec::new();
+    let key = init(&dir, &mut log, "keys");
+    let listener = bind();
+    let port = listener.local_addr().unwrap().port();
+    descriptor(&dir, &mut log, &key, "d.cbor", port, "262144");
+    let server = DropServer::start(listener, &dir.0.join("d.cbor"), dir.0.join("store"));
+    let tor = FakeTor::start(Mode::Forward(port));
+    let proxy = tor.arg();
+    fs::write(dir.0.join("m.txt"), b"over tor").unwrap();
+
+    // An onion --to: the descriptor fetch and the post both go through
+    // the proxy, with the name unresolved, under one pair.
+    let out = run(
+        &dir,
+        &mut log,
+        &[
+            "send",
+            "--to",
+            ONION,
+            "--tor-proxy",
+            &proxy,
+            "--message",
+            "m.txt",
+        ],
+    )
+    .ok();
+    assert_eq!(out.stdout.trim().len(), 52);
+    assert!(out.stderr.contains(&format!(
+        "nightside: every request of this run goes through the Tor proxy at 127.0.0.1:{}\n",
+        tor.port
+    )));
+    assert!(out.stderr.contains(
+        "nightside: sending to http://exampleabcxyz.onion/v1, the descriptor's first onion address, through the Tor proxy\n"
+    ));
+    assert!(!out.stderr.contains("warning"), "{}", out.stderr);
+    let first = tor.seen();
+    assert_eq!(first.len(), 2, "{first:?}");
+    for c in &first {
+        assert_eq!(c.methods, [0, 2], "both methods offered");
+        assert_eq!(
+            (c.atyp, c.host.as_str(), c.port),
+            (3, "exampleabcxyz.onion", 80)
+        );
+        for text in [c.user.as_deref().unwrap(), c.pass.as_deref().unwrap()] {
+            assert_eq!(text.len(), 32);
+            assert!(text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+        }
+    }
+    assert_eq!(first[0].user, first[1].user, "one pair per operation");
+    assert_eq!(first[0].pass, first[1].pass);
+    assert_ne!(first[0].user, first[0].pass);
+
+    // A second message: a new pair. The descriptor from a file, with a
+    // proxy and no --via: onion first (O4, 2), so one post only.
+    run(
+        &dir,
+        &mut log,
+        &[
+            "send",
+            "--to",
+            &dir.s("d.cbor"),
+            "--tor-proxy",
+            &proxy,
+            "--message",
+            "m.txt",
+        ],
+    )
+    .ok();
+    let second = &tor.seen()[2..];
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].host, "exampleabcxyz.onion");
+    assert_ne!(second[0].user, first[0].user, "a new pair per message");
+    assert_ne!(second[0].pass, first[0].pass);
+
+    // The owner's run: descriptor, list, fetch twice, ack, all through the
+    // proxy under its own pair.
+    let out = run(
+        &dir,
+        &mut log,
+        &[
+            "inbox",
+            "--at",
+            ONION,
+            "--key",
+            &key,
+            "--out-dir",
+            &dir.s("got"),
+            "--tor-proxy",
+            &proxy,
+        ],
+    )
+    .ok();
+    assert!(
+        out.stderr.contains("acknowledged 2 message(s)"),
+        "{}",
+        out.stderr
+    );
+    let owner = &tor.seen()[3..];
+    assert_eq!(owner.len(), 5, "{owner:?}");
+    assert!(
+        owner
+            .iter()
+            .all(|c| c.user == owner[0].user && c.pass == owner[0].pass)
+    );
+    assert!(
+        owner
+            .iter()
+            .all(|c| c.atyp == 3 && c.host == "exampleabcxyz.onion")
+    );
+    assert_ne!(owner[0].user, first[0].user);
+    assert_ne!(owner[0].user, second[0].user);
+    let mut parts = 0;
+    for entry in fs::read_dir(dir.0.join("got")).unwrap() {
+        let part = entry.unwrap().path().join("part-1");
+        assert_eq!(fs::read(part).unwrap(), b"over tor");
+        parts += 1;
+    }
+    assert_eq!(parts, 2);
+
+    // Every request the drop got came through the proxy: none around it.
+    assert_eq!(server.log_lines().len(), tor.seen().len());
+}
+
+#[test]
+fn proxy_without_isolation_warns_once() {
+    let dir = Scratch::new("noauth");
+    let mut log = Vec::new();
+    let key = init(&dir, &mut log, "keys");
+    let listener = bind();
+    let port = listener.local_addr().unwrap().port();
+    descriptor(&dir, &mut log, &key, "d.cbor", port, "262144");
+    let _server = DropServer::start(listener, &dir.0.join("d.cbor"), dir.0.join("store"));
+    let tor = FakeTor::start(Mode::NoAuthOnly(port));
+    fs::write(dir.0.join("m.txt"), b"hello").unwrap();
+    let out = run(
+        &dir,
+        &mut log,
+        &[
+            "send",
+            "--to",
+            ONION,
+            "--tor-proxy",
+            &tor.arg(),
+            "--message",
+            "m.txt",
+        ],
+    )
+    .ok();
+    assert_eq!(
+        out.stderr
+            .matches("warning: the Tor proxy accepts only no authentication")
+            .count(),
+        1,
+        "{}",
+        out.stderr
+    );
+    let seen = tor.seen();
+    assert_eq!(seen.len(), 2);
+    assert!(seen.iter().all(|c| c.user.is_none() && c.methods == [0, 2]));
+}
+
+#[test]
+fn via_chooses_the_address_and_never_falls_back() {
+    let dir = Scratch::new("via");
+    let mut log = Vec::new();
+    let key = init(&dir, &mut log, "keys");
+    let listener = bind();
+    let port = listener.local_addr().unwrap().port();
+    descriptor(&dir, &mut log, &key, "both.cbor", port, "262144");
+    let server = DropServer::start(listener, &dir.0.join("both.cbor"), dir.0.join("store"));
+    descriptor_with(
+        &dir,
+        &mut log,
+        &key,
+        "http.cbor",
+        &[&format!("http=https://127.0.0.1:{port}/v1")],
+    );
+    fs::write(dir.0.join("m.txt"), b"hello").unwrap();
+
+    // --via onion and no onion address: fails, nothing sent at all.
+    let tor = FakeTor::start(Mode::Forward(port));
+    let out = run(
+        &dir,
+        &mut log,
+        &[
+            "send",
+            "--to",
+            &dir.s("http.cbor"),
+            "--via",
+            "onion",
+            "--tor-proxy",
+            &tor.arg(),
+            "--message",
+            "m.txt",
+        ],
+    )
+    .failed();
+    assert_eq!(
+        out.last_error(),
+        "nightside: the descriptor lists no onion address, and onion was asked for (an onion address or --via onion); nothing was sent, and an http address is never used instead"
+    );
+    assert!(tor.seen().is_empty());
+
+    // --via http with a proxy: the https address, through the proxy, as a
+    // name, with TLS run over the tunnel. A capture stands in for the
+    // drop's TLS front and records the first bytes the client sends.
+    let capture = bind();
+    let capture_port = capture.local_addr().unwrap().port();
+    let first_bytes = Arc::new(Mutex::new(Vec::new()));
+    {
+        let first_bytes = Arc::clone(&first_bytes);
+        std::thread::spawn(move || {
+            if let Ok((mut s, _)) = capture.accept() {
+                let mut buf = [0u8; 5];
+                if s.read_exact(&mut buf).is_ok() {
+                    first_bytes.lock().unwrap().extend_from_slice(&buf);
+                }
+            }
+        });
+    }
+    let tls_tor = FakeTor::start(Mode::Forward(capture_port));
+    let out = run(
+        &dir,
+        &mut log,
+        &[
+            "send",
+            "--to",
+            &dir.s("both.cbor"),
+            "--via",
+            "http",
+            "--tor-proxy",
+            &tls_tor.arg(),
+            "--message",
+            "m.txt",
+        ],
+    )
+    .failed();
+    assert!(out.stderr.contains(&format!(
+        "sending to https://127.0.0.1:{port}/v1, the descriptor's first http carrier address, through the Tor proxy"
+    )), "{}", out.stderr);
+    let seen = tls_tor.seen();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(
+        (seen[0].atyp, seen[0].host.as_str(), seen[0].port),
+        (3, "127.0.0.1", port)
+    );
+    std::thread::sleep(Duration::from_millis(100));
+    let first = first_bytes.lock().unwrap().clone();
+    assert_eq!(
+        first.first(),
+        Some(&0x16),
+        "a TLS handshake record: {first:?}"
+    );
+
+    // --via http contradicts an onion --to.
+    let out = run(
+        &dir,
+        &mut log,
+        &[
+            "send",
+            "--to",
+            ONION,
+            "--via",
+            "http",
+            "--tor-proxy",
+            &tor.arg(),
+            "--message",
+            "m.txt",
+        ],
+    );
+    assert_eq!(out.code, 2, "{}", out.stderr);
+
+    // A proxy that cannot connect: a clear error, and the http address
+    // of the same descriptor is not tried.
+    let refusing = FakeTor::start(Mode::Reply(0x05));
+    let out = run(
+        &dir,
+        &mut log,
+        &[
+            "send",
+            "--to",
+            &dir.s("both.cbor"),
+            "--tor-proxy",
+            &refusing.arg(),
+            "--message",
+            "m.txt",
+        ],
+    )
+    .failed();
+    assert!(
+        out.last_error().ends_with(&format!(
+            "through the Tor proxy at 127.0.0.1:{}: the Tor proxy could not connect: connection refused (SOCKS reply X'05')",
+            refusing.port
+        )),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(refusing.seen().len(), 1);
+
+    // No proxy listening: a clear error, nothing sent around it.
+    let gone = bind();
+    let gone_port = gone.local_addr().unwrap().port();
+    drop(gone);
+    let out = run(
+        &dir,
+        &mut log,
+        &[
+            "send",
+            "--to",
+            &dir.s("both.cbor"),
+            "--tor-proxy",
+            &format!("socks5h://127.0.0.1:{gone_port}"),
+            "--message",
+            "m.txt",
+        ],
+    )
+    .failed();
+    assert!(
+        out.last_error().contains(&format!(
+            "cannot connect to the Tor proxy at 127.0.0.1:{gone_port}"
+        )),
+        "{}",
+        out.stderr
+    );
+    assert!(
+        server.log_lines().is_empty(),
+        "the drop got nothing directly"
+    );
+}
+
+#[test]
+fn tor_proxy_values_are_checked() {
+    let dir = Scratch::new("proxy-args");
+    let mut log = Vec::new();
+    for (value, says) in [
+        ("socks5://127.0.0.1:9050", "use socks5h://, not socks5://"),
+        (
+            "socks5h://10.1.2.3:9050",
+            "the proxy must be on this computer",
+        ),
+        (
+            "socks5h://tor.example.com:9050",
+            "the proxy must be on this computer",
+        ),
+        ("127.0.0.1:9050", "must be socks5h://HOST:PORT"),
+    ] {
+        let out = run(
+            &dir,
+            &mut log,
+            &[
+                "send",
+                "--to",
+                "d.cbor",
+                "--tor-proxy",
+                value,
+                "--message",
+                "m.txt",
+            ],
+        );
+        assert_eq!(out.code, 2, "{value}: {}", out.stderr);
+        assert!(out.stderr.contains(says), "{value}: {}", out.stderr);
+    }
+    let out = run(
+        &dir,
+        &mut log,
+        &[
+            "inbox",
+            "--at",
+            "https://127.0.0.1:1/v1",
+            "--list",
+            "--tor-proxy",
+            "socks5h://127.0.0.1:9050",
+            SWITCH,
+        ],
+    );
+    assert_eq!(out.code, 2, "{}", out.stderr);
+    assert!(out.stderr.contains("exclude each other"));
 }
 
 #[test]

@@ -1,6 +1,6 @@
 # nightside-cli
 
-The `nightside` binary. Every cryptographic step and all CBOR encoding and decoding happen in `nightside-core`, and every HTTP carrier request and response check in `nightside-carriers`; this crate adds file I/O, OS entropy (`getrandom`), argument parsing, the key file, the `inspect` printer and, for `send` and `inbox` only, an HTTP client that moves bytes. Every other command works on local files only.
+The `nightside` binary. Every cryptographic step and all CBOR encoding and decoding happen in `nightside-core`, and every HTTP carrier request and response check in `nightside-carriers`; this crate adds file I/O, OS entropy (`getrandom`), argument parsing, the key file, the `inspect` printer, the armor text form through `nightside-armor` and, for `send` and `inbox` only, an HTTP client that moves bytes, directly or through a Tor the user runs. Every other command works on local files only.
 
 ## Commands
 
@@ -8,8 +8,8 @@ The `nightside` binary. Every cryptographic step and all CBOR encoding and decod
 |---|---|
 | `nightside init [--dir DIR]` | Generates owner keys (Ed25519 and ML-DSA-87) and one device key with a key pair for each launch suite (mlkem1024-p384 and xwing) under a random 8-byte kid. Writes them to a new key file `DIR/key.cbor` (mode 0600, directory 0700) and prints the owner fingerprint and the key file path. |
 | `nightside descriptor --out FILE [--key KEYFILE] ...` | Builds a descriptor from the key file's public keys and the options, signs it, verifies the result and writes it. |
-| `nightside seal --to DESCRIPTOR --out FILE ...` | Verifies the descriptor, then seals a message and files to every recipient with a key for the chosen suite. |
-| `nightside open ENVELOPE --out-dir DIR [--key KEYFILE]` | Opens an envelope with every device key in the key file, prints the manifest and writes part n to `DIR/part-n`. |
+| `nightside seal --to DESCRIPTOR --out FILE ...` | Verifies the descriptor, then seals a message and files to every recipient with a key for the chosen suite. `--armor` writes the envelope as armor text. |
+| `nightside open ENVELOPE --out-dir DIR [--key KEYFILE]` | Opens an envelope, binary or armored, with every device key in the key file, prints the manifest and writes part n to `DIR/part-n`. |
 | `nightside send --to WHERE ...` | Fetches and verifies a drop's descriptor, seals as `seal` does, and posts the envelope to the drop. Prints the envelope id. |
 | `nightside inbox --at WHERE --out-dir DIR [--key KEYFILE]` | Lists, fetches, opens and acknowledges the owner's messages at a drop, writing each as `open` does. `--list` only lists. |
 | `nightside inspect FILE [--as KIND] [--full]` | Prints an object in CBOR diagnostic notation with field names as comments. |
@@ -48,19 +48,28 @@ The descriptor is decoded and its owner signatures verified before anything is s
 - `--message FILE` becomes part 1, of kind `text`, and the manifest `body`. Each `--file PATH` becomes the next part, of kind `file`, with `name` set to the last component of PATH (standard input gives no name). No `media` is set. `size` and `sha256` are computed by the core.
 - `--from TEXT` sets the manifest `from`, the sender details, free text sealed for the owner only. An empty or blank value sets nothing, so the manifest has a `from` only when the sender typed one. The spec sets no length limit, and none is added. `open` and `inbox` show it in the printed manifest (`/ from / 2: "..."`).
 - The descriptor's `limits` are not enforced.
+- `--armor` writes the envelope as one armor text block (spec/armor.md, A2) instead of the binary envelope, to `--out` as usual: `-----BEGIN NIGHTSIDE MESSAGE-----`, the base64 of the envelope in lines of 64 characters, `-----END NIGHTSIDE MESSAGE-----`, each line ending with LF. It is the same envelope, with the same envelope id: paste it into a drop's page, an email or a chat. Every envelope has exactly one such block.
+
+### Armor and the .nightside file
+
+A `.nightside` file holds either form of one envelope, told apart by its first byte (spec/armor.md, A5): a CBOR array head (0x80 to 0x9B) is a binary envelope, anything else is read as armor text. `open` and `inspect` take both. Armor text is read as a text editor, a textarea or an email leaves it: any line ending, a byte order mark, spaces and tabs around lines, any line width, and any text before `BEGIN` or after `END`. Anything else is refused with one line, `not a valid Nightside armor block`, and nothing is written. A local file has no drop limit, so no size cap applies beyond reading the file.
 
 ### open
 
-All parts are opened and verified in memory before any file is written, so a message that fails anywhere leaves no part file. Part files are named `part-<n>` by part number and created with mode 0600. The sender's `name` is shown in the printed manifest only; it is never used as a path. On failure the error is the core's one-line reason, for example `nightside: cannot open the envelope: open failed`.
+ENVELOPE is a binary envelope or an armor block (see above). All parts are opened and verified in memory before any file is written, so a message that fails anywhere leaves no part file. Part files are named `part-<n>` by part number and created with mode 0600. The sender's `name` is shown in the printed manifest only; it is never used as a path. On failure the error is the core's one-line reason, for example `nightside: cannot open the envelope: open failed`.
 
 ### send
 
-`nightside send --to WHERE [--fingerprint FP] [--type T] [--profile P] [--suite S] [--from TEXT] [--message FILE] [--file PATH]... [--out FILE]`
+`nightside send --to WHERE [--fingerprint FP] [--type T] [--profile P] [--suite S] [--from TEXT] [--message FILE] [--file PATH]... [--out FILE] [--tor-proxy socks5h://HOST:PORT] [--via onion|http]`
 
-- WHERE is a carrier address or an origin (`https://drop.example.com/v1`), from whose origin the descriptor is fetched at `/.well-known/nightside` (H2, H5); or a local descriptor file (`-` for standard input). Only `https` URLs are taken; an `http://...onion` URL is refused because this build has no Tor.
+- WHERE is a carrier address or an origin (`https://drop.example.com/v1`, or `http://exampleabcxyz.onion/v1` for an onion address), from whose origin the descriptor is fetched at `/.well-known/nightside` (H2, H5); or a local descriptor file (`-` for standard input). Plain `http` is taken for an onion host only. An onion WHERE needs `--tor-proxy`; without it the command fails before any request.
 - The descriptor's owner signatures are verified, and its fingerprint checked against `--fingerprint` (or printed unchecked, as `seal` does), before any address, key or limit in it is used.
 - Sealing is the `seal` command's own code, with the same options and rules.
-- The envelope goes to the descriptor's first `http` carrier address that is a well-formed `https` address; `onion` addresses are skipped with a note. The address chosen is printed on standard error.
+- The address is chosen as spec/carriers/onion.md, O4, says, and printed on standard error:
+  - an onion WHERE, or `--via onion`: the first address of the descriptor's first `onion` carrier, through Tor. If there is none, nothing is sent: an `http` address is never used instead.
+  - `--tor-proxy` and no `--via`: the first onion address, else the first `http` carrier address, both through Tor.
+  - no `--tor-proxy`: the first `http` carrier address that is a well-formed `https` address; `onion` addresses are skipped with a note, and a descriptor with only onion addresses fails with an error naming `--tor-proxy`.
+  - `--via http`: the first `http` carrier address, through Tor when `--tor-proxy` is given.
 - An envelope over the drop's compact cap (the smaller of `limits.compact` and the carrier's `max`) is refused before anything is sent or saved.
 - `--out FILE` saves the envelope (never overwriting) before it is posted, so a failed post can be retried with the same bytes.
 - Any 2xx answer means committed (H6). Otherwise the error names the status and the error code from the body; response bytes are never printed.
@@ -68,9 +77,9 @@ All parts are opened and verified in memory before any file is written, so a mes
 
 ### inbox
 
-`nightside inbox --at WHERE [--key KEYFILE] --out-dir DIR [--no-ack | --ack-failed]`, or `--list` instead of `--out-dir`.
+`nightside inbox --at WHERE [--key KEYFILE] --out-dir DIR [--no-ack | --ack-failed] [--tor-proxy socks5h://HOST:PORT] [--via onion|http]`, or `--list` instead of `--out-dir`.
 
-- WHERE is as for `send`. The descriptor must verify and its owner key must equal the key file's owner key; otherwise the key file cannot authenticate at that drop and nothing is sent.
+- WHERE, `--tor-proxy`, `--via` and the address choice are as for `send`. The descriptor must verify and its owner key must equal the key file's owner key; otherwise the key file cannot authenticate at that drop and nothing is sent.
 - Every request (inbox pages, fetches, acks) is signed with both owner keys (H7): the time from the system clock, 32 fresh bytes of OS entropy per request.
 - `--list` follows `more` until the drop has no more and prints one line per message: the envelope id, the size in bytes, the commit hour (`2026-12-07T10:00:00Z`).
 - Otherwise each listed message is fetched (its computed id must equal the listed id), opened with the key file's device keys, and written to `DIR/<id>/part-<n>` exactly as `open` does: all parts verified first, `create_new`, mode 0600, sender names never used as paths, the manifest printed in the `inspect` format. Then the messages written are acknowledged, at most 256 ids per request.
@@ -81,14 +90,37 @@ All parts are opened and verified in memory before any file is written, so a mes
 
 ### The HTTP client
 
-- ureq with rustls, the ring provider and the bundled webpki-roots trust anchors. `https` only. TLS is transport only: a descriptor is trusted for its owner signatures, never for TLS.
-- No redirect is followed, no `User-Agent`, `Accept` or `Accept-Encoding` is sent, no cookies are kept, and no proxy is taken from the environment.
-- Timeouts: 30 seconds to connect, 120 seconds per call. Response bodies are capped: 1 MiB for a descriptor, 64 KiB for an inbox page, the compact cap for an envelope, 1 KiB for an error or an empty answer.
+- ureq with rustls, the ring provider and the bundled webpki-roots trust anchors. `https` only, except plain `http` to an onion host through Tor (H15). TLS is transport only: a descriptor is trusted for its owner signatures, never for TLS.
+- No redirect is followed, no `User-Agent`, `Accept` or `Accept-Encoding` is sent, no cookies are kept, and no proxy is taken from the environment. Of the response fields only `Date` is read: `Onion-Location` is ignored (O7), and addresses come from the signed descriptor only.
+- Timeouts: 30 seconds to connect, 120 seconds per call. Through a Tor proxy: 120 seconds to connect (the SOCKS handshake and Tor's circuit included) and 300 seconds per call (O5). Response bodies are capped: 1 MiB for a descriptor, 64 KiB for an inbox page, the compact cap for an envelope, 1 KiB for an error or an empty answer.
 - `--insecure-plain-http-loopback` (test only, on `send` and `inbox`): requests for an `https` address whose host is a loopback address (`127.0.0.0/8`, `[::1]`, `localhost`) go as plain `http`, for a drop without TLS in tests. Any other host is refused, and a warning is printed. The descriptor still says `https`; nothing else changes.
+
+### Sending through Tor
+
+The CLI has no Tor inside it. It reaches onion addresses, and can send all its traffic, through the SOCKS port of a Tor you already run, given with `--tor-proxy socks5h://HOST:PORT` on `send` and `inbox` (spec/carriers/onion.md). Three common setups:
+
+- Tor Browser running on the same computer: it offers a SOCKS port while it is open.
+- The `tor` daemon, installed from your system's packages: its `SocksPort` setting in torrc says where it listens.
+- Tails: it runs Tor for the whole system, with a SOCKS port.
+
+Check the SOCKS port in your Tor's own settings or documentation; the CLI does not guess one and has no default.
+
+```
+nightside send --to http://exampleabcxyz.onion/v1 --fingerprint FP \
+    --tor-proxy socks5h://127.0.0.1:PORT --message note.txt --file report.pdf
+```
+
+- Only `socks5h://` is taken: the host name is always sent to Tor as a name (RFC 1928 address type 3) and Tor resolves it. An onion name never reaches this computer's resolver or DNS (RFC 7686). `socks5://` is refused with an explanation.
+- HOST must be on this computer: `127.0.0.1` (any 127.0.0.0/8 address), `[::1]` or `localhost` (taken as 127.0.0.1 without a lookup). A proxy on another machine would see every destination, and is refused.
+- With `--tor-proxy`, every request of the run goes through Tor, the descriptor fetch included; nothing goes around it, and nothing falls back to the clearnet when Tor fails.
+- Each run (one message sent, or one `inbox` run) offers Tor a fresh SOCKS username and password, each 32 lowercase hex characters of 16 random bytes from OS entropy. Tor keeps streams with different credentials on different circuits by default, so two messages never share a circuit, and an owner's `inbox` run never shares one with a message sent from the same machine. The requests of one run share theirs. If the proxy accepts only "no authentication", the run still works and a warning says its connections may share a circuit.
+- An `https` address through Tor runs TLS over the tunnel, with the certificate checked as for any other address.
+- `--insecure-plain-http-loopback` and `--tor-proxy` exclude each other.
+- The proxy is never taken from environment variables such as `ALL_PROXY`.
 
 ### inspect
 
-Without `--as`, tries `descriptor`, `unsigned-descriptor`, `descriptor-to-sign`, `envelope`, `header`, `manifest`, then `key`, and prints the match as the first line, for example `/ descriptor /`. Field names are comments before their integer keys (`/ v / 1: 1`), and registry values carry their name (`81 / mlkem1024-p384 /`), so the output is still diagnostic notation. Byte strings longer than 32 bytes are shortened to their first 16 bytes, `...` and their length, unless `--full`. For a descriptor the output ends with the owner fingerprint and whether the signatures verify. For a key file only public facts are printed: the fingerprint, kids and suites, never a seed, with or without `--full`.
+An envelope may also be an armor block: `inspect` shows the envelope inside, with `/ envelope, from an armor block /` as the first line. Without `--as`, tries `descriptor`, `unsigned-descriptor`, `descriptor-to-sign`, `envelope`, `header`, `manifest`, then `key`, and prints the match as the first line, for example `/ descriptor /`. Field names are comments before their integer keys (`/ v / 1: 1`), and registry values carry their name (`81 / mlkem1024-p384 /`), so the output is still diagnostic notation. Byte strings longer than 32 bytes are shortened to their first 16 bytes, `...` and their length, unless `--full`. For a descriptor the output ends with the owner fingerprint and whether the signatures verify. For a key file only public facts are printed: the fingerprint, kids and suites, never a seed, with or without `--full`.
 
 ## Key file
 

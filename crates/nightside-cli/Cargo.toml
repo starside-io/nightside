@@ -24,6 +24,9 @@ nightside-core = { workspace = true, features = ["seal", "open", "std"] }
 # The HTTP carrier's requests and response checks (`client`), and the
 # compact cap of a carrier (`drop`, which adds no crate).
 nightside-carriers = { workspace = true, features = ["client", "drop"] }
+# The armor text form of an envelope (spec/armor.md): `seal --armor`, and
+# `open` and `inspect` reading either form of a .nightside file.
+nightside-armor = { workspace = true, default-features = false }
 getrandom.workspace = true
 ureq.workspace = true
 zeroize.workspace = true

@@ -21,11 +21,17 @@ const CMD: &str = "seal";
 pub(crate) const HELP: &str = "\
 Usage: nightside seal --to DESCRIPTOR --out FILE [--fingerprint FP]
          [--type TYPE] [--profile NAME] [--suite NAME] [--from TEXT]
-         [--message FILE] [--file PATH]...
+         [--message FILE] [--file PATH]... [--armor]
 
 Verify the descriptor's owner signatures, then seal the message and files to
 every recipient in it that has a key for the chosen suite, and write the
 envelope to FILE ('-' for standard output). FILE is never overwritten.
+
+With --armor, FILE gets the envelope as an armor text block instead of the
+binary envelope: a -----BEGIN NIGHTSIDE MESSAGE----- line, base64 in lines
+of 64 characters, and an -----END NIGHTSIDE MESSAGE----- line, to paste into
+a drop's page, an email or a chat. Both forms are the same envelope; 'open',
+'inspect' and a drop take either.
 
 The message becomes part 1, of kind text, and the manifest body. Each
 --file becomes the next part, of kind file, named after the file's last path
@@ -48,6 +54,7 @@ Options:
   --message FILE     The message text ('-' for standard input)
   --file PATH        A file to attach ('-' for standard input, unnamed).
                      Repeat for more
+  --armor            Write the envelope as armor text, not binary
 ";
 
 const OPTS: &[Opt] = &[
@@ -60,6 +67,7 @@ const OPTS: &[Opt] = &[
     Opt::value("from"),
     Opt::value("message"),
     Opt::many("file"),
+    Opt::flag("armor"),
 ];
 
 pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
@@ -81,7 +89,19 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
         .map_err(|e| CliError::failure(format!("descriptor rejected: {e}")))?;
     plan.check_fingerprint(&descriptor, io)?;
     let sealed = plan.seal(CMD, &descriptor, io)?;
-    write_output(out, &sealed.envelope, Mode::Public, io)
+    let bytes = output_bytes(sealed.envelope, parsed.flag("armor"))?;
+    write_output(out, &bytes, Mode::Public, io)
+}
+
+/// What `seal` writes: the binary envelope, or its canonical armor block
+/// (spec/armor.md, A2).
+fn output_bytes(envelope: Vec<u8>, armor: bool) -> Result<Vec<u8>, CliError> {
+    if !armor {
+        return Ok(envelope);
+    }
+    nightside_armor::armor(&envelope)
+        .map(String::into_bytes)
+        .map_err(|e| CliError::failure(format!("cannot armor the envelope: {e}")))
 }
 
 /// The sealing options of `seal`, shared with `send`: every value
@@ -346,4 +366,50 @@ fn file_name(cmd: &str, path: &OsStr) -> Result<Option<String>, CliError> {
         .to_str()
         .ok_or_else(|| usage(cmd, format!("--file {shown}: file name is not valid UTF-8")))?;
     Ok(Some(name.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn vectors() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/v1")
+    }
+
+    /// The `"name": "value"` pairs of each object in the `encode` list of
+    /// the armor index, read without a JSON parser.
+    fn encode_vectors() -> Result<Vec<(String, String)>, String> {
+        let index = std::fs::read_to_string(vectors().join("armor/index.json"))
+            .map_err(|e| e.to_string())?;
+        let start = index.find("\"encode\"").ok_or("no encode list")?;
+        let end = index[start..].find(']').ok_or("no end")? + start;
+        let field = |obj: &str, key: &str| -> Option<String> {
+            let at = obj.find(&format!("\"{key}\": \""))? + key.len() + 5;
+            Some(obj[at..].split('"').next()?.to_owned())
+        };
+        Ok(index[start..end]
+            .split('{')
+            .skip(1)
+            .filter_map(|obj| Some((field(obj, "envelope")?, field(obj, "file")?)))
+            .collect())
+    }
+
+    #[test]
+    fn armor_output_matches_every_encode_vector() -> Result<(), String> {
+        let list = encode_vectors()?;
+        assert_eq!(list.len(), 7);
+        for (envelope, file) in list {
+            let bytes = std::fs::read(vectors().join(&envelope)).map_err(|e| e.to_string())?;
+            let expected = std::fs::read(vectors().join(&file)).map_err(|e| e.to_string())?;
+            assert_eq!(
+                output_bytes(bytes.clone(), true).map_err(|e| e.to_string())?,
+                expected,
+                "{file}"
+            );
+            assert_eq!(output_bytes(bytes.clone(), false), Ok(bytes));
+        }
+        assert!(output_bytes(b"not an envelope".to_vec(), true).is_err());
+        Ok(())
+    }
 }

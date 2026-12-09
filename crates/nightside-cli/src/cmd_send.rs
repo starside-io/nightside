@@ -10,8 +10,8 @@ use crate::args::{self, Opt};
 use crate::cmd_seal::SealPlan;
 use crate::error::CliError;
 use crate::files::{Mode, write_output};
-use crate::net::{self, Client};
-use crate::remote::{self, PLAIN_LOOPBACK};
+use crate::net;
+use crate::remote::{self, PLAIN_LOOPBACK, TOR_PROXY, VIA};
 use crate::{Io, write_out};
 
 const CMD: &str = "send";
@@ -20,19 +20,28 @@ pub(crate) const HELP: &str = "\
 Usage: nightside send --to WHERE [--fingerprint FP] [--type TYPE]
          [--profile NAME] [--suite NAME] [--from TEXT] [--message FILE]
          [--file PATH]... [--out FILE]
+         [--tor-proxy socks5h://HOST:PORT] [--via onion|http]
 
 Fetch and verify the owner's descriptor, seal the message and files to it
 exactly as 'seal' does, and post the envelope to the drop. Print the
 envelope id (52 characters) on standard output.
 
 WHERE is a carrier address or an origin, such as
-https://drop.example.com/v1, from whose origin the descriptor is fetched at
-/.well-known/nightside; or a local descriptor file ('-' for standard
-input). Either way the descriptor's owner signatures are verified before
-anything in it is used, and the envelope goes to the descriptor's first
-http carrier address, over https. Onion addresses are skipped: this build
-has no Tor. An envelope over the drop's compact cap is refused before it
-is sent. Any 2xx answer means the drop committed the envelope.
+https://drop.example.com/v1 or http://exampleabcxyz.onion/v1, from whose
+origin the descriptor is fetched at /.well-known/nightside; or a local
+descriptor file ('-' for standard input). Either way the descriptor's owner
+signatures are verified before anything in it is used. An envelope over the
+drop's compact cap is refused before it is sent. Any 2xx answer means the
+drop committed the envelope.
+
+The address the envelope goes to:
+  - an onion WHERE, or --via onion: the descriptor's first onion address,
+    through Tor; if it has none, nothing is sent (never http instead)
+  - --tor-proxy and no --via: its first onion address, else its first http
+    address, both through Tor
+  - no --tor-proxy: its first http address, over https; onion addresses
+    are skipped, and an onion WHERE fails before anything is sent
+  - --via http: its first http address, through Tor if --tor-proxy is given
 
 Options:
   --to WHERE         The drop's address or origin, or a descriptor file
@@ -53,12 +62,27 @@ Options:
   --out FILE         Also save the envelope to FILE before sending it. FILE
                      is never overwritten
 
+Tor:
+  --tor-proxy socks5h://HOST:PORT
+                     Send every request of this run, the descriptor fetch
+                     included, through the SOCKS5 port of a Tor you run
+                     (the tor daemon, Tor Browser or Tails; check the port
+                     in your Tor's own settings). Only socks5h is taken:
+                     Tor resolves every name, and onion names never reach
+                     DNS. HOST is 127.0.0.1, [::1] or localhost. Each run
+                     uses a fresh random SOCKS username and password, so
+                     Tor gives it a circuit of its own
+  --via onion|http   Use the descriptor's first onion address (needs
+                     --tor-proxy; fails rather than use http), or its first
+                     http address (through Tor when --tor-proxy is given)
+
 Test only:
   --insecure-plain-http-loopback
                      Send requests for an https address on a loopback host
                      (127.0.0.0/8, [::1], localhost) as plain http, for a
                      drop without TLS in tests. Refuses any other host.
-                     Prints a warning. Never use it with a real drop
+                     Prints a warning. Never use it with a real drop.
+                     Not with --tor-proxy
 ";
 
 const OPTS: &[Opt] = &[
@@ -71,6 +95,8 @@ const OPTS: &[Opt] = &[
     Opt::value("from"),
     Opt::value("message"),
     Opt::many("file"),
+    Opt::value(TOR_PROXY),
+    Opt::value(VIA),
     Opt::flag(PLAIN_LOOPBACK),
 ];
 
@@ -94,13 +120,15 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
             "--out cannot be standard output, which carries the envelope id",
         ));
     }
-    let client = Client::new(remote::plain_loopback(CMD, &parsed, &source, io)?);
+    // Fails here, before any request, for an onion address without a
+    // Tor proxy (spec/carriers/onion.md, O2).
+    let (client, choice) = remote::connect(CMD, "to", &parsed, &source, io)?;
 
     // H5: verified, and the fingerprint checked, before any address, key
     // or limit in the descriptor is used.
     let descriptor = remote::descriptor(&client, &source, io)?;
     plan.check_fingerprint(&descriptor, io)?;
-    let addr = remote::choose_addr(&descriptor, "sending to", io)?;
+    let addr = remote::choose_addr(&descriptor, &choice, "sending to", io)?;
     let carrier = descriptor.carriers.iter().find(|c| c.addrs.contains(&addr));
     let cap = compact_cap(&descriptor, carrier);
 
@@ -115,7 +143,7 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
         write_output(out, &sealed.envelope, Mode::Public, io)?;
     }
 
-    let reply = client.send(&send_request(&addr, &sealed.envelope), net::EMPTY_MAX)?;
+    let reply = client.send(&send_request(&addr, &sealed.envelope), net::EMPTY_MAX, io)?;
     read_send(reply.status, &reply.body)
         .map_err(|e| CliError::failure(format!("the drop did not take the envelope: {e}")))?;
     write_out(

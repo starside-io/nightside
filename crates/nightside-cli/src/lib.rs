@@ -7,7 +7,9 @@
 //! every response. This crate adds file and terminal I/O, OS entropy
 //! (through `getrandom`), argument parsing, the key file ([`keyfile`]), the
 //! diagnostic notation printer ([`diag`]) and, for `send` and `inbox` only,
-//! an HTTP client that moves bytes (ureq with rustls, `https` only).
+//! an HTTP client that moves bytes (ureq with rustls, `https` only, or
+//! through a Tor the user runs over a hand-written SOCKS5 client), and
+//! `nightside-armor` for the armor text form of an envelope.
 //!
 //! Commands: `init`, `descriptor`, `seal`, `open`, `send`, `inbox`,
 //! `inspect` and `fingerprint`. See [`HELP`] and the crate README.
@@ -37,6 +39,7 @@ mod files;
 pub mod keyfile;
 mod net;
 mod remote;
+mod socks;
 
 pub use error::{CliError, EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE};
 
@@ -218,6 +221,45 @@ mod tests {
                 "--insecure-plain-http-loopback",
             ],
             &["send", "--to", "d.cbor", "extra"],
+            &[
+                "send",
+                "--to",
+                "d.cbor",
+                "--tor-proxy",
+                "socks5://127.0.0.1:9050",
+            ],
+            &[
+                "send",
+                "--to",
+                "d.cbor",
+                "--tor-proxy",
+                "socks5h://10.0.0.1:9050",
+            ],
+            &[
+                "send",
+                "--to",
+                "d.cbor",
+                "--tor-proxy",
+                "socks5h://127.0.0.1",
+            ],
+            &["send", "--to", "d.cbor", "--via", "i2p"],
+            &["send", "--to", "d.cbor", "--via", "onion"],
+            &[
+                "send",
+                "--to",
+                "http://exampleabcxyz.onion/v1",
+                "--via",
+                "http",
+            ],
+            &[
+                "send",
+                "--to",
+                "https://127.0.0.1:1/v1",
+                "--tor-proxy",
+                "socks5h://127.0.0.1:9050",
+                "--insecure-plain-http-loopback",
+            ],
+            &["inbox", "--at", "d.cbor", "--list", "--via", "onion"],
             &["inbox"],
             &["inbox", "--at", "d.cbor"],
             &["inbox", "--at", "d.cbor", "--list", "--out-dir", "x"],

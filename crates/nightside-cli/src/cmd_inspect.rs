@@ -24,7 +24,9 @@ Usage: nightside inspect FILE [--as KIND] [--full]
 Print FILE ('-' for standard input) in CBOR diagnostic notation, with each
 field name and registry name as a comment. Without --as, tries descriptor,
 unsigned-descriptor, descriptor-to-sign, envelope, header, manifest, then key
-file, and prints which matched. For a descriptor, also prints the owner
+file, and prints which matched. An envelope may also be an armor text block
+as 'seal --armor' writes: a file that does not start with a CBOR array head
+and holds a valid block is shown as the envelope inside it. For a descriptor, also prints the owner
 fingerprint and whether the signatures verify. For a key file, prints public
 information only: the fingerprint, kids and suites. Never prints a seed.
 
@@ -99,27 +101,56 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
     };
 
     let bytes = read_input(path, io)?;
-    let text = match kind {
-        Some(kind) => render(kind, &bytes, path, full).map_err(|e| match e {
+    // An armor block (spec/armor.md, A5): anything that does not start
+    // with a CBOR array head is read as armor text first.
+    let armored = match bytes.first() {
+        Some(0x80..=0x9b) => None,
+        _ => Some(nightside_armor::read_nightside_file(&bytes, u64::MAX)),
+    };
+    let text = match (kind, armored) {
+        (Some(Kind::Envelope) | None, Some(Ok(envelope))) => render_armored(&envelope, path, full)?,
+        (Some(Kind::Envelope), Some(Err(e))) => {
+            return Err(CliError::failure(format!("not a valid envelope: {e}")));
+        }
+        (Some(kind), _) => render(kind, &bytes, path, full).map_err(|e| match e {
             Rendered::NotThis(m) => CliError::failure(format!("not a valid {}: {m}", kind.name())),
             Rendered::Refused(m) => CliError::failure(m),
         })?,
-        None => KINDS
+        (None, armored) => KINDS
             .into_iter()
             .find_map(|kind| match render(kind, &bytes, path, full) {
                 Err(Rendered::NotThis(_)) => None,
                 other => Some(other),
             })
             .unwrap_or_else(|| {
-                Err(Rendered::NotThis(
+                let armor = match armored {
+                    Some(Err(e)) => format!(", and not an armor block ({e})"),
+                    _ => String::new(),
+                };
+                Err(Rendered::NotThis(format!(
                     "not a descriptor, unsigned descriptor, descriptor-to-sign, envelope, \
-                     header, manifest or key file"
-                        .into(),
-                ))
+                     header, manifest or key file{armor}"
+                )))
             })
             .map_err(|e| CliError::failure(e.message().to_owned()))?,
     };
     write_out(io, text.as_bytes())
+}
+
+/// The envelope of an armor block, as `render` shows a binary one, with
+/// the first comment saying where it came from.
+fn render_armored(envelope: &[u8], path: &OsStr, full: bool) -> Result<String, CliError> {
+    let text = render(Kind::Envelope, envelope, path, full).map_err(|e| {
+        CliError::failure(format!(
+            "a valid armor block, but its content is not a valid envelope: {}",
+            e.message()
+        ))
+    })?;
+    let body = text.split_once('\n').map_or("", |(_, rest)| rest);
+    Ok(format!(
+        "{}\n{body}",
+        comment("envelope, from an armor block")
+    ))
 }
 
 /// Why rendering as one kind failed.

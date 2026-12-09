@@ -20,7 +20,7 @@ use crate::error::CliError;
 use crate::files::{create_private_dir, key_path};
 use crate::keyfile::KeyFile;
 use crate::net::{self, Client};
-use crate::remote::{self, PLAIN_LOOPBACK};
+use crate::remote::{self, PLAIN_LOOPBACK, TOR_PROXY, VIA};
 use crate::{Io, diag, note, write_out};
 
 const CMD: &str = "inbox";
@@ -32,12 +32,17 @@ const MAX_PAGES: usize = 1_024;
 pub(crate) const HELP: &str = "\
 Usage: nightside inbox --at WHERE [--key KEYFILE] --out-dir DIR
          [--no-ack | --ack-failed]
+         [--tor-proxy socks5h://HOST:PORT] [--via onion|http]
        nightside inbox --at WHERE [--key KEYFILE] --list
+         [--tor-proxy socks5h://HOST:PORT] [--via onion|http]
 
 Fetch and verify the drop's descriptor, check that its owner key is the key
 file's, and call the drop's owner endpoints, each request signed with both
-owner keys. WHERE is as for 'send': a carrier address or origin, or a local
-descriptor file. The descriptor's first http carrier address is used.
+owner keys. WHERE is as for 'send': a carrier address or origin (https, or
+http with an onion host), or a local descriptor file. The address is chosen
+as for 'send': with an onion WHERE or --via onion, the descriptor's first
+onion address through Tor; with --tor-proxy alone, its first onion address,
+else its first http address, through Tor; otherwise its first http address.
 
 With --list, print one line per message the drop holds: the envelope id,
 its size in bytes and the hour it was committed. Nothing is fetched or
@@ -69,12 +74,28 @@ Options:
   --no-ack        Do not acknowledge anything
   --ack-failed    Also acknowledge messages that failed to open
 
+Tor:
+  --tor-proxy socks5h://HOST:PORT
+                  Send every request of this run, the descriptor fetch
+                  included, through the SOCKS5 port of a Tor you run
+                  (the tor daemon, Tor Browser or Tails; check the port
+                  in your Tor's own settings). Only socks5h is taken:
+                  Tor resolves every name, and onion names never reach
+                  DNS. HOST is 127.0.0.1, [::1] or localhost. Each run
+                  uses a fresh random SOCKS username and password, so
+                  Tor gives it a circuit of its own
+  --via onion|http
+                  Use the descriptor's first onion address (needs
+                  --tor-proxy; fails rather than use http), or its first
+                  http address (through Tor when --tor-proxy is given)
+
 Test only:
   --insecure-plain-http-loopback
                   Send requests for an https address on a loopback host
                   (127.0.0.0/8, [::1], localhost) as plain http, for a drop
                   without TLS in tests. Refuses any other host. Prints a
-                  warning. Never use it with a real drop
+                  warning. Never use it with a real drop. Not with
+                  --tor-proxy
 ";
 
 const OPTS: &[Opt] = &[
@@ -84,6 +105,8 @@ const OPTS: &[Opt] = &[
     Opt::flag("list"),
     Opt::flag("no-ack"),
     Opt::flag("ack-failed"),
+    Opt::value(TOR_PROXY),
+    Opt::value(VIA),
     Opt::flag(PLAIN_LOOPBACK),
 ];
 
@@ -97,7 +120,7 @@ struct Session<'a> {
 impl Session<'_> {
     /// Every entry the drop lists, following `more`, each id once, in
     /// listing order.
-    fn list(&self) -> Result<Vec<InboxEntry>, CliError> {
+    fn list(&self, io: &mut Io<'_>) -> Result<Vec<InboxEntry>, CliError> {
         let mut entries = Vec::new();
         let mut seen = BTreeSet::new();
         let mut cursor: Option<Vec<u8>> = None;
@@ -110,7 +133,7 @@ impl Session<'_> {
                 entropy()?,
             )
             .map_err(|e| CliError::failure(format!("cannot sign the inbox request: {e}")))?;
-            let reply = self.client.send(&request, net::INBOX_MAX)?;
+            let reply = self.client.send(&request, net::INBOX_MAX, io)?;
             let inbox = read_inbox(reply.status, &reply.body)
                 .map_err(|e| remote::owner_refused("cannot list the inbox", e, &reply))?;
             for entry in inbox.entries {
@@ -129,7 +152,7 @@ impl Session<'_> {
     }
 
     /// Fetches one envelope and checks its id (H9).
-    fn fetch(&self, id: &EnvelopeId, cap: u64) -> Result<Vec<u8>, CliError> {
+    fn fetch(&self, id: &EnvelopeId, cap: u64, io: &mut Io<'_>) -> Result<Vec<u8>, CliError> {
         let request = fetch_request(
             self.keys.owner(),
             &self.addr,
@@ -138,14 +161,14 @@ impl Session<'_> {
             entropy()?,
         )
         .map_err(|e| CliError::failure(format!("cannot sign the fetch request: {e}")))?;
-        let reply = self.client.send(&request, cap)?;
+        let reply = self.client.send(&request, cap, io)?;
         read_fetch(reply.status, &reply.body, id)
             .map_err(|e| remote::owner_refused("cannot fetch it", e, &reply))?;
         Ok(reply.body)
     }
 
     /// Acknowledges `ids`, at most [`PAGE`] per request (H10).
-    fn ack(&self, ids: &[EnvelopeId]) -> Result<(), CliError> {
+    fn ack(&self, ids: &[EnvelopeId], io: &mut Io<'_>) -> Result<(), CliError> {
         for chunk in ids.chunks(PAGE) {
             let request = ack_request(
                 self.keys.owner(),
@@ -155,7 +178,7 @@ impl Session<'_> {
                 entropy()?,
             )
             .map_err(|e| CliError::failure(format!("cannot sign the ack request: {e}")))?;
-            let reply = self.client.send(&request, net::EMPTY_MAX)?;
+            let reply = self.client.send(&request, net::EMPTY_MAX, io)?;
             read_ack(reply.status, &reply.body)
                 .map_err(|e| remote::owner_refused("cannot acknowledge", e, &reply))?;
         }
@@ -186,7 +209,9 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
     if !list && out_dir.is_none() {
         return Err(usage(CMD, "missing required option --out-dir (or --list)"));
     }
-    let client = Client::new(remote::plain_loopback(CMD, &parsed, &source, io)?);
+    // Fails here, before any request, for an onion address without a
+    // Tor proxy (spec/carriers/onion.md, O2).
+    let (client, choice) = remote::connect(CMD, "at", &parsed, &source, io)?;
     let keys = KeyFile::load(&key_path(parsed.value("key"))?)?;
 
     let descriptor = remote::descriptor(&client, &source, io)?;
@@ -195,13 +220,13 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
             "the descriptor's owner key is not this key file's owner key; this key file cannot authenticate at that drop",
         ));
     }
-    let addr = remote::choose_addr(&descriptor, "using", io)?;
+    let addr = remote::choose_addr(&descriptor, &choice, "using", io)?;
     let session = Session {
         client,
         keys: &keys,
         addr,
     };
-    let entries = session.list()?;
+    let entries = session.list(io)?;
     match out_dir {
         Some(dir) if !list => receive(
             &session,
@@ -274,7 +299,7 @@ fn receive(
             stored.push(id);
             continue;
         }
-        let envelope = match session.fetch(&id, cap) {
+        let envelope = match session.fetch(&id, cap, io) {
             Ok(envelope) => envelope,
             Err(e) => {
                 note(io, &format!("message {text}: {}", e.message()))?;
@@ -309,7 +334,7 @@ fn receive(
         acks.extend(failed);
     }
     if !no_ack && !acks.is_empty() {
-        session.ack(&acks)?;
+        session.ack(&acks, io)?;
         note(io, &format!("acknowledged {} message(s)", acks.len()))?;
     }
     if problems > 0 {
