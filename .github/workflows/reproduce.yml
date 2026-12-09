@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# RELEASING.md step 5 on fresh runners: rebuilds every target from a
+# release tag and fails unless each rebuilt binary has the sha256 the
+# release's SHA256SUMS lists. Run by hand on the draft, before signing.
+# packaging/reproduce.sh does the same on a maintainer's own hardware for
+# the host target, and is what each job here runs.
+
+name: reproduce
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to rebuild, for example v0.1.0
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  reproduce:
+    name: reproduce (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      # Read SHA256SUMS from a draft release: GitHub lists drafts only to
+      # tokens with write access. This job writes nothing.
+      contents: write
+    strategy:
+      fail-fast: false
+      # The same targets and runners as release.yml.
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-22.04-arm
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-22.04
+          - target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2022
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Check the tag
+        shell: bash
+        run: |
+          printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || {
+            echo "::error::$TAG is not a release tag (vMAJOR.MINOR.PATCH[-PRERELEASE])"
+            exit 1
+          }
+
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+
+      - name: Install musl-tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      - name: Put clang on PATH
+        if: matrix.target == 'aarch64-pc-windows-msvc'
+        shell: bash
+        run: |
+          if ! command -v clang >/dev/null 2>&1; then
+            echo "C:/Program Files/LLVM/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Download SHA256SUMS
+        shell: bash
+        run: gh release download "$TAG" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
+
+      - name: Rebuild and compare
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: sh packaging/reproduce.sh "$TAG" "$RUNNER_TEMP/SHA256SUMS" "$TARGET"
