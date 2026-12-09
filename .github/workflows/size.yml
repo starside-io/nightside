@@ -27,9 +27,12 @@ jobs:
         with:
           persist-credentials: false
 
-      # rustup is preinstalled on the runner and honors rust-toolchain.toml.
-      - name: Show toolchain
-        run: rustup show
+      # rustup is preinstalled; this installs what rust-toolchain.toml pins,
+      # the wasm32-unknown-unknown target included.
+      - name: Install toolchain
+        run: |
+          rustup toolchain install
+          rustup show
 
       # wasm-bindgen-cli at the exact version of the wasm-bindgen pin in the
       # root Cargo.toml, installed under the git-ignored target/ directory.
