@@ -1,6 +1,6 @@
 # packaging
 
-How one version tag becomes the `nightside` CLI on every launch channel of [docs/install.md](../docs/install.md) (the GitHub release, npm, crates.io and the Homebrew tap), and the four JavaScript libraries on npm. The steps follow [RELEASING.md](../RELEASING.md).
+How one version tag becomes the `nightside` CLI on every launch channel of [docs/install.md](../docs/install.md) (the GitHub release, npm, crates.io and the Homebrew tap), the four JavaScript libraries on npm, and the drop's container image on GitHub Container Registry. The steps follow [RELEASING.md](../RELEASING.md).
 
 ## What each file is
 
@@ -15,7 +15,8 @@ How one version tag becomes the `nightside` CLI on every launch channel of [docs
 | `reproduce.sh` | Rebuilds the host target from a tag and fails unless the binary matches the release's `SHA256SUMS` (RELEASING.md step 5). |
 | `homebrew/nightside.rb.in`, `homebrew/render-formula.sh` | The formula template and the script that fills in the version and each archive's sha256 from `SHA256SUMS`. dist's own formula only covers glibc Linux builds, and ours are static musl. |
 | `npm/build-platform-packages.mjs` | Builds `@starside-io/nightside-cli-<os>-<cpu>` from each binary, and the publishable copy of `@starside-io/nightside-cli` with those packages as exact optional dependencies. In the repository `packages/cli` stays private at 0.0.0. |
-| `../.github/workflows/release.yml` | On a `v*.*.*` tag: builds the six targets, writes `SHA256SUMS`, adds GitHub build attestations, checks the files, then publishes the GitHub release, npm, crates.io and the Homebrew formula. |
+| `../deploy/docker/Dockerfile` | The drop image: `nightside-drop` built from source in a Rust image pinned by digest, on `scratch`, for `linux/amd64` and `linux/arm64`. No Tor inside; see [deploy/docker/README.md](../deploy/docker/README.md). |
+| `../.github/workflows/release.yml` | On a `v*.*.*` tag: builds the six targets, writes `SHA256SUMS`, adds GitHub build attestations, checks the files, then publishes the GitHub release, npm, crates.io, the Homebrew formula and the drop image. |
 | `../scripts/publish.sh` | The fallback for publishing the four JavaScript libraries from a maintainer machine (see "Publishing the libraries by script" below). |
 | `../.github/workflows/reproduce.yml` | Optional, run by hand with a tag after a release. Rebuilds every target on fresh runners and compares each binary with the release's `SHA256SUMS`. It gates nothing. |
 
@@ -30,6 +31,7 @@ plan -> build (six targets) -> checksums -> gate -> github-release -> homebrew
                                                  -> npm
                                                  -> npm-libs
                                                  -> crates
+                                                 -> image
 ```
 
 - `plan` checks that the tag is `vMAJOR.MINOR.PATCH` (with an optional `-prerelease`) and matches the version of `nightside-cli` and of each of the four JavaScript libraries.
@@ -40,10 +42,11 @@ plan -> build (six targets) -> checksums -> gate -> github-release -> homebrew
   - `github-release` publishes the release with its files (as a prerelease for a prerelease tag).
   - `npm` publishes the six platform packages, then `@starside-io/nightside-cli`, with provenance. It uses the `NPM_TOKEN` secret of the `release` environment when it is set, and trusted publishing (OIDC) when it is not; the log says which.
   - `npm-libs` builds the four JavaScript libraries from the tag (the WebAssembly builds included, with the same toolchain, `wasm-bindgen-cli` and `wasm-opt` as CI), runs their tests and `node size/measure.mjs`, then publishes them with pnpm in dependency order: `@starside-io/nightside`, `@starside-io/nightside-carrier-http`, `@starside-io/nightside-drop`, `@starside-io/nightside-form`. Same token or trusted publishing choice as `npm`, with provenance.
-  - `crates` publishes `nightside-core`, `nightside-protocol`, `nightside-carriers`, `nightside-drop` and `nightside-cli` in that order, skipping any with `publish = false`. It uses the `CARGO_REGISTRY_TOKEN` secret of the `release` environment when it is set, and trusted publishing (OIDC) when it is not; the log says which.
+  - `crates` publishes `nightside-core`, `nightside-armor`, `nightside-protocol`, `nightside-carriers`, `nightside-drop` and `nightside-cli` in that order, skipping any with `publish = false`. It uses the `CARGO_REGISTRY_TOKEN` secret of the `release` environment when it is set, and trusted publishing (OIDC) when it is not; the log says which.
   - `homebrew` commits the formula to `starside-io/homebrew-tap` once the GitHub release is published, since the formula points at its files.
+  - `image` builds the drop image from the tag with `deploy/docker/Dockerfile` for `linux/amd64` and `linux/arm64`, pushes it to `ghcr.io/starside-io/nightside-drop` by digest only, adds a GitHub build attestation for that digest, then tags it `<version>`, and `latest` for a release that is not a prerelease. It logs in with the job's `GITHUB_TOKEN` (`packages: write`); no secret is stored. A version tag that already exists means an earlier run finished, and the job does nothing.
 
-Each publishing job skips what is already published, so a failed job can be re-run from the Actions page. A prerelease tag (`vX.Y.Z-rc.1`) is published as a GitHub prerelease and under the npm dist-tag `next`, and is not pushed to the Homebrew tap.
+Each publishing job skips what is already published, so a failed job can be re-run from the Actions page. A prerelease tag (`vX.Y.Z-rc.1`) is published as a GitHub prerelease, under the npm dist-tag `next` and without the image's `latest` tag, and is not pushed to the Homebrew tap.
 
 ## One release
 
@@ -94,7 +97,7 @@ It needs the npm token from one-time setup step 2, in `NPM_TOKEN` or in a git-ig
 
 ## What users can check
 
-GitHub build attestations, npm provenance, crates.io checksums, the sha256 pinned in the Homebrew formula, and `SHA256SUMS` on the release.
+GitHub build attestations, npm provenance, crates.io checksums, the sha256 pinned in the Homebrew formula, and `SHA256SUMS` on the release. For the drop image: `gh attestation verify oci://ghcr.io/starside-io/nightside-drop:<version> --repo starside-io/nightside`.
 
 ## One-time setup
 
@@ -124,7 +127,11 @@ Also done once by an owner, before 0.1.0 was published (kept here for a new toke
 
 5. **cargo binstall.** Nothing to set up: the archive names (`nightside-cli-<target>.tar.gz` at `releases/download/vX.Y.Z/`) are among the ones `cargo binstall nightside-cli` tries by default, and it finds the binary in both layouts without metadata: in the tarball's `nightside-cli-<target>/` folder, and at the top of the flat zip.
 
-Optional, once the packages and crates exist after the first release: switch to trusted publishing and drop the stored tokens. Add a trusted publisher to each of the eleven npm packages (see "npm packages" above) and each of the five crates: repository `starside-io/nightside`, workflow `release.yml`, environment `release`. Then delete the secrets (`gh secret delete NPM_TOKEN --env release --repo starside-io/nightside`, and the same for `CARGO_REGISTRY_TOKEN`) and revoke the tokens. The workflow needs no change: without a secret it publishes with trusted publishing.
+Still to do, once, by an owner, after the first release that publishes the drop image (0.2.0):
+
+- **Drop image visibility.** The first `image` job creates the package `nightside-drop` on GitHub Container Registry. GitHub creates a container package as private on its first publish ("When you first publish a package, the default visibility is private", GitHub Docs, "Working with the Container registry"), so after the first release, once, by hand: on the organization's Packages tab, open `nightside-drop`, Package settings, Danger Zone, Change visibility, and set it to public. The image's `org.opencontainers.image.source` label links the package to this repository. Nothing to do on later releases.
+
+Optional, once the packages and crates exist after the first release: switch to trusted publishing and drop the stored tokens. Add a trusted publisher to each of the eleven npm packages (see "npm packages" above) and each of the six crates: repository `starside-io/nightside`, workflow `release.yml`, environment `release`. Then delete the secrets (`gh secret delete NPM_TOKEN --env release --repo starside-io/nightside`, and the same for `CARGO_REGISTRY_TOKEN`) and revoke the tokens. The workflow needs no change: without a secret it publishes with trusted publishing.
 
 ## Tools
 

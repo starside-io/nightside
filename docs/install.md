@@ -14,7 +14,9 @@ brew install starside-io/tap/nightside
 
 # anywhere Node is installed, no Rust needed
 npm install -g @starside-io/nightside-cli
-npx @starside-io/nightside-cli send tips@example.com --armor
+# 0.2: seal against a saved descriptor into an armor block to paste
+npx @starside-io/nightside-cli seal --to nightside-descriptor.cbor \
+    --fingerprint <52 characters> --message note.txt --armor --out message.txt
 
 # Rust users
 cargo install nightside-cli        # builds from source, needs Rust 1.94 or newer

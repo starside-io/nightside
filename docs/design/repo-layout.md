@@ -43,7 +43,7 @@ Every package is split by job, and every job is opt-in. A contact form that only
 | **WebAssembly** | Two builds: a sender build with sealing only, and an owner build that also opens. Each is loaded lazily on the first call, compiled with size settings (`opt-level = "z"`, LTO, one codegen unit, `panic = "abort"`, stripped) and shrunk again with `wasm-opt -Oz`. |
 | **JS dependencies** | None at runtime. The glue code is generated, the rest is ours, minified in the published build with source maps alongside. |
 | **Carriers** | Their own packages: `@starside-io/nightside-carrier-http`, `-dns`, `-relay`. HTTP is the default inside `send`; the others are installed only by apps that need them. |
-| **Rust features** | `nightside-core` builds with `default-features = false` to the bare envelope. Features add `seal`, `open`, `archive-suites` and `std`. Tor (Arti), the HTTP server and DNS live in other crates, so a library user never compiles them by accident. |
+| **Rust features** | `nightside-core` builds with `default-features = false` to the bare envelope. Features add `seal`, `open`, `archive-suites` and `std`. The HTTP server and DNS live in other crates, so a library user never compiles them by accident. No package embeds Tor; an embedded Tor (Arti), if ever built, is its own transport package. |
 | **Suites** | Both launch suites are built in. Reserved suites like FrodoKEM become features and separate lazy WASM modules, fetched only when a descriptor asks for them. |
 | **Size budgets** | Each entry point and WASM build has a gzip budget checked on every pull request. Going over fails CI and needs a written reason. Gzip sizes measured at 0.1.0 with Rust 1.94: sender WebAssembly module 198 KB (197,978 bytes), owner module 267 KB (267,484 bytes), drop module 110 KB (109,929 bytes), and the one-file form script 8 KB (8,481 bytes), which loads the sender module. Most of each module is post-quantum signature verification and key encapsulation. The budgets live in `size/budgets.json`. |
 | **Dependency review** | `cargo deny` and a lockfile diff on every change. A new dependency in the core needs two approvals. |
@@ -94,7 +94,7 @@ nightside/
 │   ├── nightside-core/        seal, open, chunks, descriptor. No I/O
 │   ├── nightside-armor/       text block and file format (planned: empty, not published)
 │   ├── nightside-discovery/   DNS TXT, well-known, key addresses (planned: empty, not published)
-│   ├── nightside-carriers/    http today; onion via Arti, dns, relay, folder planned
+│   ├── nightside-carriers/    http today, onion addresses included; dns, relay, folder planned
 │   ├── nightside-drop/        the drop server and its folder store
 │   ├── nightside-cli/         the nightside binary
 │   ├── nightside-wasm/        sender, owner and drop WebAssembly builds
@@ -112,11 +112,11 @@ nightside/
 ├── bindings/                  planned, not in the repository yet
 │   └── python/                PyO3 wheel
 ├── packaging/                 build and release scripts, Homebrew formula template, npm platform packages
-├── deploy/                    planned, not in the repository yet
-│   ├── docker/                drop + Arti + SQLite, one image
-│   ├── workers/               Cloudflare Worker + R2
-│   ├── lambda/                AWS Lambda + S3
-│   └── static/                a paste-only page any static host can serve
+├── deploy/                    deployment examples
+│   ├── docker/                the drop image (drop only, no Tor) and a compose example with Tor next to it
+│   ├── workers/               Cloudflare Worker + R2 (planned)
+│   ├── lambda/                AWS Lambda + S3 (planned)
+│   └── static/                a paste-only page any static host can serve (planned)
 ├── conformance/               runs every binding against the vectors
 ├── size/                      size budgets per entry point and WASM build
 ├── fuzz/                      cargo-fuzz targets for every parser (planned, not in the repository yet)

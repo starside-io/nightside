@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Formatting, lints, tests and dependency review on every change.
+# Formatting, lints, tests, dependency review and the drop image build on
+# every change.
 
 name: ci
 
@@ -125,6 +126,24 @@ jobs:
       - name: Lockfile diff
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         run: python3 .github/scripts/lockfile-diff.py HEAD^1 HEAD
+
+  # The drop image of deploy/docker still builds, for linux/amd64 only and
+  # without pushing; the release builds both platforms. Runs on every
+  # change, in parallel with the other jobs: the drop image depends on the
+  # whole workspace, so a path filter would miss most changes that break it.
+  docker:
+    name: drop image
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the drop image
+        run: docker buildx build --file deploy/docker/Dockerfile --platform linux/amd64 --load --tag nightside-drop:ci .
+
+      - name: Run it
+        run: docker run --rm nightside-drop:ci --version
 
   js:
     name: js

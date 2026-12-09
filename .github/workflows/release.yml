@@ -3,8 +3,9 @@
 # One release of nightside, driven by a version tag: builds every CLI
 # target, writes SHA256SUMS, attests the files, checks them, then publishes
 # the GitHub release, npm (the CLI packages and the four JavaScript
-# libraries), crates.io and the Homebrew tap. See packaging/README.md for
-# the maintainer steps.
+# libraries), crates.io, the Homebrew tap and the drop's container image on
+# GitHub Container Registry. See packaging/README.md for the maintainer
+# steps.
 #
 # Job graph:
 #   plan -> build (one job per target) -> checksums -> gate
@@ -12,11 +13,13 @@
 #   gate -> npm
 #   gate -> npm-libs
 #   gate -> crates
+#   gate -> image
 #
 # Every publishing job runs in the `release` environment. The CLI binaries
 # come only from the files this run built (the `release-files` artifact),
 # never from files downloaded back from a release; npm-libs builds and tests
-# the libraries from the tag itself. npm and crates.io publish with an access
+# the libraries from the tag itself, and image builds the drop image from
+# the tag itself (deploy/docker/Dockerfile). npm and crates.io publish with an access
 # token from the release environment's secrets (NPM_TOKEN,
 # CARGO_REGISTRY_TOKEN) when it is set, and with trusted publishing (OIDC)
 # when it is not. Each publishing job skips what is already published, so a
@@ -579,7 +582,7 @@ jobs:
           fi
           unset SECRET_TOKEN OIDC_TOKEN
           metadata=$(cargo metadata --locked --no-deps --format-version 1)
-          for crate in nightside-core nightside-protocol nightside-carriers nightside-drop nightside-cli; do
+          for crate in nightside-core nightside-armor nightside-protocol nightside-carriers nightside-drop nightside-cli; do
             publish=$(printf '%s' "$metadata" |
               jq -c --arg name "$crate" '.packages[] | select(.name == $name) | .publish')
             if [ "$publish" = "[]" ]; then
@@ -650,3 +653,120 @@ jobs:
             -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -m "📦 chore(nightside): release $VERSION"
           git push origin HEAD
+
+  image:
+    name: publish drop image
+    needs: [plan, gate]
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+      # Push to ghcr.io/starside-io/nightside-drop with the GITHUB_TOKEN.
+      packages: write
+      # GitHub build attestation of the image digest (Sigstore, keyless).
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+      IMAGE: ghcr.io/starside-io/nightside-drop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The registry login uses the job's GITHUB_TOKEN; no stored secret.
+      # The credentials stay in this runner's Docker config and are removed
+      # by the last step.
+      - name: Log in to GitHub Container Registry
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
+
+      # Tags are only set after the digest is attested (below), so a
+      # version tag that exists means an earlier run finished: nothing to do.
+      - name: Check whether this version is already published
+        id: check
+        run: |
+          set -eu
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" > /dev/null 2>&1; then
+            echo "$IMAGE:$VERSION is already published"
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A BuildKit builder in a container, which can build and push both
+      # platforms in one index. Its image is pinned by digest. The builder
+      # runs on amd64 and cross-compiles the arm64 binary (the Dockerfile's
+      # build stage uses BUILDPLATFORM), so no emulation is needed.
+      - name: Set up the builder
+        if: steps.check.outputs.published != 'true'
+        run: |
+          set -eu
+          docker buildx create --name nightside --driver docker-container \
+            --driver-opt image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c \
+            --use --bootstrap
+
+      # Built from the tag, pushed by digest only (no tag yet). Layer times
+      # come from the tagged commit (SOURCE_DATE_EPOCH). No BuildKit
+      # provenance or SBOM manifests in the index: the attestation below
+      # is the provenance.
+      - name: Build and push by digest
+        id: build
+        if: steps.check.outputs.published != 'true'
+        run: |
+          set -eu
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          docker buildx build \
+            --file deploy/docker/Dockerfile \
+            --platform linux/amd64,linux/arm64 \
+            --build-arg VERSION="$VERSION" \
+            --build-arg SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
+            --provenance=false --sbom=false \
+            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true,rewrite-timestamp=true" \
+            --metadata-file "$RUNNER_TEMP/image-metadata.json" \
+            .
+          digest=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/image-metadata.json")
+          printf '%s\n' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$' || {
+            echo "::error::no image digest in the build metadata"
+            exit 1
+          }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "pushed $IMAGE@$digest"
+
+      - name: Attest the image digest
+        if: steps.check.outputs.published != 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+
+      # The version tag, and latest for a release that is not a prerelease.
+      # One source index is copied as it is, so the tags name exactly the
+      # attested digest; the check after it fails the job otherwise.
+      - name: Tag the image
+        if: steps.check.outputs.published != 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -eu
+          set -- --tag "$IMAGE:$VERSION"
+          if [ "$PRERELEASE" = "false" ]; then
+            set -- "$@" --tag "$IMAGE:latest"
+          fi
+          docker buildx imagetools create "$@" "$IMAGE@$DIGEST"
+          tagged=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)
+          if [ "$tagged" != "$DIGEST" ]; then
+            echo "::error::$IMAGE:$VERSION is $tagged, not the attested $DIGEST"
+            exit 1
+          fi
+          echo "$IMAGE:$VERSION is $DIGEST"
+
+      - name: Log out
+        if: always()
+        run: docker logout ghcr.io

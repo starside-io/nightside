@@ -626,7 +626,7 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
 <pre><code><span class="c"># 1. Get the CLI from the onion mirror and check its signature (once)</span>
 nightside verify nightside-0.2.0-linux-x64
 
-<span class="c"># 2. Seal. The CLI fetches the descriptor over its own embedded Tor,</span>
+<span class="c"># 2. Seal. The CLI fetches the descriptor through a Tor the user runs,</span>
 <span class="c">#    or reads a descriptor file saved from the page, and checks the owner key.</span>
 nightside send ns1:4fQk…@exam…xyz.onion --file report.pdf --message note.txt --armor
 
@@ -661,7 +661,7 @@ receipt: anchor-velvet-orbit-mango-tidal-crane</code></pre>
 
   <h3>Deploying on hidden networks</h3>
   <ul class="plain">
-    <li>One Docker image or binary with the drop, an embedded Tor, and SQLite. Start it, and it prints the onion address and the DNS record to publish.</li>
+    <li>One Docker image or binary with the drop only. Tor runs next to it, as its own container or the host's tor daemon, and its onion service forwards to the drop.</li>
     <li>Runs on a VPS, a home server, a Raspberry Pi or Tails with persistence. The machine never needs a public IP.</li>
     <li>Several onion drops can share a relay set, so a seized server loses no messages.</li>
   </ul>
@@ -898,7 +898,7 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
       <thead><tr><th>Step</th><th>Scope</th><th>Proves</th></tr></thead>
       <tbody>
         <tr><td><b>0.1</b></td><td>Rust core, test vectors, envelope, descriptor, compact messages, HTTP carrier, CLI</td><td>A form reaches a Mac sealed end to end</td></tr>
-        <tr><td><b>0.2</b></td><td>Onion carrier, CLI with embedded Tor, paste and file upload paths, one Docker image</td><td>Tor Browser at its safest setting can submit through a relay it does not trust</td></tr>
+        <tr><td><b>0.2</b></td><td>Onion carrier, CLI through a Tor the user runs, paste and file upload paths, one Docker image with the drop only</td><td>Tor Browser at its safest setting can submit through a relay it does not trust</td></tr>
         <tr><td><b>0.3</b></td><td>Multi-part: chunks, manifest, lazy download, resume</td><td>A 1 GB tip over a flaky connection</td></tr>
         <tr><td><b>0.4</b></td><td>DNS discovery record, key addresses, receipts and replies</td><td>Send to <code>tips@domain</code> with no website, and get an answer back</td></tr>
         <tr><td><b>0.5</b></td><td>Carriers: file envelope, QR, DNS, folders, browser owner</td><td>The same message moves by any medium</td></tr>
@@ -1059,12 +1059,12 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
     <table>
       <thead><tr><th>Target</th><th>Built with</th><th>Ships as</th><th>Who uses it</th></tr></thead>
       <tbody>
-        <tr><td><b>CLI</b></td><td>Rust, with Arti (Tor in Rust) embedded</td><td>Static binaries for macOS, Linux and Windows, x64 and arm64</td><td>Sources with scripts off, owners, scripts and servers</td></tr>
+        <tr><td><b>CLI</b></td><td>Rust, reaching onion addresses through the SOCKS port of a Tor the user runs</td><td>Static binaries for macOS, Linux and Windows, x64 and arm64</td><td>Sources with scripts off, owners, scripts and servers</td></tr>
         <tr><td><b>Browser</b></td><td>WebAssembly</td><td><code>@starside-io/nightside</code> and the drop form, with a pinned hash</td><td>Senders with scripts on, the browser-only owner</td></tr>
         <tr><td><b>Node and serverless</b></td><td>napi-rs, or the WASM build where native code can't load</td><td>npm packages</td><td>Drops on Workers, Lambda, Vercel, Deno</td></tr>
         <tr><td><b>Apple and Android</b></td><td>UniFFI</td><td>Swift package, Kotlin library</td><td>Mobile apps, the Emissary desktop app</td></tr>
         <tr><td><b>Python, Go and C</b></td><td>PyO3, a C ABI</td><td>PyPI wheels, a C header for Go and anything else</td><td>Newsroom tooling, scripts, other servers</td></tr>
-        <tr><td><b>Drop server</b></td><td>Rust (axum) with SQLite and Arti</td><td>One Docker image and one binary</td><td>Self-hosted and onion drops</td></tr>
+        <tr><td><b>Drop server</b></td><td>Rust (axum) with SQLite, with Tor run next to it</td><td>One Docker image and one binary</td><td>Self-hosted and onion drops</td></tr>
       </tbody>
     </table>
   </div>
@@ -1287,7 +1287,7 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
 │   ├── nightside-core/        <span class="c">seal, open, chunks, descriptor. No I/O</span>
 │   ├── nightside-armor/       <span class="c">text block and file format</span>
 │   ├── nightside-discovery/   <span class="c">DNS TXT, well-known, key addresses</span>
-│   ├── nightside-carriers/    <span class="c">http, onion via Arti, dns, relay, folder</span>
+│   ├── nightside-carriers/    <span class="c">http, onion, dns, relay, folder</span>
 │   ├── nightside-drop/        <span class="c">the drop server and its stores</span>
 │   ├── nightside-cli/         <span class="c">the nightside binary</span>
 │   ├── nightside-wasm/        <span class="c">sender and owner WebAssembly builds</span>
@@ -1306,7 +1306,7 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
 │   └── python/                <span class="c">PyO3 wheel</span>
 ├── packaging/                 <span class="c">cargo-dist config, Homebrew formula template, mirror sync</span>
 ├── deploy/
-│   ├── docker/                <span class="c">drop + Arti + SQLite, one image</span>
+│   ├── docker/                <span class="c">the drop only, Tor run next to it</span>
 │   ├── workers/               <span class="c">Cloudflare Worker + R2</span>
 │   ├── lambda/                <span class="c">AWS Lambda + S3</span>
 │   └── static/                <span class="c">a paste-only page any static host can serve</span>

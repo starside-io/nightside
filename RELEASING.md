@@ -10,11 +10,11 @@ Nightside has to run in browsers, phones, servers, serverless functions and a CL
 
 ### What gets built
 
-0.1 ships part of this table, with no Arti anywhere: the CLI binaries (six targets); the browser and Node through the WebAssembly npm packages (`@starside-io/nightside`, `@starside-io/nightside-carrier-http`, `@starside-io/nightside-drop`, `@starside-io/nightside-form`); and the drop as the `nightside-drop` binary (no SQLite, no Docker image) and the `@starside-io/nightside-drop` request handler. The rest of the table (napi-rs, UniFFI, PyO3 and the C ABI, the Docker image, embedded Arti) is planned.
+0.1 ships part of this table: the CLI binaries (six targets); the browser and Node through the WebAssembly npm packages (`@starside-io/nightside`, `@starside-io/nightside-carrier-http`, `@starside-io/nightside-drop`, `@starside-io/nightside-form`); and the drop as the `nightside-drop` binary (no SQLite, no Docker image) and the `@starside-io/nightside-drop` request handler. 0.2 adds the drop's Docker image. No package embeds Tor, in 0.1 or 0.2: a client reaches onion addresses through a Tor the user already runs, and a drop runs Tor next to it (spec/carriers/onion.md, O1). The rest of the table (napi-rs, UniFFI, PyO3 and the C ABI) is planned.
 
 | Target | Built with | Ships as | Who uses it |
 |---|---|---|---|
-| **CLI** | Rust, with Arti (Tor in Rust) embedded | Static binaries for macOS, Linux and Windows, x64 and arm64 | Sources with scripts off, owners, scripts and servers |
+| **CLI** | Rust, with no Tor inside: from 0.2 it reaches onion addresses through the SOCKS port of a Tor the user runs | Static binaries for macOS, Linux and Windows, x64 and arm64 | Sources with scripts off, owners, scripts and servers |
 | **Browser** | WebAssembly | `@starside-io/nightside` and the drop form, with a pinned hash | Senders with scripts on, the browser-only owner |
 | **Node and serverless** | napi-rs, or the WASM build where native code can't load | npm packages | Drops on Workers, Lambda, Vercel, Deno |
 | **Apple and Android** | UniFFI | Swift package, Kotlin library | Mobile apps, the Emissary desktop app |

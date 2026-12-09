@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# The build context of deploy/docker/Dockerfile: the Cargo workspace only.
+# Everything else (target/, node_modules/, packages/, .env files, git) is
+# left out, so it neither slows the build nor ends up in a layer.
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!crates/

@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# Example: the drop behind a Tor v3 onion service, as two containers.
+# See README.md in this directory for every step. From this directory:
+#
+#   docker compose up -d tor                 # first: creates the onion address
+#   docker compose exec tor cat /var/lib/tor/nightside-drop/hostname
+#   # make descriptor.cbor on your own machine, copy it here, then:
+#   docker compose up -d
+#
+# Nothing is published on a host port: the drop is reachable only through
+# the onion service. The drop sits on an internal network with no route
+# out; tor joins it and a second network for its own connections to the
+# Tor network.
+
+name: nightside
+
+services:
+  drop:
+    # Built from this checkout. To run the released image instead, replace
+    # `build` with: image: ghcr.io/starside-io/nightside-drop:<version>
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    image: nightside-drop:local
+    # The image's default arguments: the descriptor below, the store on the
+    # drop-store volume, listening on port 8787 of the container.
+    volumes:
+      - drop-store:/var/lib/nightside
+      - ./descriptor.cbor:/etc/nightside/descriptor.cbor:ro
+    networks:
+      drop:
+        # The address tor/torrc forwards the onion service to.
+        ipv4_address: 172.30.87.10
+    # The drop does not handle SIGTERM itself; a small init forwards it.
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    depends_on: [tor]
+
+  tor:
+    build: ./tor
+    image: nightside-tor:local
+    volumes:
+      - tor-keys:/var/lib/tor
+    networks:
+      - drop
+      - egress
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+networks:
+  # Private to the two services, with no route out. Change the subnet if it
+  # collides with one of the host's networks, and the address in tor/torrc
+  # and above with it.
+  drop:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.87.0/24
+  # Tor's own way out to the Tor network.
+  egress: {}
+
+volumes:
+  # The drop's store: sealed envelopes, index entries, the replay cache.
+  drop-store:
+  # The onion service keys and the rest of tor's state. Back this up: the
+  # onion address cannot be recovered without it.
+  tor-keys:

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# Tor for deploy/docker/compose.yaml: one v3 onion service in front of the
+# drop, and nothing else. No SOCKS port, no relay, no exit.
+
+DataDirectory /var/lib/tor
+SocksPort 0
+Log notice stdout
+
+# The onion service. Its keys and its address (the `hostname` file) live in
+# this directory, on the tor-keys volume. Losing them loses the address.
+HiddenServiceDir /var/lib/tor/nightside-drop
+HiddenServiceVersion 3
+
+# Port 80 of the onion address goes to the drop. Tor takes an IP address
+# here, not a host name, so the drop has a fixed address on the private
+# network of compose.yaml.
+HiddenServicePort 80 172.30.87.10:8787
+
+# Onion service proof of work (optional). A setting of this Tor, not of
+# Nightside: Tor puts a client puzzle in the service descriptor when the
+# service is under load and serves rendezvous requests by the effort a
+# client spent. Needs tor 0.4.8 or newer built with the `pow` module
+# (`tor --list-modules` prints `pow: yes`). Default 0.
+#HiddenServicePoWDefensesEnabled 1

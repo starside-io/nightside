@@ -25,3 +25,7 @@ desktop.ini
 *.swp
 *.swo
 *~
+
+# The owner's descriptor for the deploy/docker example (public, but per
+# deployment, never part of the repository)
+deploy/docker/descriptor.cbor
