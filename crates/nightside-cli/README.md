@@ -33,7 +33,7 @@ Every required descriptor field that the key file does not give has a required o
 | `--carrier KIND=ADDR` (repeatable) | A carrier of KIND (`http`, `onion`, `dns`, `relay`) with its first address. `--carrier-addr ADDR` adds an address and `--carrier-max BYTES` sets `max` on the carrier given just before. |
 | `--limit-compact BYTES`, `--limit-message BYTES` | `limits` |
 | `--accept TYPE` (repeatable) | `accepts` |
-| `--profile NAME` (repeatable) | `profiles`. `--profile-ttl SECONDS` and `--profile-archive` apply to the profile given just before. |
+| `--profile NAME` (repeatable) | `profiles`. `--profile-ttl SECONDS` and `--profile-archive` apply to the profile given just before. `--profile-archive` is refused on any profile but `tip`. |
 | `--suite NAME` (repeatable, optional) | `suites`, in order of preference. Default: mlkem1024-p384, then xwing. |
 | `--form SHA256` (optional) | `form`, 64 hex digits. |
 
@@ -119,3 +119,13 @@ device = {
 ## Entropy
 
 Each operation reads exactly the randomness it needs from the operating system through `getrandom`: 32 bytes per core operation (owner key generation, each device key pair, signing a descriptor or an owner request, sealing) and 8 bytes for a new kid. A failed read is an error; there is no fallback.
+
+## Install
+
+```
+cargo install nightside-cli
+```
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.

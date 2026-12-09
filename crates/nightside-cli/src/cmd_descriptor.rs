@@ -5,8 +5,8 @@
 use std::ffi::{OsStr, OsString};
 
 use nightside_core::{
-    Carrier, Descriptor, IdMap, Limits, ProfileRules, Profiles, Recipient, Sha256, SuiteId,
-    UnsignedDescriptor, WIRE_VERSION,
+    Carrier, Descriptor, IdMap, Limits, ProfileId, ProfileRules, Profiles, Recipient, Sha256,
+    SuiteId, UnsignedDescriptor, WIRE_VERSION,
 };
 
 use crate::args::{self, Opt, usage};
@@ -46,7 +46,8 @@ Options:
   --carrier-addr ADDR    Add an address to the carrier given just before
   --carrier-max BYTES    Largest message the carrier given just before takes
   --profile-ttl SECONDS  ttl for the profile given just before
-  --profile-archive      Set archive for the profile given just before
+  --profile-archive      Set archive for the profile given just before,
+                         which must be tip: no other profile may archive
   --form SHA256          Hash of the form bundle the drop serves, 64 hex digits
 ";
 
@@ -127,7 +128,7 @@ impl Options {
         }
 
         let mut carriers: Vec<Carrier> = Vec::new();
-        let mut profiles: Vec<(nightside_core::ProfileId, ProfileRules)> = Vec::new();
+        let mut profiles: Vec<(ProfileId, ProfileRules)> = Vec::new();
         for (name, value) in &parsed.opts {
             let value = value.as_deref().unwrap_or(OsStr::new(""));
             match *name {
@@ -163,7 +164,16 @@ impl Options {
                     }
                 }
                 "profile-archive" => {
-                    let (_, rules) = last(&mut profiles, name, "--profile")?;
+                    let (id, rules) = last(&mut profiles, name, "--profile")?;
+                    if *id != ProfileId::Tip {
+                        return Err(usage(
+                            CMD,
+                            format!(
+                                "--profile-archive is allowed only on --profile tip, not {}",
+                                id.name()
+                            ),
+                        ));
+                    }
                     if rules.archive {
                         return Err(usage(CMD, "--profile-archive given twice for one profile"));
                     }

@@ -677,6 +677,40 @@ fn no_command_ever_prints_a_seed() {
 }
 
 #[test]
+fn descriptor_refuses_archive_off_tip() {
+    let mut env = Env::new("archive-off-tip");
+    env.init("keys");
+    for profile in ["file", "secret", "contact"] {
+        let res = env.descriptor(
+            "keys",
+            "d.cbor",
+            &[
+                "--accept",
+                "file/v1",
+                "--profile",
+                profile,
+                "--profile-archive",
+            ],
+        );
+        assert_eq!(res.code, 2, "{profile}: {}", res.stderr);
+        assert_eq!(
+            res.stderr,
+            format!(
+                "nightside: --profile-archive is allowed only on --profile tip, not {profile} \
+                 (see 'nightside descriptor --help')\n"
+            )
+        );
+        assert!(!env.dir.path("d.cbor").exists());
+    }
+    // The same options without archive on the second profile succeed, with
+    // archive on tip.
+    env.descriptor("keys", "d.cbor", &["--profile", "file"])
+        .ok();
+    let help = env.run(&["descriptor", "--help"]).ok().text();
+    assert!(help.contains("which must be tip"), "{help}");
+}
+
+#[test]
 fn usage_errors_exit_2() {
     let mut env = Env::new("usage");
     for args in [
