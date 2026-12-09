@@ -134,7 +134,7 @@ profile-rules = {
 | 3 | suites | [+ suite-id] | yes | Suites the drop accepts, in the owner's order of preference. |
 | 4 | recipients | [+ recipient] | yes | Device keys. Each has a kid and one public key per suite. |
 | 5 | carriers | [+ carrier] | yes | Where to send. |
-| 6 | limits | limits | yes | Size limits in bytes. |
+| 6 | limits | limits | yes | Size limits in bytes. Which bytes `message` counts is set with the upload API ([Deferred](#deferred)). |
 | 7 | accepts | [+ msg-type] | yes | Message types the owner takes. |
 | 8 | profiles | profiles | yes | Profiles the drop offers, with optional ttl and archive overrides. |
 | 9 | form | sha256 | no | SHA-256 of the published form script file, its SRI digest ([spec/carriers/http.md, H16](carriers/http.md#browser-form-in-01-h16)). |
@@ -145,6 +145,8 @@ Recipient: 1 `kid`, 2 `keys`. Carrier: 1 `kind`, 2 `addrs`, 3 `max`. Limits: 1 `
 **Unique kids.** No two recipients in a descriptor share a `kid`. A decoder rejects a descriptor with a duplicate ([spec/sealing.md, S13](sealing.md#wrapping-the-content-key-s2)). CDDL cannot express uniqueness, so this is a prose rule.
 
 **Carrier addresses.** For carrier kinds `http` and `onion`, each entry of `addrs` is the base address of the HTTP API, as [spec/carriers/http.md, H2](carriers/http.md#addresses-and-versioning-h2) defines it: an absolute URL with no trailing `/`, no query and no fragment, `https` unless the host is a `.onion` address.
+
+**Compact cap.** A sender MUST NOT send a compact envelope larger than `limits.compact`, or larger than the `max` of the carrier entry it sends through when that entry has one: the compact cap of [spec/carriers/http.md, H6](carriers/http.md#sending-post-addrmessages-h6) step 3 (decision 23 there).
 
 ```cbor-diag
 {
@@ -442,6 +444,7 @@ Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE
 | Owner request signatures for reply calls. Inbox, fetch and ack are resolved by [spec/carriers/http.md, H7](carriers/http.md#owner-request-authentication-h7), which reply reuses | 0.4 |
 | Armor text block and its header lines | 0.2 |
 | Upload API request and response bodies | 0.3 |
+| Which bytes `limits.message` counts | 0.3, with the upload API |
 | `ref` part target format | 0.3 or later |
 | Receipt passphrase, wordlist, receipt id derivation and size, reply key derivation, reply format | 0.4 |
 | DNS TXT grammar beyond `k=`, key address grammar, six words | 0.4 |

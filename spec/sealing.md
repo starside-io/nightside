@@ -176,6 +176,8 @@ In this order, the only one that works, because each step needs the output of th
 
 The header goes out first (`POST /v1/uploads` returns the envelope id before any chunk exists), so steps 1 to 5 complete before any part is sent.
 
+**Text parts are UTF-8 (S16).** The plaintext of a part of kind `text` (part-kind 1), meaning its `size` bytes before padding (S6), is valid UTF-8 (RFC 3629). A sealer refuses to seal a `text` part that is not. An opener rejects the message when one is not (S8 step 6).
+
 ## Opening a message (S8)
 
 Before step 1, the header has been decoded under spec/schema.md, including the kid uniqueness rule of S13. Then:
@@ -185,7 +187,7 @@ Before step 1, the header has been decoded under spec/schema.md, including the k
 3. Compute the envelope id: SHA-256 of the exact header bytes received.
 4. Derive the part keys (S4).
 5. Open part 0 chunk by chunk (S5) and decode the manifest with the strict decoder of spec/schema.md. The decoded manifest must use every byte of part 0's plaintext (S12).
-6. For each part the owner wants, open its chunks in order (S5), check the padding and the padded size (S6), and check SHA-256 of the first `size` bytes against the manifest's `sha256`.
+6. For each part the owner wants, open its chunks in order (S5), check the padding and the padded size (S6), check SHA-256 of the first `size` bytes against the manifest's `sha256`, and for a part of kind `text` check that those bytes are valid UTF-8 (S16).
 
 ### An opener rejects the message when
 
@@ -207,6 +209,7 @@ Before step 1, the header has been decoded under spec/schema.md, including the k
 | Header `sizes[n-1]` is not `Padme(size)` of manifest entry n | 5, 6 |
 | A padding byte is not zero | 6 |
 | SHA-256 of the unpadded part differs from the manifest's `sha256` | 6 |
+| A part of kind `text` is not valid UTF-8 (S16) | 6 |
 
 Any failure rejects the whole message. Lazy download means parts are fetched and verified one at a time: the owner may open and read the manifest before fetching any other part, and each later part passes every check above on its own when it is fetched.
 
@@ -251,6 +254,7 @@ The sealer needs randomness for the CEK (32 bytes) and for each HPKE encapsulati
 | S13 | Unique kids | No two wraps in a header and no two recipients in a descriptor share a kid; a decoder rejects either. The opener tries matching wraps in header order and takes the first that opens | Nightside | One wrap per recipient key; a deterministic opening rule |
 | S14 | Cover padding | None in wire version 1; Padme on each part is the only padding | Nightside | Keeps version 1 to one padding rule |
 | S15 | Releasing plaintext | Per chunk only after its tag verifies; a part is accepted only after all its checks; earlier output is provisional; `secret` parts and the manifest are released only whole | age specification, "Payload"; age(1) | Streams large parts without holding them in memory, without acting on unverified output |
+| S16 | Text parts | A part of kind `text` is valid UTF-8 before padding; a sealer refuses one that is not, an opener rejects the message | RFC 3629; Nightside | The kind promises text, and both sides enforce it, so no client has to guess at bytes it shows as text |
 ## Changes this implies for spec/schema.md
 
 Spec/schema.md is not edited by this document. The edits below are for a later change to it.
