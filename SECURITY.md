@@ -6,8 +6,19 @@ Do not rely on it to protect sources yet.
 
 ## Reporting a vulnerability
 
-The disclosure policy and the advisory process are TBD. They are not yet defined.
+Report privately through GitHub private vulnerability reporting on [github.com/starside-io/nightside](https://github.com/starside-io/nightside): open the Security tab and choose "Report a vulnerability".
+
+Do not open a public issue, pull request or discussion for a vulnerability.
+
+Include what you can of:
+
+- the affected part (spec section, crate, package or binary) and its version or commit
+- what an attacker can do, and under which assumptions
+- steps or a test case that reproduces it
+- any fix or mitigation you have in mind
 
 ## Advisories
 
-None have been published. The process for publishing them is not yet defined.
+Advisories are published as GitHub security advisories on [github.com/starside-io/nightside](https://github.com/starside-io/nightside/security/advisories). None have been published yet.
+
+When a release changes a suite or a default, its release notes carry a security advisory ([RELEASING.md](RELEASING.md), step 8).
