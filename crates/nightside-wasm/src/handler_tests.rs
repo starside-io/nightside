@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use nightside_carriers::http::{MemoryStore, PutOutcome, StoreOp, StoreReply, apply};
 
-use crate::error::Error;
+use crate::error::{Code, Error};
 use crate::handler::{
     Handler, OP_DELETE, OP_GET, OP_HAS_ROOM, OP_LIST, OP_PUT, REPLY_FAILED, STEP_DONE, STEP_STORE,
 };
@@ -206,7 +206,7 @@ fn inbox_request() -> (String, String, u64) {
 fn refuses_to_start_as_a_drop_must() {
     let refused = Handler::new(&read("http/descriptors/drop-offers-secret.cbor"), Some(1));
     assert!(
-        matches!(&refused, Err(Error::Rule(t)) if t.contains("secret")),
+        matches!(&refused, Err(Error::Rule(Code::DescriptorInvalid, t)) if t.contains("secret")),
         "{:?}",
         refused.err()
     );
@@ -340,7 +340,7 @@ fn two_interleaved_requests_keep_their_own_state() {
 
     // A finished handle cannot be resumed again.
     let stale = h.resume(&reply_layout(a, &StoreReply::HasRoom(true)));
-    assert!(matches!(stale, Err(Error::Rule(_))));
+    assert!(matches!(stale, Err(Error::Rule(Code::Internal, _))));
 }
 
 #[test]

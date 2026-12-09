@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 //! The `wasm-bindgen` exports. Byte slices in, one boxed byte slice out,
-//! and a JavaScript `Error` whose message is the [`Error`] text on failure.
+//! and on failure a JavaScript `Error` whose message is the [`Error`] text
+//! and whose `code` property is its [`Code`](crate::error::Code) name.
 //!
 //! Arguments holding secrets are `&mut [u8]`: the generated glue copies
 //! them into WebAssembly memory and back out after the call, so wiping
@@ -13,17 +14,35 @@ use alloc::vec::Vec;
 
 #[cfg(feature = "sender")]
 use nightside_core::Entropy;
-use wasm_bindgen::prelude::{JsError, wasm_bindgen};
+use wasm_bindgen::JsValue;
+use wasm_bindgen::prelude::wasm_bindgen;
 #[cfg(feature = "sender")]
 use zeroize::Zeroize;
 
 use crate::error::Error;
 
-fn thrown(e: &Error) -> JsError {
-    JsError::new(&e.to_string())
+#[wasm_bindgen]
+extern "C" {
+    /// The JavaScript `Error` class.
+    #[wasm_bindgen(js_name = Error)]
+    type JsErrorObject;
+
+    #[wasm_bindgen(constructor, js_class = "Error")]
+    fn new(message: &str) -> JsErrorObject;
+
+    #[wasm_bindgen(method, setter = code, js_class = "Error")]
+    fn set_code(this: &JsErrorObject, code: &str);
 }
 
-fn boxed(result: Result<Vec<u8>, Error>) -> Result<Box<[u8]>, JsError> {
+/// A JavaScript `Error` with the error's text as its message and its code
+/// as its `code` property.
+fn thrown(e: &Error) -> JsValue {
+    let error = JsErrorObject::new(&e.to_string());
+    error.set_code(e.code().name());
+    error.into()
+}
+
+fn boxed(result: Result<Vec<u8>, Error>) -> Result<Box<[u8]>, JsValue> {
     result.map(Vec::into_boxed_slice).map_err(|e| thrown(&e))
 }
 
@@ -50,7 +69,7 @@ fn take_entropy(entropy: &mut [u8]) -> Result<Entropy, Error> {
 /// documentation).
 #[cfg(feature = "sender")]
 #[wasm_bindgen]
-pub fn describe(descriptor: &[u8]) -> Result<Box<[u8]>, JsError> {
+pub fn describe(descriptor: &[u8]) -> Result<Box<[u8]>, JsValue> {
     boxed(crate::sender::describe(descriptor))
 }
 
@@ -64,7 +83,7 @@ pub fn seal(
     descriptor: &[u8],
     request: &mut [u8],
     entropy: &mut [u8],
-) -> Result<Box<[u8]>, JsError> {
+) -> Result<Box<[u8]>, JsValue> {
     let result =
         take_entropy(entropy).and_then(|fresh| crate::sender::seal(descriptor, request, fresh));
     request.zeroize();
@@ -74,7 +93,7 @@ pub fn seal(
 /// The descriptor URL for a carrier address or origin (H2, H5).
 #[cfg(feature = "sender")]
 #[wasm_bindgen]
-pub fn descriptor_url(location: &str) -> Result<alloc::string::String, JsError> {
+pub fn descriptor_url(location: &str) -> Result<alloc::string::String, JsValue> {
     crate::carrier::descriptor_url(location).map_err(|e| thrown(&e))
 }
 
@@ -85,7 +104,7 @@ pub fn read_descriptor(
     status: u16,
     body: &[u8],
     pin: Option<alloc::string::String>,
-) -> Result<Box<[u8]>, JsError> {
+) -> Result<Box<[u8]>, JsValue> {
     boxed(crate::carrier::read_descriptor(
         status,
         body,
@@ -100,7 +119,7 @@ pub fn send_request(
     descriptor: &[u8],
     envelope: &[u8],
     address: Option<alloc::string::String>,
-) -> Result<Box<[u8]>, JsError> {
+) -> Result<Box<[u8]>, JsValue> {
     boxed(crate::carrier::send_request(
         descriptor,
         envelope,
@@ -111,7 +130,7 @@ pub fn send_request(
 /// Reads a `POST {addr}/messages` response.
 #[cfg(feature = "sender")]
 #[wasm_bindgen]
-pub fn read_send(status: u16, body: &[u8]) -> Result<Box<[u8]>, JsError> {
+pub fn read_send(status: u16, body: &[u8]) -> Result<Box<[u8]>, JsValue> {
     boxed(crate::carrier::read_send(status, body))
 }
 
@@ -124,7 +143,7 @@ pub fn owner_request(
     call: &[u8],
     seeds: &mut [u8],
     entropy: &mut [u8],
-) -> Result<Box<[u8]>, JsError> {
+) -> Result<Box<[u8]>, JsValue> {
     let result = take_entropy(entropy)
         .and_then(|fresh| crate::owner_carrier::owner_request(descriptor, call, seeds, fresh));
     seeds.zeroize();
@@ -134,21 +153,21 @@ pub fn owner_request(
 /// Reads an inbox response.
 #[cfg(feature = "owner")]
 #[wasm_bindgen]
-pub fn read_inbox(status: u16, body: &[u8]) -> Result<Box<[u8]>, JsError> {
+pub fn read_inbox(status: u16, body: &[u8]) -> Result<Box<[u8]>, JsValue> {
     boxed(crate::owner_carrier::read_inbox(status, body))
 }
 
 /// Reads a fetch response and checks the envelope's id.
 #[cfg(feature = "owner")]
 #[wasm_bindgen]
-pub fn read_fetch(status: u16, body: &[u8], id: &[u8]) -> Result<Box<[u8]>, JsError> {
+pub fn read_fetch(status: u16, body: &[u8], id: &[u8]) -> Result<Box<[u8]>, JsValue> {
     boxed(crate::owner_carrier::read_fetch(status, body, id))
 }
 
 /// Reads an ack response.
 #[cfg(feature = "owner")]
 #[wasm_bindgen]
-pub fn read_ack(status: u16, body: &[u8]) -> Result<Box<[u8]>, JsError> {
+pub fn read_ack(status: u16, body: &[u8]) -> Result<Box<[u8]>, JsValue> {
     boxed(crate::owner_carrier::read_ack(status, body))
 }
 
@@ -156,7 +175,7 @@ pub fn read_ack(status: u16, body: &[u8]) -> Result<Box<[u8]>, JsError> {
 /// and verifies every part. Wipes `keys` before returning.
 #[cfg(feature = "owner")]
 #[wasm_bindgen]
-pub fn open(envelope: &[u8], keys: &mut [u8]) -> Result<Box<[u8]>, JsError> {
+pub fn open(envelope: &[u8], keys: &mut [u8]) -> Result<Box<[u8]>, JsValue> {
     let result = crate::owner::open(envelope, keys);
     keys.zeroize();
     match result {
@@ -181,7 +200,7 @@ impl DropHandler {
     /// start with it. `retry_after` is the `Retry-After` of 503 `full`, in
     /// seconds; absent keeps the handler's default.
     #[wasm_bindgen(constructor)]
-    pub fn new(descriptor: &[u8], retry_after: Option<u32>) -> Result<DropHandler, JsError> {
+    pub fn new(descriptor: &[u8], retry_after: Option<u32>) -> Result<DropHandler, JsValue> {
         crate::handler::Handler::new(descriptor, retry_after.map(u64::from))
             .map(|inner| DropHandler { inner })
             .map_err(|e| thrown(&e))
@@ -199,13 +218,13 @@ impl DropHandler {
     }
 
     /// Starts a request; returns the first step.
-    pub fn start(&mut self, request: &[u8]) -> Result<Box<[u8]>, JsError> {
+    pub fn start(&mut self, request: &[u8]) -> Result<Box<[u8]>, JsValue> {
         boxed(self.inner.start(request))
     }
 
     /// Resumes a waiting request with its store reply; returns the next
     /// step.
-    pub fn resume(&mut self, reply: &[u8]) -> Result<Box<[u8]>, JsError> {
+    pub fn resume(&mut self, reply: &[u8]) -> Result<Box<[u8]>, JsValue> {
         boxed(self.inner.resume(reply))
     }
 

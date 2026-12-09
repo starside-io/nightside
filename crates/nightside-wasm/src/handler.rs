@@ -35,7 +35,7 @@ use nightside_carriers::http::{
     HttpDrop, Pending, PutOutcome, Request, Response, Step, StoreOp, StoreReply,
 };
 
-use crate::error::Error;
+use crate::error::{Code, Error};
 use crate::layout::{Reader, Writer};
 
 /// First `u32` of a step: the response to write.
@@ -70,8 +70,8 @@ impl Handler {
     /// `retry_after` is the `Retry-After` of 503 `full`, in seconds; `None`
     /// keeps the handler's default.
     pub fn new(descriptor: &[u8], retry_after: Option<u64>) -> Result<Self, Error> {
-        let mut drop =
-            HttpDrop::new(descriptor.to_vec()).map_err(|e| Error::Rule(e.to_string()))?;
+        let mut drop = HttpDrop::new(descriptor.to_vec())
+            .map_err(|e| Error::Rule(Code::DescriptorInvalid, e.to_string()))?;
         if let Some(seconds) = retry_after {
             drop.set_retry_after(seconds);
         }
@@ -130,10 +130,9 @@ impl Handler {
     pub fn resume(&mut self, reply: &[u8]) -> Result<Vec<u8>, Error> {
         let mut r = Reader::new(reply);
         let handle = r.u32()?;
-        let pending = self
-            .pending
-            .remove(&handle)
-            .ok_or_else(|| Error::Rule("no request waits with this handle".into()))?;
+        let pending = self.pending.remove(&handle).ok_or_else(|| {
+            Error::Rule(Code::Internal, "no request waits with this handle".into())
+        })?;
         let reply = read_reply(&mut r)?;
         r.finish()?;
         let step = pending.resume(reply);

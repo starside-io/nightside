@@ -19,7 +19,7 @@ use nightside_carriers::http::{
 };
 use nightside_core::{Carrier, CarrierKind, Descriptor, Envelope, EnvelopeId};
 
-use crate::error::Error;
+use crate::error::{Code, Error};
 use crate::layout::{ABSENT, Writer};
 use crate::sender::{parse_fingerprint, verified, write_description};
 
@@ -62,18 +62,24 @@ pub fn choose_address<'d>(
                 .carriers
                 .iter()
                 .find(|c| c.addrs.iter().any(|a| a == given));
-            Err(Error::Rule(match listed {
-                Some(c) => match check_addr(c.kind, given) {
-                    Err(e) => format!("the address given is refused: {e}"),
-                    Ok(()) => "the address given is not an http or onion carrier address".into(),
+            Err(Error::Rule(
+                Code::AddressRefused,
+                match listed {
+                    Some(c) => match check_addr(c.kind, given) {
+                        Err(e) => format!("the address given is refused: {e}"),
+                        Ok(()) => {
+                            "the address given is not an http or onion carrier address".into()
+                        }
+                    },
+                    None => "the descriptor does not list the address given".into(),
                 },
-                None => "the descriptor does not list the address given".into(),
-            }))
+            ))
         }
         None => addresses(d)
             .find(|(_, c)| c.kind == CarrierKind::Http)
             .ok_or_else(|| {
                 Error::Rule(
+                    Code::AddressRefused,
                     "the descriptor lists no http carrier address; give an onion address explicitly"
                         .into(),
                 )
@@ -94,12 +100,20 @@ pub fn compact_cap(d: &Descriptor, carrier: &Carrier) -> u64 {
 /// /.well-known/nightside` on its origin (H2, H5). The origin must be
 /// `https`, or `http` with a `.onion` host (H15, decision 26).
 pub fn descriptor_url(location: &str) -> Result<String, Error> {
-    let origin = origin(location)
-        .ok_or_else(|| Error::Rule("the descriptor location is not an absolute URL".into()))?;
-    check_addr(CarrierKind::Onion, origin)
-        .map_err(|e| Error::Rule(format!("the descriptor location is refused: {e}")))?;
-    origin_descriptor_url(origin)
-        .ok_or_else(|| Error::Rule("the descriptor location is not an absolute URL".into()))
+    let not_absolute = || {
+        Error::Rule(
+            Code::AddressRefused,
+            "the descriptor location is not an absolute URL".into(),
+        )
+    };
+    let origin = origin(location).ok_or_else(not_absolute)?;
+    check_addr(CarrierKind::Onion, origin).map_err(|e| {
+        Error::Rule(
+            Code::AddressRefused,
+            format!("the descriptor location is refused: {e}"),
+        )
+    })?;
+    origin_descriptor_url(origin).ok_or_else(not_absolute)
 }
 
 /// Writes the result of a response whose status is not the endpoint's
@@ -129,9 +143,12 @@ pub fn read_descriptor(status: u16, body: &[u8], pin: Option<&str>) -> Result<Ve
     }
     let d = verified(body)?;
     if let Some(pin) = pin
-        && d.fingerprint()? != pin
+        && d.fingerprint()
+            .map_err(Error::core(Code::DescriptorInvalid))?
+            != pin
     {
         return Err(Error::Rule(
+            Code::FingerprintMismatch,
             "the descriptor's owner fingerprint is not the pinned fingerprint".into(),
         ));
     }
@@ -171,13 +188,17 @@ pub fn send_request(
     let (addr, carrier) = choose_address(&d, address)?;
     let cap = compact_cap(&d, carrier);
     if envelope.len() as u64 > cap {
-        return Err(Error::Rule(format!(
-            "the envelope is {} bytes, over the drop's compact cap of {cap} bytes; nothing sent",
-            envelope.len()
-        )));
+        return Err(Error::Rule(
+            Code::OverCompactCap,
+            format!(
+                "the envelope is {} bytes, over the drop's compact cap of {cap} bytes; nothing sent",
+                envelope.len()
+            ),
+        ));
     }
-    let decoded = Envelope::decode(envelope)?;
-    let id = EnvelopeId::from_header_bytes(decoded.header_bytes())?;
+    let decoded = Envelope::decode(envelope).map_err(Error::core(Code::EnvelopeInvalid))?;
+    let id = EnvelopeId::from_header_bytes(decoded.header_bytes())
+        .map_err(Error::core(Code::EnvelopeInvalid))?;
     let mut url = String::with_capacity(addr.len() + MESSAGES_PATH.len());
     url.push_str(addr);
     url.push_str(MESSAGES_PATH);

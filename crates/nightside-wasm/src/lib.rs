@@ -35,6 +35,36 @@
 //! A failed call throws a JavaScript `Error`. Its message is the core
 //! error's `Display` text when the core rejected the input, or one
 //! sentence naming the rule that failed. No message holds a secret.
+//! Messages may change; callers branch on the `code` property instead,
+//! one of the names of [`error::Code`]:
+//!
+//! ```text
+//! descriptor-invalid    the descriptor does not decode or verify, or a
+//!                       drop must not start with it (drop build)
+//! fingerprint-invalid   a fingerprint given is not 52 characters of
+//!                       lowercase base32
+//! fingerprint-mismatch  the descriptor's fingerprint is not the expected
+//!                       or pinned one
+//! type-refused          the type is not accepted, or several are and
+//!                       none was given
+//! profile-refused       the profile is unknown or not offered, or several
+//!                       are and none was given
+//! suite-refused         the suite is unknown, reserved or not listed
+//! recipient-missing     no recipient has a key for the suite
+//! address-refused       the address or location cannot be used, or there
+//!                       is no http address to default to
+//! over-compact-cap      the envelope is over the compact cap; not sent
+//! text-invalid          the message is not valid UTF-8
+//! envelope-invalid      the envelope to send does not decode
+//! open-failed           the envelope does not open with the keys, or
+//!                       fails a check
+//! key-invalid           a key is malformed, or the owner seeds are not
+//!                       the descriptor's owner key
+//! request-invalid       an owner call argument cannot be used (an id, a
+//!                       cursor, an ack list)
+//! response-invalid      a success response fails a check
+//! internal              anything else
+//! ```
 //!
 //! # Byte layouts
 //!
@@ -50,8 +80,13 @@
 //!       list   suite names, in the owner's order
 //!       list   accepted message types, in descriptor order
 //!       list   profile names, in wire id order
-//!       list   addresses of the http and onion carriers that are well
-//!              formed (spec/carriers/http.md H2), in descriptor order
+//!       u32 n, n x (text address, text kind, opt max)
+//!              addresses of the http and onion carriers that are well
+//!              formed (spec/carriers/http.md H2), in descriptor order,
+//!              each with its carrier's kind name and its `max` (8 bytes,
+//!              little-endian; absent when the carrier has none)
+//!       u64    limits.compact
+//!       u64    limits.message
 //! ```
 //!
 //! `seal(descriptor, request, entropy) -> out`, `entropy` exactly 32
@@ -62,6 +97,7 @@
 //!           opt text type          message type
 //!           opt text profile       profile name
 //!           opt text suite         suite name
+//!           opt text from          manifest `from`, as given
 //!           opt message            part 1, kind text, manifest body 1
 //!           u32 n, n x (opt text name, bytes data)
 //!                                  files, parts 2.. (or 1..), kind file
@@ -74,6 +110,7 @@
 //! keys = u32 n, n x (bytes kid, text suite name, bytes private key)
 //! out  = envelope id (32 bytes)
 //!        text type
+//!        opt text from        manifest `from`, absent when it has none
 //!        u32 body             0 when the manifest has none
 //!        u32 n, n x (text kind, opt text name, opt text media, bytes data)
 //! ```

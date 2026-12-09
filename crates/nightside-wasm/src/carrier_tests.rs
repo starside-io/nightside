@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use std::path::PathBuf;
 
 use crate::carrier::{descriptor_url, read_descriptor, read_send, send_request};
-use crate::error::Error;
+use crate::error::{Code, Error};
 use crate::layout::{ABSENT, Reader};
 
 fn read(path: &str) -> Vec<u8> {
@@ -17,9 +17,14 @@ fn read(path: &str) -> Vec<u8> {
 
 fn rule<T: core::fmt::Debug>(result: Result<T, Error>) -> String {
     match result {
-        Err(Error::Rule(text)) => text,
+        Err(Error::Rule(_, text)) => text,
         other => panic!("expected a rule error, got {other:?}"),
     }
+}
+
+/// The code name of a failed call.
+fn code<T: core::fmt::Debug>(result: Result<T, Error>) -> &'static str {
+    result.unwrap_err().code().name()
 }
 
 /// The status result of a reader: `None` on success, else the code.
@@ -92,13 +97,21 @@ fn read_descriptor_checks_status_signature_and_pin() {
     );
     let other = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     assert!(rule(read_descriptor(200, &minimal, Some(other))).contains("pinned"));
+    assert_eq!(
+        code(read_descriptor(200, &minimal, Some(other))),
+        "fingerprint-mismatch"
+    );
     assert!(rule(read_descriptor(200, &minimal, Some("short"))).contains("52 characters"));
+    assert_eq!(
+        code(read_descriptor(200, &minimal, Some("short"))),
+        "fingerprint-invalid"
+    );
     let mut tampered = minimal.clone();
     let last = tampered.len() - 1;
     tampered[last] ^= 1;
     assert!(matches!(
         read_descriptor(200, &tampered, None),
-        Err(Error::Core(_))
+        Err(Error::Core(Code::DescriptorInvalid, _))
     ));
     let not_found = read("http/examples/error-not-found.cbor");
     assert_eq!(
@@ -150,16 +163,50 @@ fn send_request_picks_the_address_and_checks_the_cap() {
         ))
         .contains("does not list")
     );
+    assert_eq!(
+        code(send_request(
+            &drop,
+            &envelope,
+            Some("https://other.example/v1")
+        )),
+        "address-refused"
+    );
 
     // drop-max: the http carrier's max of 1,024 caps the body.
     assert!(rule(send_request(&drop_max, &envelope, None)).contains("compact cap of 1024"));
+    assert_eq!(
+        code(send_request(&drop_max, &envelope, None)),
+        "over-compact-cap"
+    );
     assert!(send_request(&drop_max, &envelope, Some("http://exampleabcxyz.onion/v1")).is_ok());
 
     // Not an envelope.
     assert!(matches!(
         send_request(&minimal, b"\xa0", None),
-        Err(Error::Core(_))
+        Err(Error::Core(Code::EnvelopeInvalid, _))
     ));
+}
+
+#[test]
+fn the_description_carries_kinds_maxes_and_limits() {
+    let out = read_descriptor(200, &read("http/descriptors/drop-max.cbor"), None).unwrap();
+    let mut r = Reader::new(&out[4 + 52..]);
+    for _ in 0..3 {
+        let n = r.u32().unwrap();
+        for _ in 0..n {
+            r.text().unwrap();
+        }
+    }
+    assert_eq!(r.u32().unwrap(), 2);
+    assert_eq!(r.text().unwrap(), "https://drop.example.com/v1");
+    assert_eq!(r.text().unwrap(), "http");
+    assert_eq!(r.opt().unwrap(), Some(&1024u64.to_le_bytes()[..]));
+    assert_eq!(r.text().unwrap(), "http://exampleabcxyz.onion/v1");
+    assert_eq!(r.text().unwrap(), "onion");
+    assert_eq!(r.opt().unwrap(), None);
+    assert_eq!(r.u64().unwrap(), 262_144);
+    assert_eq!(r.u64().unwrap(), 2_147_483_648);
+    r.finish().unwrap();
 }
 
 #[test]
@@ -199,8 +246,8 @@ mod owner {
 
     use nightside_core::{Entropy, SuiteId, generate_key_pair};
 
-    use super::{hex, read, rule, status_result};
-    use crate::error::Error;
+    use super::{code, hex, read, rule, status_result};
+    use crate::error::{Code, Error};
     use crate::layout::Writer;
     use crate::owner_carrier::{CALL_INBOX, owner_request, read_ack, read_fetch, read_inbox};
 
@@ -251,6 +298,15 @@ mod owner {
             ))
             .contains("not the descriptor's owner key")
         );
+        assert_eq!(
+            code(owner_request(
+                &minimal,
+                &call,
+                &wrong,
+                Entropy::new([1; 32])
+            )),
+            "key-invalid"
+        );
         assert!(
             rule(owner_request(
                 &minimal,
@@ -286,7 +342,10 @@ mod owner {
             status_result(&read_inbox(401, &auth).unwrap()),
             Some(Some("auth".into()))
         );
-        assert!(matches!(read_inbox(200, b"\x00"), Err(Error::Rule(_))));
+        assert!(matches!(
+            read_inbox(200, b"\x00"),
+            Err(Error::Rule(Code::ResponseInvalid, _))
+        ));
         let envelope = read("sealed/xwing-one-recipient.cbor");
         let id = unhex("2c60b69aac845481d16d59bf3a8ab8562a18f864d190dc1e52627374f06ebba5");
         assert_eq!(
@@ -307,7 +366,12 @@ mod owner {
         let mut other = id.clone();
         other[0] ^= 1;
         assert!(rule(read_fetch(200, &envelope, &other)).contains("not the id requested"));
+        assert_eq!(code(read_fetch(200, &envelope, &other)), "response-invalid");
         assert!(rule(read_fetch(200, &envelope, b"short")).contains("52-character"));
+        assert_eq!(
+            code(read_fetch(200, &envelope, b"short")),
+            "request-invalid"
+        );
         assert_eq!(status_result(&read_ack(204, b"").unwrap()), None);
         assert_eq!(
             status_result(&read_ack(200, b"").unwrap()),
@@ -432,8 +496,9 @@ mod cycle {
         let mut h = Handler::new(&minimal, Some(60)).unwrap();
         let mut store = MemoryStore::new();
 
+        // fingerprint, type, profile, suite and from, all absent.
         let mut w = Writer::default();
-        for _ in 0..4 {
+        for _ in 0..5 {
             w.opt_text(None).unwrap();
         }
         w.bytes(b"hello").unwrap();

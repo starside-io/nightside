@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use nightside_core::{Kid, PrivateKey, RecipientKey, open as core_open};
 use zeroize::Zeroizing;
 
-use crate::error::Error;
+use crate::error::{Code, Error};
 use crate::layout::{Reader, Writer};
 use crate::sender::parse_suite;
 
@@ -21,9 +21,13 @@ pub fn read_keys(input: &[u8]) -> Result<Vec<(Kid, PrivateKey)>, Error> {
     let count = r.u32()?;
     let mut keys = Vec::new();
     for _ in 0..count {
-        let kid = Kid::new(r.bytes()?)?;
-        let suite = parse_suite(r.text()?)?;
-        let private_key = PrivateKey::from_bytes(suite, r.bytes()?)?;
+        let kid = Kid::new(r.bytes()?).map_err(Error::core(Code::KeyInvalid))?;
+        let suite = parse_suite(r.text()?).map_err(|e| match e {
+            Error::Rule(_, text) => Error::Rule(Code::KeyInvalid, text),
+            other => other,
+        })?;
+        let private_key =
+            PrivateKey::from_bytes(suite, r.bytes()?).map_err(Error::core(Code::KeyInvalid))?;
         keys.push((kid, private_key));
     }
     r.finish()?;
@@ -41,9 +45,10 @@ pub fn open(envelope: &[u8], keys: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
             private_key,
         })
         .collect();
-    let opened = core_open(envelope, &recipient_keys)?;
+    let opened = core_open(envelope, &recipient_keys).map_err(Error::core(Code::OpenFailed))?;
     let parts: Vec<Zeroizing<Vec<u8>>> = opened
-        .open_all_parts()?
+        .open_all_parts()
+        .map_err(Error::core(Code::OpenFailed))?
         .into_iter()
         .map(Zeroizing::new)
         .collect();
@@ -54,6 +59,8 @@ pub fn open(envelope: &[u8], keys: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
     let capacity = 32
         + 4
         + manifest.msg_type.len()
+        + 4
+        + text_len(manifest.from.as_ref())
         + 8
         + manifest
             .parts
@@ -69,6 +76,7 @@ pub fn open(envelope: &[u8], keys: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
     let mut w = Writer::with_capacity(capacity);
     w.raw(opened.envelope_id().as_bytes());
     w.text(&manifest.msg_type)?;
+    w.opt_text(manifest.from.as_ref())?;
     let body = match manifest.body {
         Some(n) => u32::try_from(n.get()).map_err(|_| Error::Layout)?,
         None => 0,

@@ -11,23 +11,25 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use nightside_core::{
-    Descriptor, Entropy, Fingerprint, Message, MessagePart, PartKind, PartNo, ProfileId,
-    RESERVED_SUITE_NAMES, RecipientPublicKey, SuiteId, seal as core_seal,
+    Descriptor, Entropy, Error as CoreError, Fingerprint, Message, MessagePart, PartKind, PartNo,
+    ProfileId, RESERVED_SUITE_NAMES, RecipientPublicKey, SuiteId, seal as core_seal,
 };
 
-use crate::error::Error;
-use crate::layout::{Reader, Writer};
+use crate::error::{Code, Error};
+use crate::layout::{ABSENT, Reader, Writer};
 
 /// Decodes a descriptor and verifies both owner signatures.
 pub fn verified(bytes: &[u8]) -> Result<Descriptor, Error> {
-    let descriptor = Descriptor::decode(bytes)?;
-    descriptor.verify()?;
+    let descriptor = Descriptor::decode(bytes).map_err(Error::core(Code::DescriptorInvalid))?;
+    descriptor
+        .verify()
+        .map_err(Error::core(Code::DescriptorInvalid))?;
     Ok(descriptor)
 }
 
-/// The `describe` export: the fingerprint, suites, accepted types and
-/// profiles of a verified descriptor, in the layout of the crate
-/// documentation.
+/// The `describe` export: the fingerprint, suites, accepted types,
+/// profiles, carrier addresses and limits of a verified descriptor, in the
+/// layout of the crate documentation.
 pub fn describe(bytes: &[u8]) -> Result<Vec<u8>, Error> {
     let descriptor = verified(bytes)?;
     let mut w = Writer::with_capacity(256);
@@ -37,9 +39,13 @@ pub fn describe(bytes: &[u8]) -> Result<Vec<u8>, Error> {
 
 /// Writes the `describe` layout of a verified descriptor: the fingerprint,
 /// suites, accepted types, profiles, then the well-formed addresses of
-/// its `http` and `onion` carriers (spec/carriers/http.md H2).
+/// its `http` and `onion` carriers (spec/carriers/http.md H2), each with
+/// its carrier's kind and `max`, then the descriptor's `limits`.
 pub fn write_description(descriptor: &Descriptor, w: &mut Writer) -> Result<(), Error> {
-    let fingerprint = descriptor.fingerprint()?.to_base32();
+    let fingerprint = descriptor
+        .fingerprint()
+        .map_err(Error::core(Code::DescriptorInvalid))?
+        .to_base32();
     w.raw(fingerprint.as_bytes());
     w.len(descriptor.suites.len())?;
     for suite in &descriptor.suites {
@@ -53,13 +59,19 @@ pub fn write_description(descriptor: &Descriptor, w: &mut Writer) -> Result<(), 
     for profile in descriptor.profiles.keys() {
         w.text(profile.name())?;
     }
-    let addresses: Vec<&str> = crate::carrier::addresses(descriptor)
-        .map(|(addr, _)| addr)
-        .collect();
+    let addresses: Vec<_> = crate::carrier::addresses(descriptor).collect();
     w.len(addresses.len())?;
-    for addr in addresses {
+    for (addr, carrier) in addresses {
         w.text(addr)?;
+        w.text(carrier.kind.name())?;
+        // `max` as an `opt` holding 8 bytes, little-endian.
+        match carrier.max {
+            Some(max) => w.bytes(&max.to_le_bytes())?,
+            None => w.u32(ABSENT),
+        }
     }
+    w.u64(descriptor.limits.compact);
+    w.u64(descriptor.limits.message);
     Ok(())
 }
 
@@ -75,6 +87,8 @@ pub struct Request<'a> {
     pub profile: Option<&'a str>,
     /// The suite name.
     pub suite: Option<&'a str>,
+    /// The sender details, the manifest `from`, exactly as given.
+    pub from: Option<&'a str>,
     /// The message text, which becomes part 1 and the manifest body.
     pub message: Option<&'a [u8]>,
     /// The files, each with its optional name.
@@ -89,6 +103,7 @@ impl<'a> Request<'a> {
         let msg_type = r.opt_text()?;
         let profile = r.opt_text()?;
         let suite = r.opt_text()?;
+        let from = r.opt_text()?;
         let message = r.opt()?;
         let count = r.u32()?;
         let mut files = Vec::new();
@@ -103,6 +118,7 @@ impl<'a> Request<'a> {
             msg_type,
             profile,
             suite,
+            from,
             message,
             files,
         })
@@ -149,12 +165,15 @@ pub fn seal(descriptor: &[u8], request: &[u8], entropy: Entropy) -> Result<Vec<u
         gate: None,
         sealed: None,
         msg_type,
-        from: None,
+        from: request.from.map(ToString::to_string),
         body: request.message.and_then(|_| PartNo::new(1)),
         reply: None,
         parts: &parts,
     };
-    let sealed = core_seal(&message, &recipients, entropy)?;
+    let sealed = core_seal(&message, &recipients, entropy).map_err(|e| match e {
+        CoreError::InvalidUtf8 => Error::Core(Code::TextInvalid, e),
+        _ => Error::Core(Code::Internal, e),
+    })?;
     let id = sealed.envelope_id.as_bytes();
     let mut out = Vec::with_capacity(id.len() + sealed.envelope.len());
     out.extend_from_slice(id);
@@ -164,8 +183,12 @@ pub fn seal(descriptor: &[u8], request: &[u8], entropy: Entropy) -> Result<Vec<u
 
 /// The expected fingerprint, from its 52-character text.
 pub fn parse_fingerprint(text: &str) -> Result<Fingerprint, Error> {
-    Fingerprint::from_base32(text)
-        .map_err(|_| Error::Rule("fingerprint must be 52 characters of lowercase base32".into()))
+    Fingerprint::from_base32(text).map_err(|_| {
+        Error::Rule(
+            Code::FingerprintInvalid,
+            "fingerprint must be 52 characters of lowercase base32".into(),
+        )
+    })
 }
 
 /// A profile by name.
@@ -174,21 +197,22 @@ pub fn parse_profile(name: &str) -> Result<ProfileId, Error> {
         .iter()
         .copied()
         .find(|p| p.name() == name)
-        .ok_or_else(|| Error::Rule(format!("unknown profile '{name}'")))
+        .ok_or_else(|| Error::Rule(Code::ProfileRefused, format!("unknown profile '{name}'")))
 }
 
 /// A suite by name. The reserved suites have names but no code.
 pub fn parse_suite(name: &str) -> Result<SuiteId, Error> {
     if RESERVED_SUITE_NAMES.contains(&name) {
-        return Err(Error::Rule(format!(
-            "suite {name} is reserved and not supported"
-        )));
+        return Err(Error::Rule(
+            Code::SuiteRefused,
+            format!("suite {name} is reserved and not supported"),
+        ));
     }
     SuiteId::ALL
         .iter()
         .copied()
         .find(|s| s.name() == name)
-        .ok_or_else(|| Error::Rule(format!("unknown suite '{name}'")))
+        .ok_or_else(|| Error::Rule(Code::SuiteRefused, format!("unknown suite '{name}'")))
 }
 
 /// Rejects the descriptor if the caller expects another fingerprint.
@@ -196,14 +220,19 @@ pub fn check_fingerprint(expected: Option<&Fingerprint>, d: &Descriptor) -> Resu
     let Some(expected) = expected else {
         return Ok(());
     };
-    let actual = d.fingerprint()?;
+    let actual = d
+        .fingerprint()
+        .map_err(Error::core(Code::DescriptorInvalid))?;
     if *expected == actual {
         Ok(())
     } else {
-        Err(Error::Rule(format!(
-            "descriptor fingerprint {} does not match the expected fingerprint; nothing sealed",
-            actual.to_base32()
-        )))
+        Err(Error::Rule(
+            Code::FingerprintMismatch,
+            format!(
+                "descriptor fingerprint {} does not match the expected fingerprint; nothing sealed",
+                actual.to_base32()
+            ),
+        ))
     }
 }
 
@@ -212,16 +241,22 @@ pub fn check_fingerprint(expected: Option<&Fingerprint>, d: &Descriptor) -> Resu
 pub fn choose_type(arg: Option<&str>, d: &Descriptor) -> Result<String, Error> {
     match arg {
         Some(t) if d.accepts.iter().any(|a| a == t) => Ok(t.into()),
-        Some(t) => Err(Error::Rule(format!(
-            "the descriptor does not accept type '{t}' (it accepts: {})",
-            d.accepts.join(", ")
-        ))),
+        Some(t) => Err(Error::Rule(
+            Code::TypeRefused,
+            format!(
+                "the descriptor does not accept type '{t}' (it accepts: {})",
+                d.accepts.join(", ")
+            ),
+        )),
         None => match d.accepts.as_slice() {
             [only] => Ok(only.clone()),
-            _ => Err(Error::Rule(format!(
-                "the descriptor accepts several types ({}); set the type option",
-                d.accepts.join(", ")
-            ))),
+            _ => Err(Error::Rule(
+                Code::TypeRefused,
+                format!(
+                    "the descriptor accepts several types ({}); set the type option",
+                    d.accepts.join(", ")
+                ),
+            )),
         },
     }
 }
@@ -239,17 +274,23 @@ pub fn choose_profile(arg: Option<ProfileId>, d: &Descriptor) -> Result<ProfileI
     };
     match arg {
         Some(p) if offered.contains(&p) => Ok(p),
-        Some(p) => Err(Error::Rule(format!(
-            "the descriptor does not offer profile {} (it offers: {})",
-            p.name(),
-            names()
-        ))),
+        Some(p) => Err(Error::Rule(
+            Code::ProfileRefused,
+            format!(
+                "the descriptor does not offer profile {} (it offers: {})",
+                p.name(),
+                names()
+            ),
+        )),
         None => match offered.as_slice() {
             [only] => Ok(*only),
-            _ => Err(Error::Rule(format!(
-                "the descriptor offers several profiles ({}); set the profile option",
-                names()
-            ))),
+            _ => Err(Error::Rule(
+                Code::ProfileRefused,
+                format!(
+                    "the descriptor offers several profiles ({}); set the profile option",
+                    names()
+                ),
+            )),
         },
     }
 }
@@ -260,20 +301,23 @@ pub fn choose_profile(arg: Option<ProfileId>, d: &Descriptor) -> Result<ProfileI
 pub fn choose_suite(arg: Option<SuiteId>, d: &Descriptor) -> Result<SuiteId, Error> {
     match arg {
         Some(s) if d.suites.contains(&s) => Ok(s),
-        Some(s) => Err(Error::Rule(format!(
-            "the descriptor does not list suite {} (it lists: {})",
-            s.name(),
-            d.suites
-                .iter()
-                .map(|s| s.name())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ))),
-        None => d
-            .suites
-            .first()
-            .copied()
-            .ok_or_else(|| Error::Rule("the descriptor lists no suite".into())),
+        Some(s) => Err(Error::Rule(
+            Code::SuiteRefused,
+            format!(
+                "the descriptor does not list suite {} (it lists: {})",
+                s.name(),
+                d.suites
+                    .iter()
+                    .map(|s| s.name())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        )),
+        None => {
+            d.suites.first().copied().ok_or_else(|| {
+                Error::Rule(Code::SuiteRefused, "the descriptor lists no suite".into())
+            })
+        }
     }
 }
 
@@ -291,10 +335,13 @@ pub fn recipients(suite: SuiteId, d: &Descriptor) -> Result<Vec<RecipientPublicK
         })
         .collect();
     if recipients.is_empty() {
-        return Err(Error::Rule(format!(
-            "no recipient in the descriptor has a key for suite {}",
-            suite.name()
-        )));
+        return Err(Error::Rule(
+            Code::RecipientMissing,
+            format!(
+                "no recipient in the descriptor has a key for suite {}",
+                suite.name()
+            ),
+        ));
     }
     Ok(recipients)
 }

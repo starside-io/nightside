@@ -1,33 +1,137 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 //! The one error type of this crate. Its `Display` text is the message of
-//! the JavaScript `Error` a call throws.
+//! the JavaScript `Error` a call throws, and its [`Code`] the `code`
+//! property of that `Error`.
 
 use alloc::string::String;
 use core::fmt;
 
+/// A stable, machine-readable name for why a call failed. Callers branch
+/// on these; the message text may change at any time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Code {
+    /// The descriptor does not decode strictly, its owner signatures do not
+    /// verify, or (drop build) a drop must not start with it.
+    DescriptorInvalid,
+    /// A fingerprint given is not 52 characters of lowercase base32.
+    FingerprintInvalid,
+    /// The descriptor's owner fingerprint is not the expected or pinned
+    /// one.
+    FingerprintMismatch,
+    /// The message type given is not one the descriptor accepts, or none
+    /// was given and it accepts several.
+    TypeRefused,
+    /// The profile given is unknown or not offered, or none was given and
+    /// the descriptor offers several.
+    ProfileRefused,
+    /// The suite given is unknown, reserved or not listed.
+    SuiteRefused,
+    /// No recipient in the descriptor has a key for the suite.
+    RecipientMissing,
+    /// The address or location given cannot be used, or the descriptor
+    /// has no `http` carrier address to default to.
+    AddressRefused,
+    /// The envelope is over the drop's compact cap; nothing was sent.
+    OverCompactCap,
+    /// The message text is not valid UTF-8 (spec/sealing.md, S16).
+    TextInvalid,
+    /// The envelope to send does not decode.
+    EnvelopeInvalid,
+    /// The envelope does not open with the keys given, or fails a check.
+    OpenFailed,
+    /// A key given is malformed, or the owner seeds are not the
+    /// descriptor's owner key.
+    KeyInvalid,
+    /// An argument of an owner call cannot be used: an envelope id that is
+    /// not 32 bytes or its 52-character text, a cursor or an ack list out
+    /// of range.
+    RequestInvalid,
+    /// A response with the success status fails a check: a malformed
+    /// body, or a fetched envelope whose id is not the one requested.
+    ResponseInvalid,
+    /// Anything else: a malformed call from the wrapper, or a failure no
+    /// caller can act on.
+    Internal,
+}
+
+impl Code {
+    /// Every code, for tests and documentation.
+    pub const ALL: [Self; 16] = [
+        Self::DescriptorInvalid,
+        Self::FingerprintInvalid,
+        Self::FingerprintMismatch,
+        Self::TypeRefused,
+        Self::ProfileRefused,
+        Self::SuiteRefused,
+        Self::RecipientMissing,
+        Self::AddressRefused,
+        Self::OverCompactCap,
+        Self::TextInvalid,
+        Self::EnvelopeInvalid,
+        Self::OpenFailed,
+        Self::KeyInvalid,
+        Self::RequestInvalid,
+        Self::ResponseInvalid,
+        Self::Internal,
+    ];
+
+    /// The code's name: kebab-case ASCII, stable across versions.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::DescriptorInvalid => "descriptor-invalid",
+            Self::FingerprintInvalid => "fingerprint-invalid",
+            Self::FingerprintMismatch => "fingerprint-mismatch",
+            Self::TypeRefused => "type-refused",
+            Self::ProfileRefused => "profile-refused",
+            Self::SuiteRefused => "suite-refused",
+            Self::RecipientMissing => "recipient-missing",
+            Self::AddressRefused => "address-refused",
+            Self::OverCompactCap => "over-compact-cap",
+            Self::TextInvalid => "text-invalid",
+            Self::EnvelopeInvalid => "envelope-invalid",
+            Self::OpenFailed => "open-failed",
+            Self::KeyInvalid => "key-invalid",
+            Self::RequestInvalid => "request-invalid",
+            Self::ResponseInvalid => "response-invalid",
+            Self::Internal => "internal",
+        }
+    }
+}
+
 /// Why a call failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
-    /// The core rejected the input. Shown as the core error's own text.
-    Core(nightside_core::Error),
-    /// A selection rule rejected the call (no secret in the text).
-    Rule(String),
+    /// The core rejected the input, in the step named by the code. Shown
+    /// as the core error's own text.
+    Core(Code, nightside_core::Error),
+    /// A selection or carrier rule rejected the call (no secret in the
+    /// text).
+    Rule(Code, String),
     /// A byte layout from JavaScript is malformed. The wrapper builds every
     /// layout, so this is a bug in the wrapper, not bad user input.
     Layout,
 }
 
-impl From<nightside_core::Error> for Error {
-    fn from(e: nightside_core::Error) -> Self {
-        Self::Core(e)
+impl Error {
+    /// A closure for `map_err` that files a core error under `code`.
+    pub fn core(code: Code) -> impl FnOnce(nightside_core::Error) -> Self {
+        move |e| Self::Core(code, e)
+    }
+
+    /// The stable code of this error.
+    pub const fn code(&self) -> Code {
+        match self {
+            Self::Core(code, _) | Self::Rule(code, _) => *code,
+            Self::Layout => Code::Internal,
+        }
     }
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Core(e) => fmt::Display::fmt(e, f),
-            Self::Rule(text) => f.write_str(text),
+            Self::Core(_, e) => fmt::Display::fmt(e, f),
+            Self::Rule(_, text) => f.write_str(text),
             Self::Layout => f.write_str("malformed call from the JavaScript wrapper"),
         }
     }

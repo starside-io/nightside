@@ -15,7 +15,7 @@ use nightside_core::{
 };
 
 use crate::carrier::{RESULT_OK, choose_address, write_request, write_status_error};
-use crate::error::Error;
+use crate::error::{Code, Error};
 use crate::layout::{Reader, Writer};
 use crate::sender::verified;
 
@@ -26,13 +26,28 @@ pub const CALL_FETCH: u32 = 1;
 /// `call` kind of `POST {addr}/inbox/ack` (H10).
 pub const CALL_ACK: u32 = 2;
 
+/// A failure of the `client` module of nightside-carriers, under the code
+/// of what failed: the arguments of a request, or a response.
 fn client(e: ClientError) -> Error {
-    Error::Rule(e.to_string())
+    let code = match e {
+        ClientError::Request(_) => Code::RequestInvalid,
+        ClientError::Signature(_) => Code::DescriptorInvalid,
+        ClientError::Fingerprint => Code::FingerprintMismatch,
+        ClientError::Status { .. } | ClientError::Malformed(_) | ClientError::IdMismatch => {
+            Code::ResponseInvalid
+        }
+    };
+    Error::Rule(code, e.to_string())
 }
 
 /// An envelope id given as its 32 bytes or as its 52-character text (H3).
 pub fn read_id(bytes: &[u8]) -> Result<EnvelopeId, Error> {
-    let bad = || Error::Rule("an envelope id is 32 bytes or its 52-character text".into());
+    let bad = || {
+        Error::Rule(
+            Code::RequestInvalid,
+            "an envelope id is 32 bytes or its 52-character text".into(),
+        )
+    };
     match bytes.len() {
         ENVELOPE_ID_LEN => <[u8; ENVELOPE_ID_LEN]>::try_from(bytes)
             .map(EnvelopeId)
@@ -45,13 +60,16 @@ pub fn read_id(bytes: &[u8]) -> Result<EnvelopeId, Error> {
     }
 }
 
+fn seed_length() -> Error {
+    Error::Rule(Code::KeyInvalid, "each owner seed is 32 bytes".into())
+}
+
 /// The owner private key from its two seeds, Ed25519 then ML-DSA-87.
 fn owner_key(seeds: &[u8]) -> Result<OwnerPrivateKey, Error> {
     let (ed25519, ml_dsa_87) = seeds
         .split_at_checked(OWNER_SEED_LEN)
-        .ok_or_else(|| Error::Rule("each owner seed is 32 bytes".into()))?;
-    OwnerPrivateKey::from_bytes(ed25519, ml_dsa_87)
-        .map_err(|_| Error::Rule("each owner seed is 32 bytes".into()))
+        .ok_or_else(seed_length)?;
+    OwnerPrivateKey::from_bytes(ed25519, ml_dsa_87).map_err(|_| seed_length())
 }
 
 /// Builds and signs one owner request (H7): verifies the descriptor,
@@ -67,6 +85,7 @@ pub fn owner_request(
     let key = owner_key(seeds)?;
     if key.public_key() != d.owner {
         return Err(Error::Rule(
+            Code::KeyInvalid,
             "the owner seeds are not the descriptor's owner key".into(),
         ));
     }

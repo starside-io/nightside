@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use nightside_core::{CarrierKind, Descriptor, Entropy, ProfileId, SuiteId};
 
-use crate::error::Error;
+use crate::error::{Code, Error};
 use crate::layout::{ABSENT, Reader, Writer};
 use crate::sender::{
     Request, check_fingerprint, choose_profile, choose_suite, choose_type, describe,
@@ -41,12 +41,17 @@ fn json_str(text: &str, key: &str) -> String {
 
 fn rule(result: Result<impl core::fmt::Debug, Error>) -> String {
     match result {
-        Err(Error::Rule(text)) => text,
+        Err(Error::Rule(_, text)) => text,
         other => panic!("expected a rule error, got {other:?}"),
     }
 }
 
-/// A request layout, as the JavaScript wrapper writes it.
+/// The code name of a failed call.
+fn code(result: Result<impl core::fmt::Debug, Error>) -> &'static str {
+    result.unwrap_err().code().name()
+}
+
+/// A request layout with no `from`, as the JavaScript wrapper writes it.
 fn request(
     fingerprint: Option<&str>,
     msg_type: Option<&str>,
@@ -55,8 +60,21 @@ fn request(
     message: Option<&[u8]>,
     files: &[(Option<&str>, &[u8])],
 ) -> Vec<u8> {
+    request_from(fingerprint, msg_type, profile, suite, None, message, files)
+}
+
+/// A request layout, as the JavaScript wrapper writes it.
+fn request_from(
+    fingerprint: Option<&str>,
+    msg_type: Option<&str>,
+    profile: Option<&str>,
+    suite: Option<&str>,
+    from: Option<&str>,
+    message: Option<&[u8]>,
+    files: &[(Option<&str>, &[u8])],
+) -> Vec<u8> {
     let mut w = Writer::default();
-    for text in [fingerprint, msg_type, profile, suite] {
+    for text in [fingerprint, msg_type, profile, suite, from] {
         w.opt_text(text.map(String::from).as_ref()).unwrap();
     }
     match message {
@@ -95,15 +113,32 @@ fn describe_reports_every_valid_signed_vector() {
         let suites = list();
         let accepts = list();
         let profiles = list();
-        let addresses = list();
+        let n = r.u32().unwrap();
+        let carriers: Vec<(String, String, Option<u64>)> = (0..n)
+            .map(|_| {
+                let addr = r.text().unwrap().into();
+                let kind = r.text().unwrap().into();
+                let max = r
+                    .opt()
+                    .unwrap()
+                    .map(|b| u64::from_le_bytes(b.try_into().unwrap()));
+                (addr, kind, max)
+            })
+            .collect();
         assert_eq!(
-            addresses,
+            carriers,
             d.carriers
                 .iter()
                 .filter(|c| matches!(c.kind, CarrierKind::Http | CarrierKind::Onion))
-                .flat_map(|c| c.addrs.clone())
+                .flat_map(|c| c.addrs.iter().map(|a| (
+                    a.clone(),
+                    String::from(c.kind.name()),
+                    c.max
+                )))
                 .collect::<Vec<_>>()
         );
+        assert_eq!(r.u64().unwrap(), d.limits.compact, "{name}");
+        assert_eq!(r.u64().unwrap(), d.limits.message, "{name}");
         assert_eq!(
             suites,
             d.suites.iter().map(|s| s.name()).collect::<Vec<_>>()
@@ -130,7 +165,7 @@ fn describe_rejects_every_invalid_signed_vector() {
         let path = entry.unwrap().path();
         let result = describe(&std::fs::read(&path).unwrap());
         assert!(
-            matches!(result, Err(Error::Core(_))),
+            matches!(result, Err(Error::Core(Code::DescriptorInvalid, _))),
             "{}: {result:?}",
             path.display()
         );
@@ -152,8 +187,11 @@ fn names_parse_and_reserved_suites_are_refused() {
         "suite hqc is reserved and not supported"
     );
     assert_eq!(rule(parse_suite("XWing")), "unknown suite 'XWing'");
+    assert_eq!(code(parse_suite("hqc")), "suite-refused");
+    assert_eq!(code(parse_suite("XWing")), "suite-refused");
     assert_eq!(parse_profile("tip"), Ok(ProfileId::Tip));
     assert_eq!(rule(parse_profile("tips")), "unknown profile 'tips'");
+    assert_eq!(code(parse_profile("tips")), "profile-refused");
 }
 
 #[test]
@@ -166,9 +204,14 @@ fn fingerprint_must_match_when_given() {
     let other = decoded("all-fields").fingerprint().unwrap();
     assert!(rule(check_fingerprint(Some(&other), &d)).contains("does not match"));
     assert_eq!(
+        code(check_fingerprint(Some(&other), &d)),
+        "fingerprint-mismatch"
+    );
+    assert_eq!(
         rule(parse_fingerprint("abc")),
         "fingerprint must be 52 characters of lowercase base32"
     );
+    assert_eq!(code(parse_fingerprint("abc")), "fingerprint-invalid");
 }
 
 #[test]
@@ -179,6 +222,8 @@ fn type_is_required_unless_only_one_is_accepted() {
     assert!(rule(choose_type(Some("tip/v2"), &minimal)).contains("does not accept type 'tip/v2'"));
     let several = decoded("several-recipients");
     assert!(rule(choose_type(None, &several)).contains("several types"));
+    assert_eq!(code(choose_type(None, &several)), "type-refused");
+    assert_eq!(code(choose_type(Some("tip/v2"), &minimal)), "type-refused");
     assert_eq!(
         choose_type(Some("contact/v1"), &several).unwrap(),
         "contact/v1"
@@ -192,6 +237,11 @@ fn profile_is_required_unless_only_one_is_offered() {
     assert!(rule(choose_profile(Some(ProfileId::Secret), &minimal)).contains("does not offer"));
     let several = decoded("several-recipients");
     assert!(rule(choose_profile(None, &several)).contains("several profiles"));
+    assert_eq!(code(choose_profile(None, &several)), "profile-refused");
+    assert_eq!(
+        code(choose_profile(Some(ProfileId::Secret), &minimal)),
+        "profile-refused"
+    );
     assert_eq!(
         choose_profile(Some(ProfileId::Contact), &several),
         Ok(ProfileId::Contact)
@@ -211,6 +261,10 @@ fn suite_defaults_to_the_owners_first() {
     assert!(
         rule(choose_suite(Some(SuiteId::MlKem1024P384), &minimal))
             .contains("does not list suite mlkem1024-p384")
+    );
+    assert_eq!(
+        code(choose_suite(Some(SuiteId::MlKem1024P384), &minimal)),
+        "suite-refused"
     );
 }
 
@@ -235,6 +289,7 @@ fn every_recipient_with_a_key_for_the_suite_is_chosen() {
         rule(recipients(SuiteId::XWing, &none)),
         "no recipient in the descriptor has a key for suite xwing"
     );
+    assert_eq!(code(recipients(SuiteId::XWing, &none)), "recipient-missing");
 }
 
 #[test]
@@ -252,6 +307,7 @@ fn request_layout_reads_back() {
     assert_eq!(r.msg_type, None);
     assert_eq!(r.profile, Some("tip"));
     assert_eq!(r.suite, None);
+    assert_eq!(r.from, None);
     assert_eq!(r.message, Some(&b"hi"[..]));
     assert_eq!(r.files, [(Some("a.txt"), &b"A"[..]), (None, &b""[..])]);
     let mut longer = bytes.clone();
@@ -307,7 +363,12 @@ fn seal_checks_options_before_sealing() {
     let last = tampered.len() - 1;
     tampered[last] ^= 1;
     let req = request(None, Some("tip/v1"), Some("tip"), None, None, &[]);
-    assert!(matches!(seal(&tampered, &req, e()), Err(Error::Core(_))));
+    assert!(matches!(
+        seal(&tampered, &req, e()),
+        Err(Error::Core(Code::DescriptorInvalid, _))
+    ));
+    let not_utf8 = request(None, Some("tip/v1"), Some("tip"), None, Some(b"\xff"), &[]);
+    assert_eq!(code(seal(&d, &not_utf8, e())), "text-invalid");
     let ok = seal(&d, &req, e()).unwrap();
     assert!(ok.len() > 32);
 }
@@ -319,8 +380,8 @@ mod owner {
 
     use nightside_core::{Entropy, SuiteId, generate_key_pair};
 
-    use super::{SIGNED, decoded, read, request, signed};
-    use crate::error::Error;
+    use super::{SIGNED, code, decoded, read, request, request_from, signed};
+    use crate::error::{Code, Error};
     use crate::layout::{Reader, Writer};
     use crate::owner::open;
     use crate::sender::seal;
@@ -425,9 +486,16 @@ mod owner {
     }
 
     fn parse_opened(out: &[u8]) -> ([u8; 32], String, u32, Vec<Part>) {
+        let (id, msg_type, _, body, parts) = parse_opened_from(out);
+        (id, msg_type, body, parts)
+    }
+
+    /// The `open` layout, with the manifest `from`.
+    fn parse_opened_from(out: &[u8]) -> ([u8; 32], String, Option<String>, u32, Vec<Part>) {
         let id: [u8; 32] = out[..32].try_into().unwrap();
         let mut r = Reader::new(&out[32..]);
         let msg_type = r.text().unwrap().into();
+        let from = r.opt_text().unwrap().map(String::from);
         let body = r.u32().unwrap();
         let n = r.u32().unwrap();
         let parts = (0..n)
@@ -439,7 +507,7 @@ mod owner {
             })
             .collect();
         r.finish().unwrap();
-        (id, msg_type, body, parts)
+        (id, msg_type, from, body, parts)
     }
 
     #[test]
@@ -528,7 +596,10 @@ mod owner {
             let key = unhex(&super::json_str(&sidecar, "private_key"));
             let result = open(&envelope, &keys_layout(&[(&kid, &suite, &key)]));
             if file.starts_with("invalid/") {
-                assert!(matches!(result, Err(Error::Core(_))), "{file}");
+                assert!(
+                    matches!(result, Err(Error::Core(Code::OpenFailed, _))),
+                    "{file}"
+                );
             } else {
                 let (id, ..) = parse_opened(&result.unwrap());
                 assert_eq!(hex(&id), super::json_str(&sidecar, "envelope_id"), "{file}");
@@ -543,12 +614,55 @@ mod owner {
         let bad_len = keys_layout(&[(b"k1", "xwing", &[0; 31])]);
         assert!(matches!(
             crate::owner::read_keys(&bad_len),
-            Err(Error::Core(_))
+            Err(Error::Core(Code::KeyInvalid, _))
         ));
         let bad_suite = keys_layout(&[(b"k1", "frodokem976", &[0; 32])]);
         assert!(matches!(
             crate::owner::read_keys(&bad_suite),
-            Err(Error::Rule(_))
+            Err(Error::Rule(Code::KeyInvalid, _))
         ));
     }
+
+    #[test]
+    fn from_round_trips_and_is_absent_unless_given() {
+        let keys = signed_keys();
+        let (_, kid, _, private_key) = keys.iter().find(|k| k.0 == "minimal").unwrap();
+        let layout = keys_layout(&[(kid, "xwing", private_key)]);
+        for from in [
+            None,
+            Some("Ada, ada@example.com"),
+            Some("caf\u{e9} \u{1f319}"),
+        ] {
+            let req = request_from(None, None, None, None, from, Some(b"hi"), &[]);
+            let out = seal(&signed("minimal"), &req, Entropy::new([3; 32])).unwrap();
+            let opened = open(&out[32..], &layout).unwrap();
+            let (_, msg_type, got, body, parts) = parse_opened_from(&opened);
+            assert_eq!(got.as_deref(), from);
+            assert_eq!((msg_type.as_str(), body, parts.len()), ("tip/v1", 1, 1));
+        }
+    }
+
+    #[test]
+    fn open_failures_have_the_open_failed_code() {
+        let req = request(None, None, None, None, Some(b"hi"), &[]);
+        let out = seal(&signed("minimal"), &req, Entropy::new([4; 32])).unwrap();
+        let wrong = keys_layout(&[(b"zz", "xwing", &[9; 32])]);
+        assert_eq!(code(open(&out[32..], &wrong)), "open-failed");
+        assert_eq!(code(open(b"not an envelope", &wrong)), "open-failed");
+    }
+}
+
+#[test]
+fn codes_are_unique_kebab_case_names() {
+    let names: Vec<&str> = Code::ALL.iter().map(|c| c.name()).collect();
+    for (i, name) in names.iter().enumerate() {
+        assert!(!name.is_empty());
+        assert!(
+            name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'),
+            "{name}"
+        );
+        assert!(!names[..i].contains(name), "{name} twice");
+    }
+    assert_eq!(Error::Layout.code(), Code::Internal);
+    assert_eq!(code(Request::read(&[1])), "internal");
 }
