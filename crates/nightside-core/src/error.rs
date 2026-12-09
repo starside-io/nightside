@@ -140,6 +140,9 @@ pub enum Error {
     /// (`+`, `/` and `=` included), a length no byte string encodes to, or
     /// non-zero unused trailing bits.
     InvalidBase64,
+    /// A descriptor's `profiles` sets `archive` on a profile other than
+    /// `tip` (spec/schema.md, "Archive only on tip").
+    ArchiveNotAllowed,
 }
 
 impl fmt::Display for Error {
@@ -190,6 +193,7 @@ impl fmt::Display for Error {
             Self::PartHash => "part SHA-256 mismatch",
             Self::RequestAuth => "owner request authentication failed",
             Self::InvalidBase64 => "invalid base64url text",
+            Self::ArchiveNotAllowed => "archive set on a profile other than tip",
         })
     }
 }

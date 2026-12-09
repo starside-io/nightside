@@ -94,7 +94,12 @@ test("a whole cycle over a socket, through the onion address", async () => {
   const owner = ownerKey();
   const d = await getDescriptor(ONION, { fetch: onionFetch });
   assert.deepEqual(d.addresses, ["https://drop.example.com/v1", ONION]);
-  const sealed = await seal(d, { message: "over the socket", type: "tip/v1", profile: "tip" });
+  // contact, not tip: the drop descriptor archives tip, and this ack must delete.
+  const sealed = await seal(d, {
+    message: "over the socket",
+    type: "contact/v1",
+    profile: "contact",
+  });
 
   // The onion address is used only when given.
   await assert.rejects(send(d, sealed, { fetch: onionFetch }), /could not be reached/);

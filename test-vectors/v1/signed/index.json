@@ -5,6 +5,8 @@
     {"name": "several-recipients", "file": "several-recipients.cbor", "expect": "valid", "description": "Three recipients across both suites: one mlkem1024-p384 only, one xwing only, one with both."}
   ],
   "invalid": [
+    {"name": "archive-on-file", "file": "invalid/archive-on-file.cbor", "base": "minimal", "expect": "ArchiveNotAllowed", "reason": "profiles also offers file (4) with archive set ({1: {}, 4: {2: true}}), and both signatures are valid over that body. Archive is allowed on tip only, so the decoder already rejects it."},
+    {"name": "archive-on-secret", "file": "invalid/archive-on-secret.cbor", "base": "minimal", "expect": "ArchiveNotAllowed", "reason": "profiles also offers secret (2) with archive set ({1: {}, 2: {2: true}}), and both signatures are valid over that body. Archive is allowed on tip only, so the decoder already rejects it."},
     {"name": "body-byte-changed", "file": "invalid/body-byte-changed.cbor", "base": "minimal", "expect": "SignatureInvalid", "reason": "One byte of the signed body changed after signing: the message type tip/v1 became tip/v2."},
     {"name": "ed25519-key-swapped", "file": "invalid/ed25519-key-swapped.cbor", "base": "minimal", "expect": "SignatureInvalid", "reason": "The Ed25519 key in owner replaced with another valid Ed25519 key; the signatures are unchanged."},
     {"name": "ed25519-sig-bit-flipped", "file": "invalid/ed25519-sig-bit-flipped.cbor", "base": "minimal", "expect": "SignatureInvalid", "reason": "The lowest bit of the first byte of the Ed25519 signature flipped."},

@@ -120,6 +120,16 @@ pub fn invalid_defs() -> Vec<InvalidDef> {
     };
     let mut defs = vec![
         def(
+            "archive-on-file",
+            "profiles also offers file (4) with archive set ({1: {}, 4: {2: true}}), and both signatures are valid over that body. Archive is allowed on tip only, so the decoder already rejects it.",
+            Error::ArchiveNotAllowed,
+        ),
+        def(
+            "archive-on-secret",
+            "profiles also offers secret (2) with archive set ({1: {}, 2: {2: true}}), and both signatures are valid over that body. Archive is allowed on tip only, so the decoder already rejects it.",
+            Error::ArchiveNotAllowed,
+        ),
+        def(
             "body-byte-changed",
             "One byte of the signed body changed after signing: the message type tip/v1 became tip/v2.",
             Error::SignatureInvalid,
@@ -422,6 +432,31 @@ fn sig_of(ed: Vec<u8>, ml: Vec<u8>) -> OwnerSig {
         .collect()
 }
 
+/// The profiles entry of `minimal` (`8: {1: {}}`) and the ones the
+/// archive vectors put in its place, with archive set on file or secret.
+pub const MINIMAL_PROFILES: &str = "08a101a0";
+pub const ARCHIVE_ON_FILE_PROFILES: &str = "08a201a004a102f5";
+pub const ARCHIVE_ON_SECRET_PROFILES: &str = "08a201a002a102f5";
+
+/// The bytes of a signed descriptor whose unsigned map is `unsigned`,
+/// with both signatures made with the owner key of `base` over its
+/// `descriptor-to-sign`: for bodies the encoder refuses to write.
+#[cfg(feature = "open")]
+fn sign_raw_body(base: &Built, unsigned: &[u8], rnd: [u8; 32]) -> Vec<u8> {
+    let d = &base.descriptor;
+    let signing = d.signing_bytes().unwrap();
+    let prefix_len = signing.len() - d.unsigned().encode().unwrap().len();
+    let mut message = signing[..prefix_len].to_vec();
+    message.extend_from_slice(unsigned);
+    let (ed, ml) = raw_sign(&base.owner.private, &message, b"", rnd);
+    // One more entry in the map head (below 24 entries, one byte).
+    let mut out = vec![unsigned[0] + 1];
+    out.extend_from_slice(&unsigned[1..]);
+    out.push(0x0a);
+    out.extend_from_slice(&pair_map(&ed, &ml));
+    out
+}
+
 /// The bytes of an invalid vector, from its base.
 #[cfg(feature = "open")]
 pub fn build_invalid(name: &str, base: &Built) -> Vec<u8> {
@@ -443,7 +478,17 @@ pub fn build_invalid(name: &str, base: &Built) -> Vec<u8> {
         changed.encode().unwrap()
     };
     let rnd = first_draw(sign_entropy(base.def.name));
+    let with_profiles = |profiles: &str| {
+        let unsigned = replace_once(
+            &d.unsigned().encode().unwrap(),
+            &unhex(MINIMAL_PROFILES),
+            &unhex(profiles),
+        );
+        sign_raw_body(base, &unsigned, rnd)
+    };
     match name {
+        "archive-on-file" => with_profiles(ARCHIVE_ON_FILE_PROFILES),
+        "archive-on-secret" => with_profiles(ARCHIVE_ON_SECRET_PROFILES),
         "body-byte-changed" => with(&|c| c.accepts[0] = "tip/v2".into()),
         "ed25519-key-swapped" => {
             let key = other().get(SigAlg::Ed25519).unwrap().clone();

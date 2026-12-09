@@ -65,7 +65,13 @@ mod tests {
     #[test]
     fn ttl_lookup() {
         let profiles: Profiles = [
-            (ProfileId::Tip, ProfileRules::default()),
+            (
+                ProfileId::Tip,
+                ProfileRules {
+                    ttl: None,
+                    archive: true,
+                },
+            ),
             (
                 ProfileId::Contact,
                 ProfileRules {
@@ -73,13 +79,7 @@ mod tests {
                     archive: false,
                 },
             ),
-            (
-                ProfileId::File,
-                ProfileRules {
-                    ttl: None,
-                    archive: true,
-                },
-            ),
+            (ProfileId::File, ProfileRules::default()),
             (ProfileId::Secret, ProfileRules::default()),
         ]
         .into_iter()
@@ -89,8 +89,8 @@ mod tests {
         assert_eq!(ttl(&profiles, ProfileId::File), Some(604_800));
         assert_eq!(ttl(&profiles, ProfileId::Secret), None);
         assert_eq!(ttl(&profiles, ProfileId::Hook), None);
-        assert!(archives(&profiles, ProfileId::File));
-        assert!(!archives(&profiles, ProfileId::Tip));
+        assert!(archives(&profiles, ProfileId::Tip));
+        assert!(!archives(&profiles, ProfileId::File));
         assert!(!archives(&profiles, ProfileId::Agent));
         assert!(is_taken(ProfileId::Contact));
         for p in [

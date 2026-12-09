@@ -154,7 +154,9 @@ pub struct ProfileRules {
     pub ttl: Option<u64>,
     /// Key 2, `archive`: `? 2 => true`. `true` encodes the key with the
     /// value `true`; `false` leaves it absent. `false` never goes on the
-    /// wire, and a decoder rejects it.
+    /// wire, and a decoder rejects it. Only the `tip` entry may set it: a
+    /// descriptor with `archive` on any other profile fails to decode,
+    /// encode or sign with [`Error::ArchiveNotAllowed`].
     pub archive: bool,
 }
 
@@ -262,6 +264,14 @@ impl Body<'_> {
         check_non_empty(self.carriers.len())?;
         check_non_empty(self.accepts.len())?;
         check_non_empty(self.profiles.len())?;
+        // Archive only on tip (spec/schema.md, "Archive only on tip").
+        if self
+            .profiles
+            .iter()
+            .any(|(profile, rules)| rules.archive && profile != ProfileId::Tip)
+        {
+            return Err(Error::ArchiveNotAllowed);
+        }
         Ok(())
     }
 
@@ -1058,6 +1068,41 @@ mod tests {
             },
         );
         assert_eq!(d.encode().unwrap(), map_of(&UNSIGNED));
+    }
+
+    #[test]
+    fn rejects_archive_off_tip() {
+        // Tip with archive decodes (round_trip_variants); every other
+        // profile id, 2 (secret) to 7 (agent), with archive does not.
+        for profile in 2..=7u8 {
+            let profiles = alloc::format!("08a201a0{profile:02x}a102f5");
+            assert_eq!(
+                decode_err(&set(&signed(), "08", &profiles)),
+                Error::ArchiveNotAllowed,
+                "{profile}"
+            );
+            assert_eq!(
+                UnsignedDescriptor::decode(&map_of(&set(&UNSIGNED, "08", &profiles))),
+                Err(Error::ArchiveNotAllowed),
+                "{profile}"
+            );
+        }
+        // Encoding, the signed bytes and so signing refuse it too.
+        for profile in [ProfileId::Secret, ProfileId::File] {
+            let mut d = example();
+            d.profiles.insert(
+                profile,
+                ProfileRules {
+                    ttl: None,
+                    archive: true,
+                },
+            );
+            assert_eq!(d.encode(), Err(Error::ArchiveNotAllowed));
+            assert_eq!(d.signing_bytes(), Err(Error::ArchiveNotAllowed));
+            let u = d.unsigned();
+            assert_eq!(u.encode(), Err(Error::ArchiveNotAllowed));
+            assert_eq!(u.signing_bytes(), Err(Error::ArchiveNotAllowed));
+        }
     }
 
     #[test]

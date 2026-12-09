@@ -78,7 +78,8 @@ test("JS client against the Rust drop", { skip }, async (t) => {
     const owner = ownerKey();
     const options = { fetch: fetchOnion, address: ONION };
     const d = await getDescriptor(ONION, { fetch: fetchOnion });
-    const sealed = await seal(d, { message: "cross", type: "tip/v1", profile: "tip" });
+    // contact, not tip: the drop descriptor archives tip, and this ack must delete.
+    const sealed = await seal(d, { message: "cross", type: "contact/v1", profile: "contact" });
     const sent = await send(d, sealed, options);
     const page = await inbox(d, owner, options);
     assert.ok(page.entries.some((e) => e.idText === sent.idText));

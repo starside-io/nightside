@@ -103,7 +103,7 @@ v1/signed/
   invalid/NAME.cbor     a descriptor that verification must reject
 ```
 
-`expect` in `index.json` is `valid`, or for an invalid vector the nightside-core error it fails with: `SignatureInvalid` (a signature does not verify), `InvalidLength` (a signature of the wrong length) or `AlgorithmSet` (`owner` or `sig` does not hold exactly -19 and -50).
+`expect` in `index.json` is `valid`, or for an invalid vector the nightside-core error it fails with: `SignatureInvalid` (a signature does not verify), `InvalidLength` (a signature of the wrong length), `AlgorithmSet` (`owner` or `sig` does not hold exactly -19 and -50) or `ArchiveNotAllowed` (`archive` set on a profile other than `tip`).
 
 `NAME.json` of a valid vector holds, as lowercase hex unless noted:
 
@@ -114,7 +114,7 @@ v1/signed/
 
 The recipient public keys are real keys generated from fixed seeds; they play no part in the signature beyond being signed bytes.
 
-Each invalid vector starts from `minimal` and has exactly one defect, named in its `reason`: a flipped bit in either signature, a changed body byte, either owner key swapped for another valid key, a signature over the unsigned descriptor without the context wrapper, an ML-DSA-87 signature made with a non-empty context, a signature of the wrong length, or a missing algorithm in `owner` or `sig`. The three missing-algorithm vectors (`owner-only-ed25519`, `sig-missing-ed25519`, `sig-missing-ml-dsa-87`) are already rejected by a strict decoder, since the schema requires exactly -19 and -50 in both maps; the others decode and fail only at verification.
+Each invalid vector starts from `minimal` and has exactly one defect, named in its `reason`: a flipped bit in either signature, a changed body byte, either owner key swapped for another valid key, a signature over the unsigned descriptor without the context wrapper, an ML-DSA-87 signature made with a non-empty context, a signature of the wrong length, a missing algorithm in `owner` or `sig`, or `archive` on a profile other than `tip`. The three missing-algorithm vectors (`owner-only-ed25519`, `sig-missing-ed25519`, `sig-missing-ml-dsa-87`) are already rejected by a strict decoder, since the schema requires exactly -19 and -50 in both maps. So are the two archive vectors (`archive-on-file`, `archive-on-secret`), whose signatures are valid over their body: the schema allows `archive` on `tip` only (spec/schema.md, decision 37). The others decode and fail only at verification.
 
 ### What an implementation must do
 

@@ -251,7 +251,7 @@ pub fn descriptor_defs() -> Vec<DescriptorDef> {
         def(
             "drop",
             None,
-            "The base drop: suites mlkem1024-p384 and xwing; recipients k1, k2 and k3 with keys for both; an http carrier at https://drop.example.com/v1 and an onion carrier at http://exampleabcxyz.onion/v1, neither with max; compact limit 262,144; profiles tip, contact (ttl 86,400) and file (archive).",
+            "The base drop: suites mlkem1024-p384 and xwing; recipients k1, k2 and k3 with keys for both; an http carrier at https://drop.example.com/v1 and an onion carrier at http://exampleabcxyz.onion/v1, neither with max; compact limit 262,144; profiles tip (archive), contact (ttl 86,400) and file.",
         ),
         def(
             "drop-large",
@@ -300,9 +300,9 @@ fn recipient(name: &str, kid: &[u8]) -> Recipient {
 pub fn unsigned_descriptor(name: &str, owner: nightside_core::OwnerKey) -> UnsignedDescriptor {
     let rules = |ttl, archive| ProfileRules { ttl, archive };
     let mut profiles: nightside_core::Profiles = [
-        (ProfileId::Tip, rules(None, false)),
+        (ProfileId::Tip, rules(None, true)),
         (ProfileId::Contact, rules(Some(86_400), false)),
-        (ProfileId::File, rules(None, true)),
+        (ProfileId::File, rules(None, false)),
     ]
     .into_iter()
     .collect();

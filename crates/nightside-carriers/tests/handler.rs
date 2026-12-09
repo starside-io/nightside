@@ -10,7 +10,7 @@ use nightside_carriers::http::{
     self, ClientRequest, Cursor, ErrorCode, HttpDrop, MemoryStore, PutOutcome, Request, Response,
     Step, Store, StoreError, StoreOp, StoreReply, decode_error,
 };
-use nightside_core::{Entropy, Envelope, EnvelopeId, OwnerKeyPair};
+use nightside_core::{Entropy, Envelope, EnvelopeId, OwnerKeyPair, ProfileId, ProfileRules};
 
 #[path = "support/http.rs"]
 mod support;
@@ -35,6 +35,27 @@ impl Fixture {
         let drop = HttpDrop::new(support::descriptor_bytes("drop", &owner)).unwrap();
         Self {
             drop,
+            owner,
+            store: MemoryStore::new(),
+            entropy: 0,
+        }
+    }
+
+    /// A drop with the `drop` descriptor minus its one archive rule (on
+    /// tip), so that an ack deletes every message.
+    fn without_archive() -> Self {
+        let owner = support::owner();
+        let mut unsigned = support::unsigned_descriptor("drop", owner.public.clone());
+        unsigned
+            .profiles
+            .insert(ProfileId::Tip, ProfileRules::default());
+        let descriptor = unsigned
+            .sign(&owner.private, Entropy::new([0x7a; 32]))
+            .unwrap()
+            .encode()
+            .unwrap();
+        Self {
+            drop: HttpDrop::new(descriptor).unwrap(),
             owner,
             store: MemoryStore::new(),
             entropy: 0,
@@ -178,7 +199,9 @@ fn raw(fixture: &mut Fixture, method: &str, target: &str, body: &[u8], now: u64)
 
 #[test]
 fn send_list_fetch_ack() {
-    let mut f = Fixture::new();
+    // Both messages are tip, which the drop descriptor archives; this
+    // test is about an ack that deletes.
+    let mut f = Fixture::without_archive();
     let xwing = read_v1("sealed/xwing-one-recipient.cbor");
     let mlkem = read_v1("sealed/mlkem1024-p384-one-recipient.cbor");
     let now = H + 10;
@@ -386,18 +409,18 @@ fn expiry_hides_at_the_exact_second() {
 #[test]
 fn archive_profile_keeps_message_after_ack() {
     let mut f = Fixture::new();
-    // file has archive: true in the drop descriptor.
-    let file = read_v1("sealed/mlkem1024-p384-three-recipients.cbor");
+    // tip has archive: true in the drop descriptor.
     let tip = read_v1("sealed/xwing-one-recipient.cbor");
-    f.send(&file, NOW);
+    let file = read_v1("sealed/mlkem1024-p384-three-recipients.cbor");
     f.send(&tip, NOW);
-    assert_eq!(f.ack(&[id_of(&file), id_of(&tip)], NOW).status, 204);
+    f.send(&file, NOW);
+    assert_eq!(f.ack(&[id_of(&tip), id_of(&file)], NOW).status, 204);
     let page = f.inbox(None, NOW);
     assert_eq!(page.entries.len(), 1);
-    assert_eq!(page.entries[0].id, id_of(&file).0);
-    assert_eq!(f.fetch(&id_of(&file), NOW).status, 200);
-    // It still expires: file's default ttl is 604,800.
-    let expiry = H + HOUR + 604_800;
+    assert_eq!(page.entries[0].id, id_of(&tip).0);
+    assert_eq!(f.fetch(&id_of(&tip), NOW).status, 200);
+    // It still expires: tip's default ttl is 7,776,000.
+    let expiry = H + HOUR + 7_776_000;
     assert!(f.inbox(None, expiry).entries.is_empty());
 }
 

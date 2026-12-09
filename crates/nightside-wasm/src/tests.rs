@@ -171,7 +171,7 @@ fn describe_rejects_every_invalid_signed_vector() {
         );
         count += 1;
     }
-    assert_eq!(count, 12);
+    assert_eq!(count, 14);
 }
 
 #[test]
