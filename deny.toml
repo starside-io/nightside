@@ -8,7 +8,9 @@ all-features = true
 db-urls = ["https://github.com/rustsec/advisory-db"]
 yanked = "deny"
 unmaintained = "all"
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2026-0173", reason = "proc-macro-error2 is unmaintained, not a vulnerability. It comes in through the hax-lib-macros proc-macro (hax-lib, core-models, libcrux-intrinsics, under hpke-rs-libcrux and nightside-core), so it runs only at compile time and is not linked into any shipped binary or wasm module." },
+]
 
 [licenses]
 # Permissive licenses compatible with shipping as "Apache-2.0 OR MIT".
