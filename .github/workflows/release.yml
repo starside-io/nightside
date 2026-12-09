@@ -1,19 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# One release of the nightside CLI, driven by a version tag: builds every
+# One release of nightside, driven by a version tag: builds every CLI
 # target, writes SHA256SUMS, attests the files, checks them, then publishes
-# the GitHub release, npm, crates.io and the Homebrew tap. See
-# packaging/README.md for the maintainer steps.
+# the GitHub release, npm (the CLI packages and the four JavaScript
+# libraries), crates.io and the Homebrew tap. See packaging/README.md for
+# the maintainer steps.
 #
 # Job graph:
 #   plan -> build (one job per target) -> checksums -> gate
 #   gate -> github-release -> homebrew
 #   gate -> npm
+#   gate -> npm-libs
 #   gate -> crates
 #
-# Every publishing job runs in the `release` environment and uses only the
-# files this run built (the `release-files` artifact), never files
-# downloaded back from a release. npm and crates.io publish with an access
+# Every publishing job runs in the `release` environment. The CLI binaries
+# come only from the files this run built (the `release-files` artifact),
+# never from files downloaded back from a release; npm-libs builds and tests
+# the libraries from the tag itself. npm and crates.io publish with an access
 # token from the release environment's secrets (NPM_TOKEN,
 # CARGO_REGISTRY_TOKEN) when it is set, and with trusted publishing (OIDC)
 # when it is not. Each publishing job skips what is already published, so a
@@ -60,7 +63,9 @@ jobs:
       # The tag must be vMAJOR.MINOR.PATCH (with an optional -prerelease)
       # and match the version of nightside-cli, so a tag on an unbumped
       # tree stops here.
-      - name: Check the tag against the crate version
+      # The tag's version must be the version of nightside-cli and of each
+      # of the four JavaScript libraries npm-libs publishes.
+      - name: Check the tag against the crate and package versions
         id: version
         env:
           TAG: ${{ github.ref_name }}
@@ -77,6 +82,14 @@ jobs:
             echo "::error::tag $TAG does not match nightside-cli $crate"
             exit 1
           }
+          for package in js carrier-http drop form; do
+            name=$(jq -r .name "packages/$package/package.json")
+            found=$(jq -r .version "packages/$package/package.json")
+            [ "$found" = "$version" ] || {
+              echo "::error::tag $TAG does not match $name $found (packages/$package/package.json)"
+              exit 1
+            }
+          done
           echo "version=$version" >> "$GITHUB_OUTPUT"
           case $version in
             *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
@@ -403,6 +416,110 @@ jobs:
             fi
             npm publish "$dir" --provenance --access public --tag "$dist_tag"
           done < "$RUNNER_TEMP/packages"
+
+  npm-libs:
+    name: publish npm libraries
+    needs: [plan, gate]
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+      # npm provenance, and trusted publishing when NPM_TOKEN is not set.
+      id-token: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The toolchain installs exactly as in ci.yml and size.yml: what
+      # rust-toolchain.toml pins, the wasm32-unknown-unknown target included.
+      - name: Install toolchain
+        run: |
+          rustup toolchain install
+          rustup show
+
+      # wasm-bindgen-cli at the exact version of the wasm-bindgen pin in the
+      # root Cargo.toml, installed under the git-ignored target/ directory.
+      - name: Install wasm-bindgen-cli
+        run: |
+          set -eu
+          version=$(sed -n 's/^wasm-bindgen = { version = "=\([0-9.]*\)".*/\1/p' Cargo.toml)
+          test -n "$version"
+          cargo install --locked --version "$version" --root target/tools wasm-bindgen-cli
+
+      # The JS tests run target/debug/nightside and target/debug/nightside-drop.
+      - name: Build the nightside CLI and drop
+        run: cargo build -p nightside-cli -p nightside-drop
+
+      # No version input: the action reads "packageManager" from package.json.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      # No dependency cache in a publishing job.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+
+      # binaryen (wasm-opt) is a root devDependency.
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # The WebAssembly builds (packages/js/scripts/build-wasm.mjs) and every
+      # package's TypeScript, from the tag.
+      - name: Build
+        run: pnpm build
+
+      - name: Test the libraries
+        run: |
+          pnpm --filter @starside-io/nightside --filter @starside-io/nightside-carrier-http \
+            --filter @starside-io/nightside-drop --filter @starside-io/nightside-form test
+
+      # Fails when a non-null budget in size/budgets.json is exceeded.
+      - name: Measure sizes
+        run: node size/measure.mjs
+
+      # In dependency order: the other three depend on @starside-io/nightside,
+      # and pnpm rewrites each `workspace:*` to the exact version being
+      # published. A package already published at this version (a re-run)
+      # is skipped. Provenance comes from each package's publishConfig;
+      # pnpm hands the packed tarball to npm, which signs it.
+      #
+      # Token or trusted publishing exactly as in the npm job: the npmrc
+      # lives outside the checkout (pnpm and npm both read
+      # NPM_CONFIG_USERCONFIG) and holds only a reference to
+      # NODE_AUTH_TOKEN, never the token itself.
+      - name: Publish
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -eu
+          npmrc="$RUNNER_TEMP/publish-libs.npmrc"
+          if [ -n "$NPM_TOKEN" ]; then
+            echo "npm: publishing with the NPM_TOKEN access token"
+            export NODE_AUTH_TOKEN="$NPM_TOKEN"
+            printf '%s\n' '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$npmrc"
+          else
+            echo "npm: NPM_TOKEN is not set, publishing with trusted publishing (OIDC)"
+            unset NODE_AUTH_TOKEN
+            : > "$npmrc"
+          fi
+          unset NPM_TOKEN
+          export NPM_CONFIG_USERCONFIG="$npmrc"
+          npm --version
+          dist_tag=latest
+          if [ "$PRERELEASE" = "true" ]; then
+            dist_tag=next
+          fi
+          for name in @starside-io/nightside @starside-io/nightside-carrier-http \
+            @starside-io/nightside-drop @starside-io/nightside-form; do
+            if npm view "$name@$VERSION" version > /dev/null 2>&1; then
+              echo "$name@$VERSION is already published"
+              continue
+            fi
+            pnpm --filter "$name" publish --no-git-checks --access public --tag "$dist_tag"
+          done
 
   crates:
     name: publish crates
