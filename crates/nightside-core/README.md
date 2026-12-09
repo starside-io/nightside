@@ -10,8 +10,9 @@ No feature is on by default. With none, the crate is the wire format only (the C
 
 | Feature | Adds |
 |---|---|
-| `seal` | Whole-message sealing and its primitives, verifying the owner signatures and fingerprint of a descriptor, and verifying an owner request |
-| `open` | Whole-message opening in two stages, recipient key pairs, owner key generation, signing a descriptor, and everything `seal` offers for descriptors |
+| `seal` | Whole-message sealing and its primitives, verifying the owner signatures and fingerprint of a descriptor, and verifying an owner request. Also the receipt derivations from a phrase (token, receipt id, reply key), sealing with a receipt, sealing a reply and verifying a reply's signature |
+| `open` | Whole-message opening in two stages, recipient key pairs, owner key generation, signing a descriptor, and everything `seal` offers for descriptors. Also signing a reply and opening one with the receipt phrase |
+| `receipt` | The EFF large wordlist (7,776 words), to draw a receipt phrase (with `seal` or `open`) and to parse one a person typed. Deriving from a phrase already in canonical bytes does not need it |
 | `archive-suites` | Reserved for the reserved suites (FrodoKEM, HQC). Enables no code yet |
 | `hazmat` | Exports secret key material as bytes, for test vector generation and interoperability debugging only |
 | `std` | Links the standard library and forwards `std` to the HPKE crates. Nothing requires it |
@@ -67,3 +68,5 @@ assert_eq!(part, b"Meet at the north gate at nine.");
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.
+
+The feature `receipt` compiles in `src/eff_large_wordlist.txt`, the EFF large wordlist by Joseph Bonneau for the [Electronic Frontier Foundation](https://www.eff.org/dice), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The dice numbers were removed; the words are unchanged. See [NOTICE](NOTICE).

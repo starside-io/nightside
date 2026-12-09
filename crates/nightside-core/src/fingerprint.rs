@@ -6,10 +6,14 @@
 use alloc::string::String;
 
 use crate::base32;
+#[cfg(any(feature = "seal", feature = "open"))]
 use crate::cbor;
+#[cfg(any(feature = "seal", feature = "open"))]
 use crate::descriptor::OwnerKey;
 use crate::error::Error;
+#[cfg(any(feature = "seal", feature = "open"))]
 use crate::signature::parse_owner_key;
+#[cfg(any(feature = "seal", feature = "open"))]
 use crate::types::write_bytes_map;
 
 /// The length of a fingerprint, in bytes.
@@ -31,6 +35,10 @@ impl Fingerprint {
     /// [`Error::AlgorithmSet`] unless `owner` holds exactly -19 and -50,
     /// and [`Error::InvalidLength`] unless their keys are 32 and 2,592
     /// bytes: only a well-formed owner key has a fingerprint.
+    ///
+    /// Needs `seal` or `open` (SHA-256). The type, its text form and its
+    /// comparison need no feature.
+    #[cfg(any(feature = "seal", feature = "open"))]
     pub fn of(owner: &OwnerKey) -> Result<Self, Error> {
         parse_owner_key(owner)?;
         let bytes = cbor::encode(|e| write_bytes_map(e, owner))?;
@@ -61,7 +69,7 @@ impl Fingerprint {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(feature = "seal", feature = "open")))]
 mod tests {
     use alloc::vec;
     use alloc::vec::Vec;

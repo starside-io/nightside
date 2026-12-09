@@ -1,10 +1,28 @@
 [package]
 name = "nightside-discovery"
-description = "DNS TXT, well-known, key addresses"
+description = "Nightside discovery: key addresses, name addresses, the _nightside DNS TXT record and DNS over HTTPS messages, with the trust checks. No I/O, no_std."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-# A stub for a later version: not published until it has code.
-publish = false
+readme = "README.md"
+keywords = ["nightside", "dns", "txt", "doh", "discovery"]
+categories = ["network-programming", "encoding", "no-std"]
+include = ["src/**/*", "README.md", "LICENSE-APACHE", "LICENSE-MIT"]
+
+[dependencies]
+# The owner fingerprint type and its strict base32 text form
+# (spec/discovery.md, Notation). No feature: no cryptography is linked.
+nightside-core.workspace = true
+
+[features]
+default = []
+
+# Writes test-vectors/v1/discovery/ (the only file I/O of this crate).
+[[example]]
+name = "discovery-vectors"
+
+# A command line helper for the conformance suite's Rust adapter.
+[[example]]
+name = "discovery-tool"

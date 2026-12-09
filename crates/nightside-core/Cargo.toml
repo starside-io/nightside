@@ -9,7 +9,7 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["nightside", "post-quantum", "hpke", "encryption", "cbor"]
 categories = ["cryptography", "encoding", "no-std"]
-include = ["src/**/*", "README.md", "LICENSE-APACHE", "LICENSE-MIT"]
+include = ["src/**/*", "README.md", "NOTICE", "LICENSE-APACHE", "LICENSE-MIT"]
 
 [dependencies]
 hpke-rs = { workspace = true, optional = true }
@@ -53,6 +53,11 @@ open = [
 # test vector generation and interoperability debugging only. Enables no
 # dependency.
 hazmat = []
+# The EFF large wordlist (7,776 words, CC BY 4.0, see NOTICE) for
+# drawing and parsing a receipt phrase (spec/sealing.md S17). Off by
+# default: deriving from a phrase already in canonical bytes needs no list.
+# zeroize wipes the phrase; it is already in the tree through seal and open.
+receipt = ["dep:zeroize"]
 # Reserved for the reserved suites (FrodoKEM, HQC). Currently enables no code.
 archive-suites = []
 std = [
@@ -68,3 +73,12 @@ required-features = ["seal", "open", "hazmat"]
 [[example]]
 name = "signed-vectors"
 required-features = ["open"]
+
+[[example]]
+name = "receipt-vectors"
+required-features = ["seal", "open", "receipt", "hazmat"]
+
+# A command line helper for the conformance suite's Rust adapter.
+[[example]]
+name = "receipt-tool"
+required-features = ["seal", "open", "receipt", "hazmat"]

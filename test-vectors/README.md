@@ -1,12 +1,15 @@
 # Test vectors
 
-Test vectors for Nightside wire version 1, in five sets:
+Test vectors for Nightside wire version 1, in eight sets:
 
 - Encoding vectors (`v1/valid/`, `v1/invalid/`): deterministic CBOR (RFC 8949) for the wire format of `spec/schema.md`. Every implementation must match them byte for byte.
 - Sealed vectors (`v1/sealed/`): whole messages sealed and opened as `spec/sealing.md` defines. Every implementation must open them; see below.
 - Signed vectors (`v1/signed/`): descriptors signed by real owner keys as `spec/schema.md`, "Owner key, signature and fingerprint", defines. Every implementation must verify the valid ones, reject the invalid ones and compute the same fingerprint; see below.
 - HTTP carrier vectors (`v1/http/`): the bodies, owner request signatures and drop checks of `spec/carriers/http.md`, its no-script paths, and its uploads and reading by pieces. Every client and drop must match them; see below.
 - Armor vectors (`v1/armor/`): the armor text block and the `.nightside` file form of `spec/armor.md`. Every encoder and decoder must match them; see below.
+- Receipt vectors (`v1/receipt/`): the receipt phrase and its derivations of `spec/sealing.md` S17 and S18; see below.
+- Reply vectors (`v1/reply/`): a message with a receipt, the owner's signed reply and the `receipt-state` bodies of S18, S19 and `spec/carriers/http.md` H32; see below.
+- Discovery vectors (`v1/discovery/`): addresses, the `_nightside` TXT record and DNS over HTTPS messages of `spec/discovery.md`; see below.
 
 ## Layout
 
@@ -274,3 +277,108 @@ cargo run -p nightside-armor --example armor-vectors
 ```
 
 The inputs are defined in `crates/nightside-armor/tests/support/vectors.rs`. Running the example twice writes identical files, and `cargo test -p nightside-armor` regenerates every file in memory and compares it byte for byte with the one on disk.
+
+## Receipt vectors
+
+The receipt phrase and its derivations of `spec/sealing.md` S17 and S18 (0.4).
+
+### Layout
+
+```
+v1/receipt/
+  index.json     the derivation vectors (name, file, whether every word is on the list)
+                 and the parse cases file
+  NAME.json      a phrase and every value derived from it, as lowercase hex unless noted:
+                 phrase, phrase_hex, on_list, prk_r, token, token_text (52 characters),
+                 receipt_id, receipt_id_text, and for each launch suite reply_seed_SUITE
+                 and reply_public_SUITE. A drawn vector also gives draw_entropy and draw_suite.
+  parse.json     phrases as a person types them, each with the canonical phrase a client
+                 rebuilds or "InvalidPhrase"
+```
+
+`s17-example` is the worked example of S17 and reproduces it exactly. Two of its words (`gadget`, `jaguar`) are not on the EFF large wordlist, so it derives from its bytes but does not parse; `s17-listed` replaces them with listed words.
+
+### What an implementation must do
+
+- From each `phrase_hex`, derive `prk_r`, `token`, `receipt_id` and both reply seeds and public keys exactly (HKDF-SHA256 and SHA-256 with the context strings of S17 and S18; the public key by the suite's own key generation from the seed).
+- Write the token and the receipt id in the 52-character text form of spec/carriers/http.md H3.
+- Parse each `parse.json` input to its `canonical` phrase, or refuse it.
+
+### Provenance
+
+The `drawn-*` phrases are informative: they come from this implementation's HMAC-DRBG seeded with `draw_entropy` (S10 specifies no DRBG), with two bytes per word, values below 62,208 kept as `v mod 7,776`. Everything else is the derivation itself.
+
+## Reply vectors
+
+A message sealed with a receipt, the owner's reply to it, and the reply's signature (`spec/sealing.md` S18 and S19, `spec/schema.md` decision 41, `spec/carriers/http.md` H32 and H33).
+
+### Layout
+
+```
+v1/reply/
+  index.json                          the valid vectors and the invalid ones
+  SUITE/vector.json                   keys, seeds, the phrase, the receipt id, texts and hashes
+  SUITE/message.cbor                  a tip sealed to recipient kid 6b31 with a receipt:
+                                      header receipt and manifest reply set
+  SUITE/reply.cbor                    the reply: one wrap, kid reply, profile tip, type reply/v1
+  SUITE/reply-to-sign.cbor            ["nightside reply", receipt id, SHA-256 of reply.cbor]
+  SUITE/signed-reply.cbor             the reply object [envelope, owner-sig]
+  SUITE/receipt-state-held.cbor       {1: 1}
+  SUITE/receipt-state-acknowledged.cbor  {1: 2, 2: the reply object}
+  invalid/SUITE-NAME.cbor             a reply object or reply envelope that must be refused
+```
+
+### What an implementation must do
+
+- Open `message.cbor` with the recipient key: its header `receipt` is the receipt id of the phrase and its manifest `reply` the reply public key of the phrase for the suite.
+- Rebuild `reply-to-sign.cbor` from the receipt id and `reply.cbor`, verify both signatures of `signed-reply.cbor` with the owner public keys, then open the reply with kid `reply` and the reply seed as private key, and find `reply_text`.
+- Decode both `receipt-state` bodies and encode them again to the same bytes.
+- Refuse each invalid vector with the check its `index.json` entry names: `verify` (the signature over `reply-to-sign` built from the entry's `receipt_id`) or `open` (the reply shape of S18, before any cryptography).
+
+### Provenance
+
+Every `*_entropy` is informative, the seed of this implementation's HMAC-DRBG for that operation; the keys, seeds, envelopes and signed bytes are given in full, so a second implementation checks the vectors without reproducing the randomness.
+
+### Regenerating
+
+```
+cargo run -p nightside-core --example receipt-vectors --features seal,open,receipt,hazmat
+```
+
+The inputs are defined in `crates/nightside-core/tests/support/receipt.rs`. Running the example twice writes identical files, and `cargo test -p nightside-core --all-features` regenerates every file in memory and compares it byte for byte with the one on disk.
+
+## Discovery vectors
+
+Addresses, the `_nightside` TXT record and the DNS over HTTPS messages of `spec/discovery.md` D1 to D6 (0.4).
+
+### Layout
+
+```
+v1/discovery/
+  index.json        the files below, and every DNS response with its expected result
+  addresses.json    inputs, each with its form (drop-url, key, name) and canonical values,
+                    or the error
+  records.json      the TXT records at a name (each as its character-strings), with the
+                    parsed k and the d and o origins, or the error
+  doh/query.bin     the query for tips._nightside.example.com
+  doh/NAME.bin      a DNS response to that query
+```
+
+### What an implementation must do
+
+- Classify and parse each address as given, folding ASCII case, and refuse each error case without trying another form.
+- Select and parse each record set as given: join the strings, keep only records beginning with `v=ns1`, require exactly one, and apply every rule of the grammar.
+- Produce `doh/query.bin` byte for byte for the name.
+- Read each response to the records, the AD bit and the smallest TTL given, or refuse it. Error names are those of nightside-discovery; another implementation needs only to refuse.
+
+### Provenance
+
+Every expected value is written by hand in `crates/nightside-discovery/tests/support/vectors.rs` from the spec, and every DNS message is built there byte by byte; nightside-discovery's tests run each case through its API.
+
+### Regenerating
+
+```
+cargo run -p nightside-discovery --example discovery-vectors
+```
+
+Running it twice writes identical files, and `cargo test -p nightside-discovery` compares every file with the generator byte for byte.

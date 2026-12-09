@@ -10,8 +10,18 @@ import { readdirSync, readFileSync } from "node:fs";
 import { request } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { decode } from "./lib/cbor.mjs";
-import { freePort, hex, makeTemp, removeTemp, sameBytes, stopAll, utf8 } from "./lib/util.mjs";
+import { createHash } from "node:crypto";
+import { decode, encode } from "./lib/cbor.mjs";
+import {
+  freePort,
+  hex,
+  makeTemp,
+  removeTemp,
+  sameBytes,
+  stopAll,
+  toHex,
+  utf8,
+} from "./lib/util.mjs";
 import { bodyOf, loadMessage } from "./lib/uploads.mjs";
 import { loadVectors } from "./lib/vectors.mjs";
 
@@ -57,6 +67,9 @@ const CHECKS = {
   armor: "5 armor",
   noscript: "6 no-script",
   uploads: "7 uploads",
+  receipts: "8 receipts",
+  replies: "9 replies",
+  discovery: "10 discovery",
 };
 const results = [];
 
@@ -621,6 +634,246 @@ async function checkArmor(adapters, v) {
           sameResults(results);
         });
       }
+    }
+  }
+}
+
+// ---------------------------------------------------------------- checks 8 to 10
+
+const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
+const sha256 = (bytes) => new Uint8Array(createHash("sha256").update(bytes).digest());
+
+/** The bindings with `member` as an object; the others get one n/a record. */
+function ableFor(adapters, check, member, what) {
+  const able = [];
+  for (const a of adapters) {
+    if (typeof a[member] === "object") {
+      able.push(a);
+    } else {
+      record(check, [a.name], what, "na", a[member] ?? `no ${member} operations`);
+    }
+  }
+  return able;
+}
+
+/** Each named field of `got` equals the same field of `want`. */
+function sameValues(got, want, keys) {
+  for (const key of keys) {
+    if (got[key] !== want[key]) {
+      throw new Error(`${key}: got ${got[key]}, expected ${want[key]}`);
+    }
+  }
+}
+
+/**
+ * A call that must be refused with the error `name`: resolves the note, or
+ * throws when it is accepted, refused otherwise, or failed in the harness.
+ */
+async function refusedAs(name, call) {
+  try {
+    await call();
+  } catch (e) {
+    if (e?.harness || typeof e?.errorName !== "string") {
+      throw new Error(`not a refusal: ${oneLine(e)}`);
+    }
+    if (e.errorName !== name) {
+      throw new Error(`refused as ${e.errorName}, expected ${name}`);
+    }
+    return `refused: ${name}`;
+  }
+  throw new Error(`accepted, but must be refused as ${name}`);
+}
+
+const DERIVED = [
+  "prk_r",
+  "token",
+  "token_text",
+  "receipt_id",
+  "receipt_id_text",
+  "reply_seed_mlkem1024_p384",
+  "reply_public_mlkem1024_p384",
+  "reply_seed_xwing",
+  "reply_public_xwing",
+];
+
+/**
+ * Receipts (spec/sealing.md S17, S18): every derivation vector gives its
+ * PRK_r, token, receipt id, text forms and both reply keys from its phrase
+ * bytes, and every parse case its canonical phrase or InvalidPhrase.
+ */
+async function checkReceipts(adapters, v) {
+  section(CHECKS.receipts);
+  for (const a of ableFor(adapters, "receipts", "receipts", "receipt vectors")) {
+    for (const d of v.receipt.derive) {
+      await attempt("receipts", [a.name], `derive receipt/${d.name}`, async () => {
+        const want = readJson(d.path);
+        sameValues(await a.receipts.derive(want.phrase_hex), want, DERIVED);
+      });
+    }
+    if (v.receipt.parse !== undefined) {
+      for (const c of readJson(v.receipt.parse.path).cases) {
+        await attempt("receipts", [a.name], `parse ${c.name}`, async () => {
+          if (c.canonical === undefined) {
+            return refusedAs(c.expect, () => a.receipts.parse(c.input));
+          }
+          sameValues(await a.receipts.parse(c.input), { canonical: toHex(utf8(c.canonical)) }, [
+            "canonical",
+          ]);
+        });
+      }
+    }
+  }
+}
+
+/** The owner keys and phrase of a reply vector's sidecar. */
+const replyKeys = (vector) => ({
+  ed25519: vector.owner_ed25519_public,
+  mlDsa87: vector.owner_ml_dsa_87_public,
+  phraseHex: toHex(utf8(vector.phrase)),
+});
+
+/**
+ * Replies (spec/sealing.md S18, S19; spec/carriers/http.md H32): per
+ * suite, the reply-to-sign bytes rebuilt here equal the vector's, the
+ * signed reply verifies with the owner keys over them, the reply opens
+ * with the phrase alone to its text, and both receipt-state bodies decode
+ * and encode again to the same bytes. Every invalid vector is refused with
+ * the error its index names.
+ */
+async function checkReplies(adapters, v) {
+  section(CHECKS.replies);
+  for (const a of ableFor(adapters, "replies", "replies", "reply vectors")) {
+    for (const r of v.reply.valid) {
+      const sidecar = readJson(r.paths.vector);
+      const keys = replyKeys(sidecar);
+      await attempt("replies", [a.name], `verify reply/${r.name}/signed-reply.cbor`, async () => {
+        const reply = new Uint8Array(readFileSync(r.paths.reply));
+        const toSign = encode(["nightside reply", hex(sidecar.receipt_id), sha256(reply)]);
+        sameBytes("reply-to-sign", toSign, new Uint8Array(readFileSync(r.paths.reply_to_sign)));
+        const got = await a.replies.verify(
+          r.paths.signed_reply,
+          sidecar.receipt_id,
+          keys.ed25519,
+          keys.mlDsa87,
+        );
+        sameValues(got, { verified: "true", envelope_sha256: sidecar.reply_sha256 }, [
+          "verified",
+          "envelope_sha256",
+        ]);
+      });
+      await attempt("replies", [a.name], `open reply/${r.name}/reply.cbor`, async () => {
+        const got = await a.replies.open(r.paths.reply, keys.phraseHex);
+        sameValues(
+          got,
+          {
+            suite: sidecar.suite,
+            profile: "tip",
+            type: "reply/v1",
+            parts: "1",
+            part1: toHex(utf8(sidecar.reply_text)),
+          },
+          ["suite", "profile", "type", "parts", "part1"],
+        );
+      });
+      for (const [file, status, reply] of [
+        ["receipt_state_held", "held", "none"],
+        ["receipt_state_acknowledged", "acknowledged", toHex(readFileSync(r.paths.signed_reply))],
+      ]) {
+        await attempt("replies", [a.name], `receipt-state ${r.name} ${status}`, async () => {
+          const got = await a.replies.receiptState(r.paths[file]);
+          sameValues(got, { status, reencoded_same: "true", reply }, [
+            "status",
+            "reencoded_same",
+            "reply",
+          ]);
+        });
+      }
+    }
+    for (const bad of v.reply.invalid) {
+      const suite = v.reply.valid.find((r) => bad.name.startsWith(`${r.name}-`));
+      await attempt("replies", [a.name], `invalid ${bad.name}: ${bad.expect}`, async () => {
+        if (suite === undefined) {
+          throw new Error("no valid reply vector of its suite");
+        }
+        const keys = replyKeys(readJson(suite.paths.vector));
+        if (bad.check === "verify") {
+          return refusedAs(bad.expect, () =>
+            a.replies.verify(bad.path, bad.receipt_id, keys.ed25519, keys.mlDsa87),
+          );
+        }
+        return refusedAs(bad.expect, () => a.replies.open(bad.path, keys.phraseHex));
+      });
+    }
+  }
+}
+
+/**
+ * Discovery (spec/discovery.md D1 to D6): every address case, record case
+ * and DNS response gives its result, and the query for the vectors' name
+ * is the query file byte for byte.
+ */
+async function checkDiscovery(adapters, v) {
+  section(CHECKS.discovery);
+  const d = v.discovery;
+  const or = (x) => (x === null || x === undefined ? "-" : String(x));
+  for (const a of ableFor(adapters, "discovery", "discovery", "discovery vectors")) {
+    if (d.addresses !== undefined) {
+      for (const c of readJson(d.addresses.path).cases) {
+        await attempt("discovery", [a.name], `address ${c.name}`, async () => {
+          if (c.expect === "error") {
+            return refusedAs(c.error, () => a.discovery.address(c.input));
+          }
+          const got = await a.discovery.address(c.input);
+          const want = { kind: c.expect, ...c };
+          if (c.expect === "drop-url") {
+            sameValues(got, { kind: "drop-url", url: c.input }, ["kind", "url"]);
+          } else if (c.expect === "key") {
+            sameValues(got, want, ["kind", "canonical", "fingerprint", "host", "descriptor_url"]);
+          } else {
+            sameValues(got, want, ["kind", "canonical", "record_name"]);
+          }
+        });
+      }
+    }
+    if (d.records !== undefined) {
+      for (const c of readJson(d.records.path).cases) {
+        await attempt("discovery", [a.name], `records ${c.name}`, async () => {
+          if (c.expect === "error") {
+            return refusedAs(c.error, () => a.discovery.records(c.records));
+          }
+          const got = await a.discovery.records(c.records);
+          sameValues(got, { k: c.k, d_origin: or(c.d_origin), o_origin: or(c.o_origin) }, [
+            "k",
+            "d_origin",
+            "o_origin",
+          ]);
+        });
+      }
+    }
+    if (d.query !== undefined) {
+      await attempt("discovery", [a.name], `query ${d.query.name}`, async () => {
+        const got = await a.discovery.query(d.query.name);
+        sameBytes("query", hex(got.query), new Uint8Array(readFileSync(d.query.path)));
+      });
+    }
+    for (const c of d.responses) {
+      await attempt("discovery", [a.name], `response ${c.name}`, async () => {
+        const name = d.query?.name;
+        if (name === undefined) {
+          throw new Error("discovery/index.json gives no query name");
+        }
+        if (c.expect === "error") {
+          return refusedAs(c.error, () => a.discovery.response(c.path, name));
+        }
+        const got = await a.discovery.response(c.path, name);
+        const records =
+          c.records_hex.length === 0 ? "-" : c.records_hex.map((r) => r.join(",")).join(";");
+        sameValues(got, { records, authenticated: String(c.authenticated), ttl: or(c.ttl) }, [
+          "records",
+          "authenticated",
+          "ttl",
+        ]);
+      });
     }
   }
 }
@@ -1306,6 +1559,9 @@ async function main() {
     await checkNoScript(ready, v, maker);
   }
   await checkUploads(ready, v, opts.vectors);
+  await checkReceipts(ready, v);
+  await checkReplies(ready, v);
+  await checkDiscovery(ready, v);
   const failed = summary(adapters);
   process.stdout.write(`\n  ${((Date.now() - started) / 1000).toFixed(1)} s\n`);
   return failed;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Reads the vector indexes under a vectors root (test-vectors/v1 by
-// default), armor/index.json included, and checks that the indexes and the files on disk agree: every
+// default), armor/index.json and the receipt, reply and discovery
+// indexes included, and checks that the indexes and the files on disk agree: every
 // index entry points to a file that exists, and every file on disk is an
 // index, the generator, a file an index names, or the .diag or .json
 // companion of one.
@@ -135,6 +136,54 @@ export function loadVectors(root) {
     }));
   }
 
+  // Receipts, replies and discovery (0.4): every path in their indexes is
+  // relative to the vectors root. A missing index is a problem, as for
+  // armor, and its set is then empty.
+  const indexOr = (rel, empty) => {
+    const path = join(root, rel);
+    if (!existsSync(path)) {
+      problems.push({ name: rel, detail: `${rel} does not exist` });
+      return empty;
+    }
+    return readJson(path);
+  };
+  const one = (entry, by) =>
+    entry === undefined || entry === null ? undefined : { ...entry, path: name(entry.file, by) };
+
+  const receiptIndex = indexOr("receipt/index.json", { derive: [] });
+  const receipt = {
+    derive: receiptIndex.derive.map((v) => ({
+      ...v,
+      path: name(v.file, "receipt/index.json (derive)"),
+    })),
+    parse: one(receiptIndex.parse, "receipt/index.json (parse)"),
+  };
+
+  const replyIndex = indexOr("reply/index.json", { valid: [], invalid: [] });
+  const reply = {
+    valid: replyIndex.valid.map((v) => ({
+      ...v,
+      paths: Object.fromEntries(
+        Object.entries(v.files).map(([key, rel]) => [key, name(rel, `reply/index.json (${v.name})`)]),
+      ),
+    })),
+    invalid: replyIndex.invalid.map((v) => ({
+      ...v,
+      path: name(v.file, "reply/index.json (invalid)"),
+    })),
+  };
+
+  const discoveryIndex = indexOr("discovery/index.json", { responses: [] });
+  const discovery = {
+    addresses: one(discoveryIndex.addresses, "discovery/index.json (addresses)"),
+    records: one(discoveryIndex.records, "discovery/index.json (records)"),
+    query: one(discoveryIndex.query, "discovery/index.json (query)"),
+    responses: discoveryIndex.responses.map((v) => ({
+      ...v,
+      path: name(v.file, "discovery/index.json (responses)"),
+    })),
+  };
+
   // Every file on disk must be accounted for.
   const indexes = [
     "index.json",
@@ -142,6 +191,9 @@ export function loadVectors(root) {
     "sealed/index.json",
     "http/index.json",
     "armor/index.json",
+    "receipt/index.json",
+    "reply/index.json",
+    "discovery/index.json",
   ];
   const allowed = new Set([...indexes, "generate.py"].map((rel) => join(root, rel)));
   for (const path of walk(root)) {
@@ -178,5 +230,30 @@ export function loadVectors(root) {
     armor[list] = present(armor[list]);
   }
 
-  return { encoding, signed, sealed, http, noscript, armor, uploads: presentUploads, problems };
+  receipt.derive = present(receipt.derive);
+  reply.valid = reply.valid.filter((v) => Object.values(v.paths).every((p) => existsSync(p)));
+  reply.invalid = present(reply.invalid);
+  discovery.responses = present(discovery.responses);
+  for (const key of ["addresses", "records", "query"]) {
+    if (discovery[key] !== undefined && !existsSync(discovery[key].path)) {
+      discovery[key] = undefined;
+    }
+  }
+  if (receipt.parse !== undefined && !existsSync(receipt.parse.path)) {
+    receipt.parse = undefined;
+  }
+
+  return {
+    encoding,
+    signed,
+    sealed,
+    http,
+    noscript,
+    armor,
+    uploads: presentUploads,
+    receipt,
+    reply,
+    discovery,
+    problems,
+  };
 }

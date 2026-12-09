@@ -1011,6 +1011,9 @@ dependencies = [
 [[package]]
 name = "nightside-discovery"
 version = "0.2.0"
+dependencies = [
+ "nightside-core",
+]
 
 [[package]]
 name = "nightside-drop"

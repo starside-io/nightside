@@ -21,5 +21,6 @@ nightside-core.workspace = true
 default = []
 seal = ["nightside-core/seal"]
 open = ["nightside-core/open"]
+receipt = ["nightside-core/receipt"]
 archive-suites = ["nightside-core/archive-suites"]
 std = ["nightside-core/std"]

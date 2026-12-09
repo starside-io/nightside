@@ -16,6 +16,7 @@ No feature is on by default. With none, the crate is the wire format only and ha
 |---|---|
 | `seal` | Sealing, and verifying a descriptor's owner signatures before sealing to it |
 | `open` | Opening, recipient key pairs, owner key generation and descriptor signing |
+| `receipt` | The EFF large wordlist, to draw and parse a receipt phrase (CC BY 4.0, see nightside-core's NOTICE) |
 | `archive-suites` | Reserved for the reserved suites (FrodoKEM, HQC). Enables no code yet |
 | `std` | Links the standard library. Nothing requires it |
 

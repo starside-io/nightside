@@ -101,7 +101,6 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
-#[cfg(any(feature = "seal", feature = "open"))]
 pub mod base32;
 pub mod base64url;
 pub mod cbor;
@@ -112,7 +111,6 @@ pub mod envelope_head;
 #[cfg(any(feature = "seal", feature = "open"))]
 pub mod envelope_id;
 pub mod error;
-#[cfg(any(feature = "seal", feature = "open"))]
 pub mod fingerprint;
 pub mod header;
 pub mod ids;
@@ -127,8 +125,14 @@ pub mod owner_request;
 pub mod padme;
 #[cfg(any(feature = "seal", feature = "open"))]
 pub mod part_key;
+#[cfg(any(feature = "receipt", feature = "seal", feature = "open"))]
+pub mod phrase;
+pub mod receipt;
+#[cfg(any(feature = "seal", feature = "open"))]
+pub mod receipt_key;
 #[cfg(feature = "open")]
 pub mod recipient_key;
+pub mod reply;
 #[cfg(feature = "seal")]
 pub mod sealer;
 #[cfg(feature = "seal")]
@@ -163,7 +167,6 @@ pub use envelope_head::{EnvelopeHead, compact_envelope_len};
 #[cfg(any(feature = "seal", feature = "open"))]
 pub use envelope_id::{ENVELOPE_ID_LEN, ENVELOPE_ID_TEXT_LEN, EnvelopeId};
 pub use error::Error;
-#[cfg(any(feature = "seal", feature = "open"))]
 pub use fingerprint::{FINGERPRINT_LEN, FINGERPRINT_TEXT_LEN, Fingerprint};
 pub use header::{Gate, Header, Wrap};
 pub use ids::{
@@ -188,8 +191,31 @@ pub use owner_request::{body_hash, verify_authorization, verify_owner_auth};
 pub use padme::padme;
 #[cfg(any(feature = "seal", feature = "open"))]
 pub use part_key::{PART_INFO, PartKey, Prk};
+#[cfg(any(feature = "receipt", feature = "seal", feature = "open"))]
+pub use phrase::ReceiptPhrase;
+#[cfg(feature = "receipt")]
+pub use phrase::eff_large_wordlist;
+pub use receipt::{
+    ID_PREFIX, PHRASE_MAX_LEN, PHRASE_WORDS, RECEIPT_ID_LEN, RECEIPT_SALT, RECEIPT_TEXT_LEN,
+    RECEIPT_TOKEN_LEN, REPLY_INFO, ReceiptId, ReceiptState, ReceiptStatus, TOKEN_INFO,
+    WORD_MAX_LEN, WORDLIST_LEN,
+};
+#[cfg(feature = "seal")]
+pub use receipt_key::seal_with_receipt;
+#[cfg(any(feature = "seal", feature = "open"))]
+pub use receipt_key::{ReceiptSecret, ReceiptToken, ReplySeed};
 #[cfg(feature = "open")]
 pub use recipient_key::{KeyPair, PrivateKey, generate_key_pair};
+#[cfg(any(feature = "seal", feature = "open"))]
+pub use reply::verify_reply;
+pub use reply::{
+    REPLY_CONTEXT, REPLY_KID, REPLY_MSG_TYPE, ReplyObject, ReplyTarget, allows_replies,
+    check_reply_header, check_reply_manifest, reply_signing_bytes,
+};
+#[cfg(feature = "seal")]
+pub use reply::{ReplyMessage, seal_reply};
+#[cfg(feature = "open")]
+pub use reply::{open_reply, open_verified_reply, sign_reply};
 #[cfg(feature = "seal")]
 pub use sealer::{ChunkSlot, PartSpec, SealedChunk, Sealer, StreamMessage};
 #[cfg(feature = "seal")]

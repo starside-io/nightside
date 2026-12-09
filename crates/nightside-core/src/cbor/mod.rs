@@ -199,6 +199,14 @@ impl Encoder {
         self.count();
     }
 
+    /// Writes one item that is already encoded, byte for byte. The caller
+    /// guarantees that `item` is exactly one item in deterministic form
+    /// (it decoded it strictly, or encoded it with this encoder).
+    pub(crate) fn raw_item(&mut self, item: &[u8]) {
+        self.buf.extend_from_slice(item);
+        self.count();
+    }
+
     /// Writes an array holding every item the closure writes.
     pub fn array<F>(&mut self, f: F) -> Result<(), Error>
     where

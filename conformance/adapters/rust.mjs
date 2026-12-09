@@ -9,6 +9,13 @@
 // CLI reads and writes armor itself. If it is not built, the adapter builds
 // it once with cargo.
 //
+// Receipts, replies and discovery (checks 8 to 10) go through two more
+// example binaries, `receipt-tool` of nightside-core
+// (crates/nightside-core/examples/receipt-tool.rs) and `discovery-tool` of
+// nightside-discovery (crates/nightside-discovery/examples/discovery-tool.rs),
+// until the CLI has receipts and resolves addresses itself. Each is built
+// once with cargo if missing.
+//
 // The CLI opens with a key file, its own private format (documented in
 // crates/nightside-cli/src/keyfile.rs). To open with a vector's keys, this
 // adapter writes a key file holding them, one device per key.
@@ -19,6 +26,16 @@ import { decode, encode } from "../lib/cbor.mjs";
 import { chunkFiles, makeTemp, run, startServer, utf8 } from "../lib/util.mjs";
 
 const ARMOR_TOOL_BUILD = ["build", "-p", "nightside-armor", "--example", "armor-tool"];
+const RECEIPT_TOOL_BUILD = [
+  "build",
+  "-p",
+  "nightside-core",
+  "--example",
+  "receipt-tool",
+  "--features",
+  "seal,open,receipt,hazmat",
+];
+const DISCOVERY_TOOL_BUILD = ["build", "-p", "nightside-discovery", "--example", "discovery-tool"];
 
 const SUITE_IDS = { "mlkem1024-p384": 0x0051, xwing: 0x647a };
 const SUITE_NAMES = Object.fromEntries(Object.entries(SUITE_IDS).map(([k, v]) => [v, k]));
@@ -31,6 +48,11 @@ export function create(root) {
   const armorTool =
     process.env.NIGHTSIDE_ARMOR_TOOL ?? join(root, "target/debug/examples/armor-tool");
   let armorBuilt;
+  const receiptTool =
+    process.env.NIGHTSIDE_RECEIPT_TOOL ?? join(root, "target/debug/examples/receipt-tool");
+  const discoveryTool =
+    process.env.NIGHTSIDE_DISCOVERY_TOOL ?? join(root, "target/debug/examples/discovery-tool");
+  const toolBuilds = new Map();
   let scratch;
   let counter = 0;
   const fresh = (label) => {
@@ -89,6 +111,61 @@ export function create(root) {
     }
     throw error;
   }
+
+  /** Builds an example binary once if it is missing; a failed build is a harness error. */
+  function ensureTool(path, build) {
+    if (!toolBuilds.has(path)) {
+      toolBuilds.set(
+        path,
+        (async () => {
+          if (existsSync(path)) {
+            return;
+          }
+          const out = await run("cargo", build, { cwd: root });
+          if (out.code !== 0 || !existsSync(path)) {
+            const error = new Error(`cargo ${build.join(" ")} failed: ${out.stderr.trim()}`);
+            error.harness = true;
+            throw error;
+          }
+        })(),
+      );
+    }
+    return toolBuilds.get(path);
+  }
+
+  /**
+   * Runs receipt-tool or discovery-tool and reads its `name value` lines.
+   * Exit 1 is a refusal, whose error name starts its stderr and is set as
+   * `errorName`; anything else that is not 0 is a harness error.
+   */
+  async function runTool(path, build, args) {
+    await ensureTool(path, build);
+    const out = await run(path, args);
+    if (out.code === 0) {
+      const fields = {};
+      for (const line of out.stdout.toString("utf8").split("\n")) {
+        const at = line.indexOf(" ");
+        if (at > 0) {
+          fields[line.slice(0, at)] = line.slice(at + 1);
+        }
+      }
+      return fields;
+    }
+    const error = new Error(`${args[0]} (exit ${out.code}): ${out.stderr.trim()}`);
+    if (out.code === 1) {
+      error.errorName = out.stderr.split(":")[0];
+    } else {
+      error.harness = true;
+    }
+    throw error;
+  }
+  const receiptTool$ = (args) => runTool(receiptTool, RECEIPT_TOOL_BUILD, args);
+  const discoveryTool$ = (args) => runTool(discoveryTool, DISCOVERY_TOOL_BUILD, args);
+  const inFile = (label, contents) => {
+    const path = join(fresh(label), "input");
+    writeFileSync(path, contents);
+    return path;
+  };
 
   /** Writes a key file (mode 0600) holding `keys`, one device per kid. */
   function writeKeyFile(dir, keys, owner) {
@@ -228,6 +305,35 @@ export function create(root) {
       },
       decode: (path, compactCap) => runArmorTool(["dearmor", path, String(compactCap)]),
       readFile: (path, compactCap) => runArmorTool(["file", path, String(compactCap)]),
+    },
+
+    // Check 8, through receipt-tool (see the top of this file).
+    receipts: {
+      derive: (phraseHex) => receiptTool$(["derive", phraseHex]),
+      parse: (text) => receiptTool$(["parse", inFile("phrase", text)]),
+    },
+
+    // Check 9, through receipt-tool.
+    replies: {
+      verify: (path, receiptId, ed25519, mlDsa87) =>
+        receiptTool$(["verify-reply", path, receiptId, ed25519, mlDsa87]),
+      open: (path, phraseHex) => receiptTool$(["open-reply", path, phraseHex]),
+      receiptState: (path) => receiptTool$(["receipt-state", path]),
+    },
+
+    // Check 10, through discovery-tool.
+    discovery: {
+      address: (text) => discoveryTool$(["address", inFile("address", text)]),
+      records: (records) =>
+        discoveryTool$([
+          "records",
+          inFile(
+            "records",
+            records.map((r) => r.map((s) => Buffer.from(s, "utf8").toString("hex")).join(" ")).join("\n"),
+          ),
+        ]),
+      query: (name) => discoveryTool$(["query", name]),
+      response: (path, name) => discoveryTool$(["response", path, name]),
     },
 
     // Check 2.

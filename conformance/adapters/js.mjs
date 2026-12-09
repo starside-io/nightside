@@ -9,6 +9,9 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chunkFiles, startServer } from "../lib/util.mjs";
 
+/** Why checks 8 to 10 do not apply to this binding yet. */
+const LATER = "JavaScript bindings for receipts, replies and discovery arrive with the 0.4 library work";
+
 export function create(root) {
   const jsDist = join(root, "packages/js/dist/index.js");
   const dropDist = join(root, "packages/drop/dist/index.js");
@@ -125,6 +128,11 @@ export function create(root) {
         );
       },
     },
+
+    // Checks 8 to 10.
+    receipts: LATER,
+    replies: LATER,
+    discovery: LATER,
 
     deterministicSeal:
       "seal() reads its 32 bytes of entropy from crypto.getRandomValues and has no option to " +

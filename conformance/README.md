@@ -9,6 +9,8 @@ Build both bindings first, then run the suite from the repository root:
 ```
 cargo build -p nightside-cli -p nightside-drop
 cargo build -p nightside-armor --example armor-tool
+cargo build -p nightside-core --example receipt-tool --features seal,open,receipt,hazmat
+cargo build -p nightside-discovery --example discovery-tool
 pnpm install
 pnpm build
 node conformance/run.mjs
@@ -21,13 +23,13 @@ Options:
 - `--vectors DIR`: read the vectors from DIR instead of `test-vectors/v1`, for example a copy with one byte changed, to see the suite fail.
 - `--only NAME[,NAME]`: run only these bindings. Owner keys for checks 3 and 4 still come from any built binding that can make them.
 
-`NIGHTSIDE_CLI` and `NIGHTSIDE_DROP` override the paths of the two Rust binaries (default `target/debug/nightside` and `target/debug/nightside-drop`). `NIGHTSIDE_ARMOR_TOOL` overrides the path of the armor helper (default `target/debug/examples/armor-tool`); when it is missing, the Rust adapter builds it once with `cargo build -p nightside-armor --example armor-tool`.
+`NIGHTSIDE_CLI` and `NIGHTSIDE_DROP` override the paths of the two Rust binaries (default `target/debug/nightside` and `target/debug/nightside-drop`). `NIGHTSIDE_ARMOR_TOOL` overrides the path of the armor helper (default `target/debug/examples/armor-tool`); when it is missing, the Rust adapter builds it once with `cargo build -p nightside-armor --example armor-tool`. `NIGHTSIDE_RECEIPT_TOOL` and `NIGHTSIDE_DISCOVERY_TOOL` do the same for the receipt and discovery helpers (default `target/debug/examples/receipt-tool` and `target/debug/examples/discovery-tool`), which the adapter also builds once when they are missing.
 
 Everything the suite writes (key files, envelopes, drop stores) goes in folders it makes under the OS temporary folder and removes at the end. It never reads or writes a key in your home folder. Drops listen on 127.0.0.1 only and are stopped through their process handle.
 
 ## What it checks
 
-1. **Vectors in.** The five index files (`armor/index.json` included) must agree with the files on disk: an index entry whose file is missing fails, and so does a file no index names (other than an index, `generate.py`, or the `.diag` or `.json` companion of an indexed `.cbor`). New vectors are picked up from the indexes without code changes. Then, per binding:
+1. **Vectors in.** The eight index files (`armor/index.json`, `receipt/index.json`, `reply/index.json` and `discovery/index.json` included) must agree with the files on disk: an index entry whose file is missing fails, and so does a file no index names (other than an index, `generate.py`, or the `.diag` or `.json` companion of an indexed `.cbor`). New vectors are picked up from the indexes without code changes. Then, per binding:
    - every encoding vector (`valid/`, `invalid/`) decodes or is rejected as its object;
    - every signed descriptor (`signed/`, `http/descriptors/`) verifies, with the fingerprint its sidecar gives, and every invalid one is rejected;
    - every valid sealed vector opens with each recipient key on its own, to the manifest's type, sender details, part kinds, names and media types and to every part's plaintext, and every invalid one fails to open with all of its keys;
@@ -43,9 +45,15 @@ Everything the suite writes (key files, envelopes, drop stores) goes in folders 
 
 7. **Uploads.** For each drop binding: every scenario of `http/index.json`'s `uploads` list (test-vectors/README.md, "Uploads") over real loopback HTTP, in a fresh store, with the drop's test clock at each step's time. The drop is started again on the same store whenever the time moves, and a sweep step is such a start (both drops sweep when they start) followed by a count of the chunk files left. Each answer must have its status, the exact bytes of its expected body (bodies defined by rule are built by `lib/uploads.mjs`, which seals the chunks of `xwing-three-chunk-part` again and checks them against their SHA-256), and its `Allow` and `Access-Control-Allow-Methods` fields; a 413 is sent five times. Then the drops must give each other byte-identical statuses, header fields and bodies for every step, and on each drop the same message posted whole and uploaded must read the same, whole fetch, head and every chunk (decision 58). Last, for each drop, an upload of `xwing-three-chunk-part` is interrupted after 0, 1, 2 and 3 of its chunks, the drop stopped and started again, and resumed through a fresh open: the state must show exactly the chunks sent, and once the missing ones are sent and the upload committed, every read must give the bytes of the compact envelope.
 
+8. **Receipts.** For each binding with receipt operations: every `receipt/index.json` derivation vector gives, from its phrase bytes, exactly its `PRK_r`, receipt token, receipt id, their 52-character text forms, and the reply seed and public key of both launch suites (spec/sealing.md S17, S18), the `s17-example` vector included; and every case of `receipt/parse.json` gives its canonical phrase, or is refused as `InvalidPhrase`.
+9. **Replies.** For each binding with reply operations, per launch suite of `reply/index.json`: the `reply-to-sign` bytes the suite builds itself from the receipt id and SHA-256 of `reply.cbor` equal the vector's file; the signed reply verifies with the owner public keys over them (S19) and reports that hash; the reply opens with the phrase alone to its suite, profile `tip`, type `reply/v1` and its text (S18); and both `receipt-state` bodies decode to their status and reply and encode again to the same bytes (spec/carriers/http.md H32). Every invalid vector is refused with the error its index names, by verifying it against its `receipt_id` or by opening it.
+10. **Discovery.** For each binding with discovery operations: every case of `discovery/addresses.json` gives its form and canonical values or its error (spec/discovery.md D1 to D4), every case of `discovery/records.json` its `k` and `d` and `o` origins or its error (D3), the query for the index's name equals `doh/query.bin` byte for byte (D5), and every DNS response of the index gives its TXT records, AD bit and TTL, or its error (D5, D6).
+
+   Error names in checks 8 to 10 are those of nightside-core and nightside-discovery; a binding reports the name of the error it refused with.
+
 ## Adapters
 
-`adapters/rust.mjs` runs the built `nightside` CLI and `nightside-drop` server, and for check 5 `armor-tool`, an example binary of nightside-armor (`crates/nightside-armor/examples/armor-tool.rs`), which calls the armor functions directly: the CLI reads and writes armor only inside `seal`, `open` and `inspect`. `adapters/js.mjs` imports the built `packages/js/dist` and `packages/drop/dist` by path and runs `packages/drop/dist/serve.js` as the drop.
+`adapters/rust.mjs` runs the built `nightside` CLI and `nightside-drop` server, and for check 5 `armor-tool`, an example binary of nightside-armor (`crates/nightside-armor/examples/armor-tool.rs`), which calls the armor functions directly: the CLI reads and writes armor only inside `seal`, `open` and `inspect`. For checks 8 to 10 it runs `receipt-tool`, an example binary of nightside-core (`crates/nightside-core/examples/receipt-tool.rs`), and `discovery-tool`, an example binary of nightside-discovery (`crates/nightside-discovery/examples/discovery-tool.rs`), which call the receipt, reply and discovery functions directly until the CLI has them. `adapters/js.mjs` imports the built `packages/js/dist` and `packages/drop/dist` by path and runs `packages/drop/dist/serve.js` as the drop.
 
 Every `.mjs` file in `adapters/` is a binding. It exports `create(root)`, which returns an object with a `name` and the operations the binding has. An operation the binding lacks is a string instead of a function: the reason, printed as "not applicable".
 
@@ -64,6 +72,9 @@ Every `.mjs` file in `adapters/` is a binding. It exports `create(root)`, which 
 | `chunkFiles(dir)` | 7 | The number of chunk files in the store of a drop started with `dir` |
 | `dropVia`, `dropNoRoom` | 1 | Optional reason strings when the drop cannot take a request through a named carrier, or cannot be started with no room |
 | `armor` | 5 | `{ encode(envelope), decode(path, compactCap), readFile(path, compactCap) }`: resolve the block or the envelope as bytes, or throw with `armorClass` (`invalid`, `too-large`, `not-an-envelope`) |
+| `receipts` | 8 | `{ derive(phraseHex), parse(text) }`: resolve the derived values by their vector names, or `{ canonical }` as hex; a refusal throws with `errorName` |
+| `replies` | 9 | `{ verify(path, receiptId, ed25519, mlDsa87), open(path, phraseHex), receiptState(path) }`: resolve `{ verified, envelope_sha256 }`, `{ suite, profile, type, parts, part1 }` and `{ status, reencoded_same, reply }`; a refusal throws with `errorName` |
+| `discovery` | 10 | `{ address(text), records(records), query(name), response(path, name) }`: resolve the parsed values, `-` for an absent one; a refusal throws with `errorName` |
 | `client.session(owner, address)` | 4 | Resolve `{ descriptor?, send, list, fetchOpen, ack }` for that drop; `client.steps` notes steps the binding merges |
 
 An error that means the adapter called its binding wrongly (a usage error from the CLI, a non-`NightsideError` from the JS package) carries `harness: true`, so it never counts as the rejection an invalid vector expects.
@@ -79,4 +90,5 @@ To add a binding (Swift, Python), add `adapters/NAME.mjs` with the members it ca
 - **HTTP vectors beyond messages and descriptors.** The `examples`, `envelopes` and `owner_requests` lists are checked for existence only; the crate and package tests (`crates/nightside-carriers`, `packages/drop`) cover them. Owner requests need the drop's clock set to the vector's `now`, which only `nightside-drop` offers (`--insecure-test-clock`), and reproducing a client's token needs signing randomness no client takes.
 - **Some message vectors.** `drop-offers-secret` vectors (a drop refuses to start with it) and `via` vectors on the JS drop (`serve.js` passes no carrier address). The same holds for the no-script vectors built from them. `Onion-Location` and the form bundle are options the vectors do not turn on; the crate and package tests cover them.
 - **Key generation and descriptor building in JS.** `@starside-io/nightside` has neither, so the Rust binding makes every owner for checks 3 and 4. The CLI also merges steps: `send` fetches and verifies the descriptor, and `inbox --out-dir` fetches and opens in one command.
+- **Receipts, replies and discovery in JS.** Checks 8 to 10 are not applicable to `@starside-io/nightside` until its 0.4 library work adds the bindings. The reply vectors' `message.cbor` is opened by nightside-core's tests, not by the suite.
 - Browsers, other operating systems, release builds and the archive suites.

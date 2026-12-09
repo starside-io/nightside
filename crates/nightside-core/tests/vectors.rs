@@ -276,13 +276,18 @@ fn table_matches_tree() {
     // sealed/ holds the sealed vectors, checked by tests/sealed_vectors.rs,
     // signed/ the signed descriptors, checked by tests/signed_vectors.rs,
     // and http/ the HTTP carrier vectors, checked by nightside-carriers'
-    // tests/http_vectors.rs.
+    // tests/http_vectors.rs. receipt/ and reply/ are checked by
+    // tests/receipt_vectors.rs, discovery/ by nightside-discovery's
+    // tests/vectors.rs.
     let top: BTreeSet<String> = [
         "armor",
+        "discovery",
         "generate.py",
         "http",
         "index.json",
         "invalid",
+        "receipt",
+        "reply",
         "sealed",
         "signed",
         "valid",

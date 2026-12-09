@@ -148,6 +148,22 @@ pub enum Error {
     /// shorter than the next chunk's share of the part, a chunk after the
     /// last one, or `finish` before every part is complete.
     PartSize,
+    /// A receipt phrase that is not exactly ten words of the EFF large
+    /// wordlist in canonical form (spec/sealing.md S17, schema decision
+    /// 39): another number of words, a word not on the list, a character
+    /// outside ASCII, or bytes that are not the canonical lowercase,
+    /// single-space form.
+    InvalidPhrase,
+    /// A receipt or reply key asked for where spec/sealing.md S18 forbids
+    /// one: on a profile whose "Replies" column says No (`secret`, `file`,
+    /// `report`, `hook`), or on a message that already sets the header's
+    /// `receipt` or the manifest's `reply` itself.
+    ReceiptNotAllowed,
+    /// A reply whose envelope does not have the shape of spec/sealing.md
+    /// S18: not exactly one wrap with kid `reply`, a `receipt`, `gate` or
+    /// `sealed` field, a manifest type other than `reply/v1`, or a manifest
+    /// with a `reply` key of its own.
+    ReplyShape,
 }
 
 impl fmt::Display for Error {
@@ -200,6 +216,9 @@ impl fmt::Display for Error {
             Self::InvalidBase64 => "invalid base64url text",
             Self::ArchiveNotAllowed => "archive set on a profile other than tip",
             Self::PartSize => "part is not the size declared for it",
+            Self::InvalidPhrase => "not a receipt phrase of ten listed words",
+            Self::ReceiptNotAllowed => "receipt not allowed for this message",
+            Self::ReplyShape => "reply envelope does not have the reply shape",
         })
     }
 }
