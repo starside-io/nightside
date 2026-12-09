@@ -2,9 +2,10 @@
 #
 # RELEASING.md step 5 on fresh runners: rebuilds every target from a
 # release tag and fails unless each rebuilt binary has the sha256 the
-# release's SHA256SUMS lists. Run by hand on the draft, before signing.
-# packaging/reproduce.sh does the same on a maintainer's own hardware for
-# the host target, and is what each job here runs.
+# published release's SHA256SUMS lists. An optional check, run by hand
+# after a release; it gates nothing. packaging/reproduce.sh does the same
+# on a maintainer's own hardware for the host target, and is what each job
+# here runs.
 
 name: reproduce
 
@@ -23,9 +24,7 @@ jobs:
     name: reproduce (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
     permissions:
-      # Read SHA256SUMS from a draft release: GitHub lists drafts only to
-      # tokens with write access. This job writes nothing.
-      contents: write
+      contents: read
     strategy:
       fail-fast: false
       # The same targets and runners as release.yml.

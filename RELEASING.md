@@ -41,14 +41,14 @@ Semantic versions, all built from one tag so every target ships the same core.
 | **2. Checks** | Tests, fuzzing of every parser, `cargo deny` and `cargo audit`, no `unsafe` in the core, dependency review. | Any finding not triaged |
 | **3. Build** | CI builds every target from the tag in pinned containers. | A target fails |
 | **4. Conformance** | Every binding seals and opens every vector, and opens what every other binding sealed. | One byte differs |
-| **5. Reproduce** | A maintainer rebuilds on separate hardware and compares hashes. | Hashes differ |
-| **6. Sign** | The offline minisign key signs `SHA256SUMS`. Sigstore adds npm provenance and build attestations. SBOM published with it. Once there are three maintainers, two of three must sign. | A missing or invalid signature |
+| **5. Reproduce** | Optional, after publishing: a maintainer rebuilds on separate hardware and compares hashes with the release's `SHA256SUMS`. | Nothing: it runs after the release |
+| **6. Sign** | Sigstore adds npm provenance and build attestations. SBOM published with it. | A build attestation that does not verify |
 | **7. Publish** | GitHub release, npm, crates.io, the Homebrew tap and the onion mirror. Other channels come later; the Install tab lists them. | The mirror and the clearnet hashes differ |
 | **8. Announce** | Release notes, plus a security advisory when a suite or default changes. |  |
 
 #### The CLI download is part of the threat model
 
-A source with scripts off needs the CLI first. It has to be downloadable over the onion mirror, verifiable with `nightside verify` or a published fingerprint, and small enough to carry on a USB stick. A source should never need the clearnet to get it.
+A source with scripts off needs the CLI first. It has to be downloadable over the onion mirror, verifiable against the release's `SHA256SUMS` and its GitHub build attestation (`gh attestation verify`), and small enough to carry on a USB stick. A source should never need the clearnet to get it.
 
 #### Audits
 

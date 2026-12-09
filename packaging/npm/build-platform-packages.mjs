@@ -4,7 +4,7 @@
 // platform (@nightside/cli-darwin-arm64 and so on) holding the binary, and
 // the @nightside/cli wrapper with those packages as exact optional
 // dependencies. Nothing here touches the network; publishing is a separate
-// step (.github/workflows/publish.yml).
+// step (the npm job of .github/workflows/release.yml).
 //
 //   node packaging/npm/build-platform-packages.mjs \
 //     --version 0.1.0 --binaries DIR --out DIR

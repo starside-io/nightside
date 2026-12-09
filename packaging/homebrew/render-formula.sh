@@ -6,9 +6,9 @@
 #   packaging/homebrew/render-formula.sh VERSION SHA256SUMS > nightside.rb
 #
 # VERSION is the release version without the leading v. Each archive's
-# sha256 comes from SHA256SUMS, the file the offline minisign key signed, so
-# the formula pins exactly the signed archives. Fails if a placeholder is
-# left unfilled. Run from the repository root.
+# sha256 comes from the release's SHA256SUMS, so the formula pins exactly
+# the released archives. Fails if a placeholder is left unfilled. Run from
+# the repository root.
 
 set -eu
 

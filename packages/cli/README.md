@@ -22,7 +22,7 @@ The Linux binaries are static, so they run on glibc and musl systems alike. Ther
 
 On any other platform, or when optional dependencies were left out, `nightside` prints which platforms are supported and exits with status 1. Build from source there with `cargo install nightside-cli`.
 
-Every package is built from the same release tag as the GitHub release, Homebrew and crates.io, and is published from GitHub Actions with npm provenance. The release's `SHA256SUMS`, signed with the project's minisign key, lists the hash of every binary.
+Every package is built from the same release tag as the GitHub release, Homebrew and crates.io, and is published from GitHub Actions with npm provenance. The release's `SHA256SUMS` lists the hash of every binary, and each release archive has a GitHub build attestation.
 
 ## License
 

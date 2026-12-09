@@ -10,9 +10,9 @@
 # Builds the host's release target (on Linux the static musl one) with
 # packaging/build-target.sh, exactly as release.yml did, and fails unless
 # the rebuilt binary has the sha256 SHA256SUMS lists for it. Without a
-# SHA256SUMS argument it is fetched from the release with `gh` (signed in
-# as a maintainer, so a draft release works too). TARGET overrides the host
-# target; reproduce.yml uses it on each CI runner.
+# SHA256SUMS argument it is fetched from the published release with `gh`.
+# TARGET overrides the host target; reproduce.yml uses it on each CI
+# runner.
 #
 # The archives themselves are compared too, for information only: dist
 # writes each file's modification time into them, so they are not expected

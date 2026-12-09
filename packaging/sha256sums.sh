@@ -10,7 +10,7 @@
 # path the binary has once its archive is extracted next to SHA256SUMS
 # (nightside-cli-<target>/nightside), so after extracting,
 # `sha256sum -c --ignore-missing SHA256SUMS` checks the binaries too, and
-# packaging/reproduce.sh can compare a rebuilt binary with the signed list.
+# packaging/reproduce.sh can compare a rebuilt binary with the list.
 #
 # Every target in dist-workspace.toml must have its archive in DIR. Needs
 # tar, unzip, and sha256sum or shasum. Run from the repository root.

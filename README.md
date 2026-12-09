@@ -47,7 +47,7 @@ Not built yet: onion, DNS, relays, multi-part upload and chunk fetch (only compa
 | PyPI | `nightside` |
 | Encoding | Deterministic CBOR (RFC 8949) on the wire, readable text through `nightside inspect` |
 | Crypto | HPKE (RFC 9180) on libcrux and hpke-rs, suites `mlkem1024-p384` and `xwing` |
-| Signing | One offline minisign key plus Sigstore at launch, two of three maintainers later |
+| Signing | Sigstore at launch: GitHub build attestations and npm provenance |
 
 ## License
 

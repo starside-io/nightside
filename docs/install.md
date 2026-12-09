@@ -23,11 +23,11 @@ cargo binstall nightside-cli       # downloads the prebuilt binary
 
 | Channel | Command | How it is published | Trust |
 |---|---|---|---|
-| **GitHub release** | a `.tar.gz` or `.zip` | Static binaries for macOS, Linux and Windows on x64 and arm64, with `SHA256SUMS`. The Linux one runs on Tails and from a USB stick. Every other channel points here. | `SHA256SUMS` signed with minisign, plus a GitHub build attestation |
+| **GitHub release** | a `.tar.gz` or `.zip` | Static binaries for macOS, Linux and Windows on x64 and arm64, with `SHA256SUMS`. The Linux one runs on Tails and from a USB stick. Every other channel points here. | `SHA256SUMS`, plus a GitHub build attestation |
 | **npm** | `npm i -g @nightside/cli` | A tiny wrapper package plus one package per platform (`@nightside/cli-darwin-arm64`, `-linux-x64` and so on) as optional dependencies. npm installs only the one that matches. No install script, works with `--ignore-scripts`. | npm provenance, added automatically when published from GitHub Actions |
-| **Cargo** | `cargo install nightside-cli` | Published to crates.io with trusted publishing, so CI holds no long-lived token. `cargo binstall` fetches the prebuilt binary from the GitHub release. | crates.io checksums, the release signature for binstall |
+| **Cargo** | `cargo install nightside-cli` | Published to crates.io with trusted publishing, so CI holds no long-lived token. `cargo binstall` fetches the prebuilt binary from the GitHub release. | crates.io checksums; for binstall, the release's `SHA256SUMS` and build attestation |
 | **Homebrew** | `brew install starside-io/tap/nightside` | A formula in our own tap repository. The release job commits the new version and checksums to it. | The formula pins each binary's sha256 |
-| **Onion mirror** | the release files over Tor | A copy of the GitHub release files, synced after each release. For sources who should never touch the clearnet to get the tool. | Same files, same signature, same checksums |
+| **Onion mirror** | the release files over Tor | A copy of the GitHub release files, synced after each release. For sources who should never touch the clearnet to get the tool. | Same files, same checksums |
 
 ### One release feeds them all
 
@@ -35,11 +35,7 @@ cargo binstall nightside-cli       # downloads the prebuilt binary
 
 cargo-dist generates most of this from one config: the build matrix, per-platform archives, checksums, the Homebrew formula push, the npm wrapper and the GitHub attestations. crates.io is one `cargo publish` step, and the mirror sync is one more. After publishing, a job installs from every channel on a clean machine and checks that `nightside --version` and the binary hash match.
 
-### Signing, two pieces
-
-#### minisign
-
-One Ed25519 key, kept on an offline machine or an encrypted USB stick, signs `SHA256SUMS` on each release. This is what sources check. `nightside verify` carries the public key, and the fingerprint is also published on the website and the onion mirror. It accepts a list of keys from day one, so moving to two of three maintainers later breaks nothing.
+### Signing
 
 #### Sigstore
 
@@ -57,7 +53,7 @@ Homebrew on a Mac or Linux machine.
 
 #### Sources
 
-The static download from the onion mirror, checked with `nightside verify` or the published fingerprint, run from Tails or a USB stick. Package managers log installs and tie them to a machine.
+The static download from the onion mirror, checked against the release's `SHA256SUMS` and its GitHub build attestation (`gh attestation verify`), run from Tails or a USB stick. Package managers log installs and tie them to a machine.
 
 ### Later
 

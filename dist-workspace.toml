@@ -7,10 +7,9 @@
 #
 # dist is used as a build tool only: `dist build --artifacts=local` per
 # target, from .github/workflows/release.yml and reproduce.yml. No `ci` key
-# is set, on purpose: the workflow dist would generate publishes the GitHub
-# release at its end, and ours must stay a draft until the offline minisign
-# signature of SHA256SUMS exists. With no `ci`, `dist generate` has nothing
-# to write.
+# is set, on purpose: the workflow dist would generate cannot publish the
+# npm packages, the musl Homebrew formula or the crates this release needs.
+# With no `ci`, `dist generate` has nothing to write.
 
 [workspace]
 members = ["cargo:."]
