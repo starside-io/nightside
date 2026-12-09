@@ -24,10 +24,14 @@ use sealed::{Built, build, invalid_defs, open_fully, restructure, valid_def};
 
 const SUITES: [SuiteId; 2] = [SuiteId::XWing, SuiteId::MlKem1024P384];
 const SIZES: [usize; 7] = [0, 1, 2, 40, 1_000, 1_048_576, 1_048_577];
+/// The kinds `seal_for` cycles through. `text` is third, so in
+/// `all_sizes` and `chunky` it only gets a short pattern that is ASCII:
+/// a `text` part must be valid UTF-8 (spec/sealing.md, S16), and the
+/// larger binary patterns go to the other kinds.
 const KINDS: [PartKind; 5] = [
-    PartKind::Text,
     PartKind::Json,
     PartKind::File,
+    PartKind::Text,
     PartKind::Secret,
     PartKind::Ref,
 ];
@@ -609,6 +613,69 @@ fn row_15_part_sha256_differs() {
     check("invalid-manifest-sha256");
 }
 
+#[cfg(feature = "hazmat")]
+#[test]
+fn row_17_text_not_utf8() {
+    check("invalid-text-not-utf8");
+    // The same bytes in a part of another kind open.
+    let b = base("xwing-one-recipient");
+    let mut bytes = b.plaintexts[0].clone();
+    bytes.pop();
+    bytes.extend_from_slice(&[0xc0, 0xae]);
+    let other = reseal(&b, |p| {
+        let mut m = b.manifest();
+        m.parts[0].kind = PartKind::File;
+        m.parts[0].size = bytes.len() as u64;
+        m.parts[0].sha256 = Sha256(sealed::sha256(&bytes));
+        p.part0 = sealed::chunk_plan(&m.encode().unwrap());
+        p.parts[0] = sealed::chunk_plan(&bytes);
+    });
+    assert_eq!(open_fully(&other, &b.owner_keys()).unwrap().1, [bytes]);
+}
+
+/// S16 on both sides: `seal` refuses a `text` part that is not valid
+/// UTF-8, and a `text` part of multi-byte UTF-8 round trips.
+#[test]
+fn text_parts_are_utf8() {
+    let a = owner(SuiteId::XWing, b"alice", 1);
+    let recipients = [RecipientPublicKey {
+        kid: a.kid.clone(),
+        public_key: &a.pair.public_key,
+    }];
+    fn message<'a>(parts: &'a [MessagePart<'a>]) -> Message<'a> {
+        Message {
+            suite: SuiteId::XWing,
+            profile: ProfileId::Tip,
+            receipt: None,
+            gate: None,
+            sealed: None,
+            msg_type: "tip/v1".into(),
+            from: None,
+            body: None,
+            reply: None,
+            parts,
+        }
+    }
+    fn text(plaintext: &[u8]) -> MessagePart<'_> {
+        MessagePart {
+            kind: PartKind::Text,
+            name: None,
+            media: None,
+            plaintext,
+        }
+    }
+    let bad = [text(b"caf\xe9")];
+    assert_eq!(
+        seal(&message(&bad), &recipients, Entropy::new([1; 32])).unwrap_err(),
+        Error::InvalidUtf8
+    );
+    let good_text = "caf\u{e9} \u{2713} \u{1f319}".as_bytes();
+    let good = [text(good_text)];
+    let sealed = seal(&message(&good), &recipients, Entropy::new([1; 32])).unwrap();
+    let (_, parts) = open_fully(&sealed.envelope, &keys(&[&a])).unwrap();
+    assert_eq!(parts, [good_text]);
+}
+
 #[test]
 fn envelope_part_chunks_count() {
     check("invalid-part-missing");
@@ -660,7 +727,7 @@ fn row_16_empty_final_chunk_after_full() {
 
 /// The S8 reject table rows, in order, with the test that covers each and
 /// whether an invalid vector exists for it.
-const ROWS: [(&str, &str, bool); 17] = [
+const ROWS: [(&str, &str, bool); 18] = [
     (sealed::ROW_DUP_KID, "row_01_duplicate_kid_in_header", true),
     (sealed::ROW_SUITE, "row_02_suite_not_held", true),
     (sealed::ROW_NO_KID, "row_03_no_wrap_for_owner_kid", true),
@@ -689,6 +756,7 @@ const ROWS: [(&str, &str, bool); 17] = [
     (sealed::ROW_PADME, "row_13_size_not_padme", true),
     (sealed::ROW_PADDING, "row_14_padding_not_zero", true),
     (sealed::ROW_SHA, "row_15_part_sha256_differs", true),
+    (sealed::ROW_TEXT_UTF8, "row_17_text_not_utf8", true),
     (sealed::ROW_PART_CHUNKS, "envelope_part_chunks_count", true),
 ];
 

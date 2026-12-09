@@ -43,7 +43,8 @@ pub enum Error {
     SimpleValue,
     /// A break code (0xff) outside an indefinite-length item.
     Break,
-    /// A text string that is not valid UTF-8.
+    /// A text string that is not valid UTF-8, or the plaintext of a part
+    /// of kind `text` that is not valid UTF-8 (spec/sealing.md, S16).
     InvalidUtf8,
     /// A well-formed item of a different type than the caller asked for.
     UnexpectedType,

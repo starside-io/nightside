@@ -637,6 +637,7 @@ pub const ROW_PARTS: &str = "The number of manifest parts differs from the numbe
 pub const ROW_PADME: &str = "Header sizes[n-1] is not Padme(size) of manifest entry n";
 pub const ROW_PADDING: &str = "A padding byte is not zero";
 pub const ROW_SHA: &str = "SHA-256 of the unpadded part differs from the manifest's sha256";
+pub const ROW_TEXT_UTF8: &str = "A part of kind text is not valid UTF-8";
 pub const ROW_PART_CHUNKS: &str =
     "The envelope does not hold one part-chunks per part 0 to N (spec/schema.md, Compact envelope)";
 
@@ -849,6 +850,26 @@ pub fn invalid_defs() -> Vec<InvalidDef> {
             reason: "The header suite is changed to mlkem1024-p384 while the owner holds xwing keys only.",
             expect: Error::SuiteNotHeld,
             build: carrier!(|b| restructure(b, |h, _| h.suite = SuiteId::MlKem1024P384)),
+        },
+        InvalidDef {
+            name: "invalid-text-not-utf8",
+            base: "xwing-one-recipient",
+            row: ROW_TEXT_UTF8,
+            reason: "Part 1, of kind text, ends in 0xc0 0xae (an overlong encoding of '.') instead of '.', which is not valid UTF-8; its manifest size (32) and sha256 match those bytes, so every other check passes.",
+            expect: Error::InvalidUtf8,
+            build: sender!(|b| {
+                let mut text = b.plaintexts[0].clone();
+                assert_eq!(text.pop(), Some(b'.'));
+                text.extend_from_slice(&[0xc0, 0xae]);
+                reseal(b, |p| {
+                    let mut m = b.manifest();
+                    m.parts[0].size = text.len() as u64;
+                    m.parts[0].sha256.0 = sha256(&text);
+                    p.part0 = chunk_plan(&m.encode().unwrap());
+                    assert_eq!(p.header.sizes[0], text.len() as u64);
+                    p.parts[0] = chunk_plan(&text);
+                })
+            }),
         },
         InvalidDef {
             name: "invalid-wrap-cek-31-bytes",

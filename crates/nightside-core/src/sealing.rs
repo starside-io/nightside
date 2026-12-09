@@ -114,6 +114,8 @@ pub struct Sealed {
 ///   [`crate::wrap::public_key_len`] bytes for the suite.
 /// - [`Error::OutOfRange`] if `body` names no part, or a part is too long
 ///   for Padme or the header to represent.
+/// - [`Error::InvalidUtf8`] if a part of kind `text` is not valid UTF-8
+///   (S16).
 /// - [`Error::CryptoLibrary`] if a recipient key is rejected by the KEM.
 /// - Any encoding error of the header or manifest (for example a header
 ///   that breaks a schema rule).
@@ -141,6 +143,10 @@ pub fn seal(
     }
     let mut sizes = Vec::with_capacity(message.parts.len());
     for part in message.parts {
+        // A part of kind `text` is valid UTF-8 (S16).
+        if part.kind == PartKind::Text && core::str::from_utf8(part.plaintext).is_err() {
+            return Err(Error::InvalidUtf8);
+        }
         let size = u64::try_from(part.plaintext.len()).map_err(|_| Error::OutOfRange)?;
         let padded = padme(size)?;
         // Every padded byte is sealed into memory here, so it must fit.
@@ -334,6 +340,50 @@ mod tests {
         );
         body.body = PartNo::new(1);
         assert!(seal(&body, &[r1], Entropy::new([1; 32])).is_ok());
+    }
+
+    /// S16: a `text` part is valid UTF-8, checked strictly before any
+    /// cryptography; other kinds take any bytes.
+    #[test]
+    fn text_parts_are_utf8() {
+        let pk = hex(a5::PK_RM);
+        let r1 = recipient(&pk, b"k1");
+        let entropy = || Entropy::new([1; 32]);
+        // A stray continuation byte, 0xff, an overlong '.', a surrogate
+        // (U+D800), and a sequence cut short.
+        let bad: [&[u8]; 5] = [b"a\x80", b"\xff", b"\xc0\xae", b"\xed\xa0\x80", b"\xe2\x9c"];
+        for bytes in bad {
+            let parts = [part(bytes)];
+            assert_eq!(
+                seal(&message(&parts), core::slice::from_ref(&r1), entropy()).unwrap_err(),
+                Error::InvalidUtf8,
+                "{bytes:02x?}"
+            );
+            // A valid text part before it does not help.
+            let parts = [part(b"ok"), part(bytes)];
+            assert_eq!(
+                seal(&message(&parts), core::slice::from_ref(&r1), entropy()).unwrap_err(),
+                Error::InvalidUtf8
+            );
+            for kind in [
+                PartKind::Json,
+                PartKind::File,
+                PartKind::Secret,
+                PartKind::Ref,
+            ] {
+                let parts = [MessagePart {
+                    kind,
+                    ..part(bytes)
+                }];
+                assert!(seal(&message(&parts), core::slice::from_ref(&r1), entropy()).is_ok());
+            }
+        }
+        // Empty, ASCII, and multi-byte UTF-8 up to four bytes.
+        let good: [&[u8]; 3] = [b"", b"plain", "caf\u{e9} \u{2713} \u{1f319}".as_bytes()];
+        for bytes in good {
+            let parts = [part(bytes)];
+            assert!(seal(&message(&parts), core::slice::from_ref(&r1), entropy()).is_ok());
+        }
     }
 
     #[test]

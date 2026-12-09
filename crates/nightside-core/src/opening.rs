@@ -24,6 +24,7 @@ use crate::envelope::{Chunk, Envelope};
 use crate::envelope_id::{EnvelopeId, sha256};
 use crate::error::Error;
 use crate::header::Header;
+use crate::ids::PartKind;
 use crate::manifest::{Manifest, PartNo};
 use crate::padme::padme;
 use crate::part_key::{PartKey, Prk};
@@ -208,7 +209,8 @@ impl<'a> Opened<'a> {
     /// plaintext, only after every check of spec/sealing.md S8 step 6
     /// passes: the chunk count and every chunk length match the padded
     /// size, every chunk verifies at its index with the right final flag,
-    /// the padding is all zeros, and the SHA-256 matches the manifest.
+    /// the padding is all zeros, the SHA-256 matches the manifest, and a
+    /// part of kind `text` is valid UTF-8 (S16).
     ///
     /// The whole part is buffered and released only once accepted (S15).
     /// If any check fails, the buffer is wiped and no plaintext is
@@ -224,6 +226,8 @@ impl<'a> Opened<'a> {
     /// - [`Error::OpenFailed`] if a chunk does not verify.
     /// - [`Error::Padding`] if a padding byte is not zero.
     /// - [`Error::PartHash`] if the SHA-256 differs from the manifest's.
+    /// - [`Error::InvalidUtf8`] if the part is of kind `text` and its
+    ///   unpadded plaintext is not valid UTF-8.
     pub fn open_part(&self, part: PartNo) -> Result<Vec<u8>, Error> {
         let number = part.get();
         let index = usize::try_from(number).map_err(|_| Error::OutOfRange)?;
@@ -260,6 +264,10 @@ impl<'a> Opened<'a> {
         }
         if sha256(data)? != entry.sha256.0 {
             return Err(Error::PartHash);
+        }
+        // A part of kind `text` is valid UTF-8 (S16).
+        if entry.kind == PartKind::Text && core::str::from_utf8(data).is_err() {
+            return Err(Error::InvalidUtf8);
         }
         plaintext.truncate(size);
         Ok(mem::take(&mut *plaintext))
