@@ -494,7 +494,7 @@ The signed `owner-request` has `2: "POST"`, `3: "/inbox/ack"` and `4: h'b85fa513
 
 **Expiry.** With `hour` the message's `time` (its commit time rounded down to a multiple of 3,600), the message expires at `hour + 3,600 + ttl` (decision 17). That is at least `ttl` and less than `ttl + 3,600` seconds after the commit, and it is computed from the hour only, so the stored expiry reveals no more than the hour does. The drop enforces it: from that second on, the message is absent from every listing and fetch, acknowledged or not, and is removed from storage as H13 says. An unacknowledged message that expires is gone; the drop tells no one. An owner who wants longer sets a larger `ttl` in the descriptor.
 
-**Archive.** A 0.1 drop is not a relay and implements nothing of spec/archive.md. Where a profile's rules have `archive: true`, the drop does the smallest thing that keeps archive.md item 6 ("Ack doesn't delete"): an ack of that message changes nothing on the drop, and the message stays listed and fetchable until it expires (decision 16). The owner's client keeps its own record of what it has acknowledged.
+**Archive.** A 0.1 drop is not a relay and implements nothing of spec/archive.md. Where a profile's rules have `archive: true` (only `tip` can, spec/schema.md decision 37), the drop does the smallest thing that keeps archive.md item 6 ("Ack doesn't delete"): an ack of that message changes nothing on the drop, and the message stays listed and fetchable until it expires (decision 16). The owner's client keeps its own record of what it has acknowledged.
 
 **Read once.** Read once applies to `secret`, which a 0.1 drop does not take, so there is no delete on fetch in this document (schema decision 36).
 

@@ -144,6 +144,8 @@ Recipient: 1 `kid`, 2 `keys`. Carrier: 1 `kind`, 2 `addrs`, 3 `max`. Limits: 1 `
 
 **Unique kids.** No two recipients in a descriptor share a `kid`. A decoder rejects a descriptor with a duplicate ([spec/sealing.md, S13](sealing.md#wrapping-the-content-key-s2)). CDDL cannot express uniqueness, so this is a prose rule.
 
+**Archive only on tip.** `archive` (profile rules key 2) may be set only in the `tip` entry of `profiles`, the one profile the profile table in spec/nightside.md marks "Optional" for archive. A descriptor that sets it on any other profile is invalid: a decoder MUST reject it as it rejects any descriptor that fails strict decoding, so a client and a drop refuse it, and a signer MUST refuse to sign it (decision 37).
+
 **Carrier addresses.** For carrier kinds `http` and `onion`, each entry of `addrs` is the base address of the HTTP API, as [spec/carriers/http.md, H2](carriers/http.md#addresses-and-versioning-h2) defines it: an absolute URL with no trailing `/`, no query and no fragment, `https` unless the host is a `.onion` address.
 
 **Compact cap.** A sender MUST NOT send a compact envelope larger than `limits.compact`, or larger than the `max` of the carrier entry it sends through when that entry has one: the compact cap of [spec/carriers/http.md, H6](carriers/http.md#sending-post-addrmessages-h6) step 3 (decision 23 there).
@@ -429,6 +431,7 @@ The owner accepted every decision below as proposed for wire version 1.
 | 34 | Header fields | The header fields listed above, nothing more | Drop `v` (implied by suite) | `v` lets a decoder reject a future header before reading anything else. |
 | 35 | Unknown map keys | Reject in every object for wire version 1; a new field means a new `v` | Ignore unknown keys everywhere; ignore them in the manifest only; a COSE-style list of critical keys | The descriptor is signed and the header is hashed for the envelope id: a decoder that drops a key it does not know re-encodes different bytes, so the signature or id no longer matches, and a carrier could miss a field that changes meaning (a new gate kind). The manifest is neither signed nor hashed and is read only by the owner's client, so ignoring there would be safe for bytes, but it could silently drop a field the sender relied on, and that client updates with the protocol anyway. One rule for all three is simplest. |
 | 36 | Read once | No field. `secret` is read once and every other profile is not, as the profile table says; the `file` profile's "Optional" is deferred | A descriptor profile rule (`? 3 => true` in `profile-rules`), set by the owner per drop; a header flag set by the sender per message | Read once is enforced by the carrier, so it cannot live in the sealed manifest. Who chooses it for `file` (owner or sender) is open. |
+| 37 | Archive outside `tip` | Invalid: only the `tip` entry of `profiles` may set `archive`; a decoder rejects any other, and a signer refuses to sign it | Ignore `archive` where the profile table does not allow it; leave the check to carriers | The profile table allows archive on `tip` only. A flag that is signed but ignored promises a retention no carrier keeps, and a check in the decoder reaches every client and drop at once. |
 
 ## Deferred
 
