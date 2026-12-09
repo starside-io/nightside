@@ -2,6 +2,12 @@
 
 Seal to a Nightside drop and send it there, and list, fetch, open and acknowledge what was sent, from a browser or Node. All cryptography, all wire encoding and every rule of the HTTP carrier run in WebAssembly built from `nightside-core` and `nightside-carriers`; this package is a thin wrapper with no runtime dependencies.
 
+## Install
+
+```
+npm install @nightside/js
+```
+
 ## Entry points
 
 | Import                  | Does                                                    | Loads                                     |
@@ -168,3 +174,7 @@ The wrapper zeroes the entropy and every temporary copy it makes of plaintext, p
 - `wasm-opt`, from the `binaryen` root devDependency (`pnpm install`).
 
 The tests also run the native CLI from `cargo build -p nightside-cli`, and skip with a message when it is missing.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.

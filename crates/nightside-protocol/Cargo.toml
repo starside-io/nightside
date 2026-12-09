@@ -1,11 +1,15 @@
 [package]
 name = "nightside-protocol"
-description = "The public Rust crate, features pick the parts"
+description = "The Nightside sealed drop protocol for Rust apps. Imported as nightside, with features that pick the parts."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["nightside", "post-quantum", "hpke", "encryption", "cbor"]
+categories = ["cryptography", "no-std"]
+include = ["src/**/*", "README.md", "LICENSE-APACHE", "LICENSE-MIT"]
 
 [lib]
 name = "nightside"

@@ -6,3 +6,5 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+# A stub for a later version: not published until it has code.
+publish = false

@@ -1,6 +1,7 @@
 {
   "name": "@nightside/carrier-relay",
   "version": "0.0.0",
+  "private": true,
   "description": "Relay carrier for Nightside.",
   "license": "Apache-2.0 OR MIT",
   "type": "module",

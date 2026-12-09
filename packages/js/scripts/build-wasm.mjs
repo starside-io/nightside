@@ -10,6 +10,12 @@
 // `--out dist/wasm drop`. Builds share one cargo output file, so two runs
 // must not overlap: the root `pnpm build` builds one package at a time.
 //
+// wasm-bindgen runs with --no-typescript: the glue's declarations are kept
+// by hand in <package>/src/wasm/<build>/nightside_wasm.d.ts, where <package>
+// is the folder that holds the out folder's dist/ (tsc does not copy a .d.ts
+// from src). Each is copied next to the glue, so the published declaration
+// files that import the glue resolve.
+//
 // Tools:
 //   cargo         rustup, which installs the toolchain rust-toolchain.toml pins
 //   wasm-bindgen  target/tools/bin/wasm-bindgen, at the exact version pinned in
@@ -17,7 +23,15 @@
 //   wasm-opt      the binaryen root devDependency (pnpm install)
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -106,6 +120,14 @@ for (let i = 0; i < args.length; i++) {
 if (BUILDS.length === 0) {
   BUILDS.push("sender", "owner");
 }
+// <package>/dist/wasm -> <package>/src/wasm
+const typesDir = join(dirname(dirname(outDir)), "src", "wasm");
+for (const build of BUILDS) {
+  const types = join(typesDir, build, `${NAME}.d.ts`);
+  if (!existsSync(types)) {
+    fail(`no declarations for the ${build} glue at ${relative(root, types)}`);
+  }
+}
 
 // The wasm-bindgen version the crate is built against: the exact pin in the
 // root Cargo.toml. The CLI must match it, or the glue is wrong.
@@ -172,6 +194,7 @@ for (const build of BUILDS) {
     ["--target", "web", "--no-typescript", "--out-name", NAME, "--out-dir", out, built],
     `wasm-bindgen (${build})`,
   );
+  copyFileSync(join(typesDir, build, `${NAME}.d.ts`), join(out, `${NAME}.d.ts`));
   const wasm = join(out, `${NAME}_bg.wasm`);
   const before = statSync(wasm).size;
   run(process.execPath, [wasmOpt, ...OPT, ...FEATURES, wasm, "-o", wasm], `wasm-opt (${build})`);

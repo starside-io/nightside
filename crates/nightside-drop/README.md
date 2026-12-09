@@ -112,3 +112,13 @@ The brief for this crate named `tiny_http` 0.12.0. It is not used: with it, one 
 - Tor: run an onion service in front; the drop does not embed one.
 - ETag and 304 for the descriptor (H5 MAY).
 - A listing delay (H14 MAY).
+
+## Install
+
+```
+cargo install nightside-drop
+```
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.

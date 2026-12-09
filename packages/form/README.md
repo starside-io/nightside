@@ -1,6 +1,6 @@
 # @nightside/form
 
-`<nightside-form>`, a web component that seals a message in the sender's browser and posts it to a Nightside drop ([spec/carriers/http.md, H16](../../spec/carriers/http.md#browser-form-in-01-h16)). The drop only ever holds ciphertext. All checks and all cryptography run in the WebAssembly sender build of `@nightside/js`.
+`<nightside-form>`, a web component that seals a message in the sender's browser and posts it to a Nightside drop ([spec/carriers/http.md, H16](https://github.com/starside-io/nightside/blob/main/spec/carriers/http.md#browser-form-in-01-h16)). The drop only ever holds ciphertext. All checks and all cryptography run in the WebAssembly sender build of `@nightside/js`.
 
 ## Install
 
@@ -128,3 +128,7 @@ The script carries the SHA-256 of `nightside-form.wasm`, so the one hash covers 
 ## Building
 
 `pnpm build` runs `tsc`, then `scripts/build-script.mjs`, which bundles `dist/index.js` and the `@nightside/js` code it uses into `dist/nightside-form.js` with esbuild, copies the sender module to `dist/nightside-form.wasm`, writes `dist/nightside-form.json` and prints the hashes. `node scripts/build-script.mjs --out DIR` writes the three files to another folder; the tests build twice and compare the bytes.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.

@@ -1,11 +1,15 @@
 [package]
 name = "nightside-core"
-description = "Seal, open, chunks, descriptor. No I/O"
+description = "The Nightside protocol core: seal, open, chunks and signed descriptors over deterministic CBOR. No I/O, no_std."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["nightside", "post-quantum", "hpke", "encryption", "cbor"]
+categories = ["cryptography", "encoding", "no-std"]
+include = ["src/**/*", "README.md", "LICENSE-APACHE", "LICENSE-MIT"]
 
 [dependencies]
 hpke-rs = { workspace = true, optional = true }

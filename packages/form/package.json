@@ -3,6 +3,19 @@
   "version": "0.0.0",
   "description": "Nightside web component: <nightside-form> seals in the browser and sends to a drop.",
   "license": "Apache-2.0 OR MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/starside-io/nightside.git",
+    "directory": "packages/form"
+  },
+  "homepage": "https://github.com/starside-io/nightside",
+  "keywords": [
+    "nightside",
+    "web-component",
+    "form",
+    "encryption",
+    "post-quantum"
+  ],
   "type": "module",
   "sideEffects": [
     "./dist/nightside-form.js"
@@ -17,8 +30,14 @@
     "./nightside-form.json": "./dist/nightside-form.json"
   },
   "files": [
-    "dist"
+    "dist",
+    "LICENSE-APACHE",
+    "LICENSE-MIT"
   ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/build-script.mjs",
     "lint": "biome check .",

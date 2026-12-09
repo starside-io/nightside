@@ -1,11 +1,15 @@
 [package]
 name = "nightside-drop"
-description = "The drop server and its stores"
+description = "The Nightside drop server: a self-hosted HTTP carrier drop on the standard library with a folder store."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["nightside", "drop", "server", "http", "self-hosted"]
+categories = ["web-programming::http-server", "cryptography"]
+include = ["src/**/*", "README.md", "LICENSE-APACHE", "LICENSE-MIT"]
 
 [lib]
 name = "nightside_drop"

@@ -1,6 +1,7 @@
 {
   "name": "@nightside/mcp",
   "version": "0.0.0",
+  "private": true,
   "description": "Nightside tools for Emissary and agents.",
   "license": "Apache-2.0 OR MIT",
   "type": "module",

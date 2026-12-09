@@ -1,11 +1,15 @@
 [package]
 name = "nightside-wasm"
-description = "Sender, owner and drop WebAssembly builds"
+description = "Sender, owner and drop WebAssembly builds of Nightside, used by @nightside/js and @nightside/drop."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["nightside", "wasm", "webassembly", "post-quantum", "encryption"]
+categories = ["wasm", "cryptography"]
+include = ["src/**/*", "README.md", "LICENSE-APACHE", "LICENSE-MIT"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]

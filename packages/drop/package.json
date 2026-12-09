@@ -3,6 +3,19 @@
   "version": "0.0.0",
   "description": "A Nightside drop: a web-standard request handler and store adapters.",
   "license": "Apache-2.0 OR MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/starside-io/nightside.git",
+    "directory": "packages/drop"
+  },
+  "homepage": "https://github.com/starside-io/nightside",
+  "keywords": [
+    "nightside",
+    "drop",
+    "server",
+    "webassembly",
+    "post-quantum"
+  ],
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -16,8 +29,14 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "LICENSE-APACHE",
+    "LICENSE-MIT"
   ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "scripts": {
     "build": "node ../js/scripts/build-wasm.mjs --out dist/wasm drop && tsc -p tsconfig.json",
     "lint": "biome check .",

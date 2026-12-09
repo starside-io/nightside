@@ -1,0 +1,21 @@
+# nightside-carriers
+
+Carriers move sealed Nightside envelopes. Only the HTTP carrier exists so far (`spec/carriers/http.md` in the repository), shared by the `http` and `onion` carrier kinds. Like `nightside-core`, this crate does no I/O: no sockets, no files, no clock. Callers pass bytes, strings and the time, and move the bytes themselves. It is `no_std`.
+
+The self-hosted drop server [`nightside-drop`](https://crates.io/crates/nightside-drop) and the [`nightside-cli`](https://crates.io/crates/nightside-cli) client are built on it.
+
+## Features
+
+No feature is on by default. With none, the crate is the HTTP carrier's wire objects and pure rules: the error codes and `error` body, carrier addresses, `inbox` and `ack`, ttl and expiry, and the storage contract with its key layout and cursor rule. It depends on `nightside-core` with no feature.
+
+| Feature | Adds |
+|---|---|
+| `drop` | The drop side: descriptor checks before a drop starts, the checks on `POST {addr}/messages`, owner request verification and the transport-free request handler. Enables `nightside-core/seal` |
+| `client` | The client side: building each request, signing owner requests and checking each response. Enables `nightside-core/open` |
+| `test-util` | An in-memory store, `http::MemoryStore`, for tests. Enables no dependency |
+
+Rate limiting, TLS and reading the request off the network are the caller's.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.

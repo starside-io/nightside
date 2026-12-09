@@ -3,6 +3,19 @@
   "version": "0.0.0",
   "description": "Seal, open, send, inbox, discovery and armor entry points for Nightside.",
   "license": "Apache-2.0 OR MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/starside-io/nightside.git",
+    "directory": "packages/js"
+  },
+  "homepage": "https://github.com/starside-io/nightside",
+  "keywords": [
+    "nightside",
+    "encryption",
+    "post-quantum",
+    "hpke",
+    "webassembly"
+  ],
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -32,8 +45,14 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "LICENSE-APACHE",
+    "LICENSE-MIT"
   ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "scripts": {
     "build": "node scripts/build-wasm.mjs && tsc -p tsconfig.json",
     "lint": "biome check .",

@@ -1,11 +1,15 @@
 [package]
 name = "nightside-carriers"
-description = "http, onion via Arti, dns, relay, folder"
+description = "Nightside carriers: the HTTP carrier rules, drop request handler and client, with no I/O."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["nightside", "http", "carrier", "sans-io", "drop"]
+categories = ["cryptography", "network-programming", "no-std"]
+include = ["src/**/*", "README.md", "LICENSE-APACHE", "LICENSE-MIT"]
 
 [dependencies]
 nightside-core = { workspace = true }
