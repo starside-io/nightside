@@ -11,8 +11,9 @@ The HTTP API that the `http` carrier (carrier kind 1) and the `onion` carrier (k
 - `GET {addr}/inbox`, `GET {addr}/messages/{id}` and `POST {addr}/inbox/ack`, the owner calls (H8 to H10), and how the owner authenticates them (H7).
 - Expiry, profiles and archive on a 0.1 drop (H11), the sender gate question (H12), the storage contract (H13), what a drop may store and log (H14), and transport rules (H15).
 - The 0.1 browser form (H16).
+- For 0.2, specified and not built yet: the no-JavaScript paths, `POST {addr}/paste` and `POST {addr}/file`, their HTML responses and the no-script page at `GET {addr}/paste` (H17 to H20); a drop serving the form bundle itself (H21); and the browser form with scripts off (H22). The armor text block they carry is in [spec/armor.md](../armor.md), and the client rules for onion addresses are in [spec/carriers/onion.md](onion.md).
 
-Out of scope, and listed under [Deferred](#deferred): the no-JavaScript paths (`/v1/paste`, `/v1/file`), the service sealed form, the multi-part upload API, part and chunk fetch, receipts, replies, the armor text block, the DNS and relay carriers, discovery beyond the well-known location, and any proof of work algorithm.
+Out of scope, and listed under [Deferred](#deferred): the service sealed form, the multi-part upload API, part and chunk fetch, receipts, replies, the DNS and relay carriers, discovery beyond the well-known location, and any proof of work algorithm.
 
 A drop is the server side of this API. It holds the owner's signed descriptor (public keys only) and sealed envelopes. It never holds a private key and never reads a plaintext.
 
@@ -41,6 +42,10 @@ cursor = bstr .size (1..64)   ; opaque to the owner, chosen by the drop
 | `GET {addr}/inbox` and `GET {addr}/inbox?after={cursor}` | Owner, signed | none | 200, `inbox` | H8 |
 | `GET {addr}/messages/{id}` | Owner, signed | none | 200, `envelope` | H9 |
 | `POST {addr}/inbox/ack` | Owner, signed | `ack` | 204, no body | H10 |
+| `GET {addr}/paste` (0.2, optional) | Sender's browser | none | 200, the no-script page, HTML | H20 |
+| `POST {addr}/paste` (0.2, optional) | Sender's browser | `multipart/form-data`, field `armor` | 200, an HTML page | H18, H19 |
+| `POST {addr}/file` (0.2, optional) | Sender's browser | `multipart/form-data`, field `file` | 200, an HTML page | H18, H19 |
+| `GET {addr}/nightside-form.js` and `GET {addr}/nightside-form.wasm` (0.2, optional) | Sender's browser | none | 200, the form script or its module | H21 |
 | `OPTIONS` on any path above | Browser preflight | none | 204 | H15 |
 
 - A request to any other path under `{addr}`, or to `/.well-known/nightside` with any method but GET, HEAD or OPTIONS, gets the error of H4: 404 `not-found` for an unknown path, 405 `method` for a known path with another method.
@@ -63,15 +68,15 @@ cursor = bstr .size (1..64)   ; opaque to the owner, chosen by the drop
 
 ## Encodings and media types (H3)
 
-**Bodies.** Every request and response body is either absent or exactly one CBOR value in deterministic encoding: the descriptor, the envelope, `inbox`, `ack` or `error`. Everything else is plain HTTP: the method, the path, the status code and a few header fields (decision 4). There is no JSON anywhere in this API.
+**Bodies.** Every request and response body is either absent or exactly one CBOR value in deterministic encoding: the descriptor, the envelope, `inbox`, `ack` or `error`. Everything else is plain HTTP: the method, the path, the status code and a few header fields (decision 4). There is no JSON anywhere in this API. The paths for browsers without scripts (0.2) are the one exception: `POST {addr}/paste` and `POST {addr}/file` take `multipart/form-data` and answer with HTML (H17 to H19), `GET {addr}/paste` returns HTML (H20), and the form bundle is JavaScript and WebAssembly (H21).
 
-**Media type.** Every body is sent with `Content-Type: application/cbor`, registered by RFC 8949, section 9.3. The endpoint says which object a body is. This document registers nothing and defines no new media type (decision 5). A drop rejects a `POST` whose `Content-Type` is not `application/cbor` (parameters are not allowed) with 415 `media-type`.
+**Media type.** Every body is sent with `Content-Type: application/cbor`, registered by RFC 8949, section 9.3. The endpoint says which object a body is. This document registers nothing and defines no new media type (decision 5). A drop rejects a `POST` whose `Content-Type` is not `application/cbor` (parameters are not allowed) with 415 `media-type`, except on `POST {addr}/paste` and `POST {addr}/file`, which take `multipart/form-data` instead (H17).
 
 **Text forms.** An envelope id in a path, and a cursor in a query, is written as lowercase base32 (RFC 4648, section 6, the standard alphabet in lower case) without padding, the same text form as the owner fingerprint (schema decision 11): an envelope id is always 52 characters (decision 12). A drop compares these strings exactly; uppercase or padded forms are not the same id and get 404 `not-found` (for an id) or 400 `malformed` (for a cursor).
 
 ## Errors (H4)
 
-Every error response has a status code from the table and the body `error`, except a 5xx other than 503, which MAY have no body. A client acts on the status code; the error code says which check failed, for a person or a log on the client side. Error responses never echo any part of the request and never say anything about stored messages.
+Every error response has a status code from the table and the body `error`, except a 5xx other than 503, which MAY have no body, and except the answers to `POST {addr}/paste` and `POST {addr}/file`, which carry the same status codes with an HTML page as the body (H19). A client acts on the status code; the error code says which check failed, for a person or a log on the client side. Error responses never echo any part of the request and never say anything about stored messages.
 
 ```cddl
 error = {
@@ -575,7 +580,7 @@ THREAT_MODEL.md promises no IP logs, coarse timestamps, and nothing readable on 
 
 **TLS.** An `http` carrier address is `https`. A drop MUST serve it over TLS 1.2 or later and SHOULD offer TLS 1.3 (RFC 9325). It SHOULD send `Strict-Transport-Security`. A client MUST NOT fall back to plain `http` for an `http` carrier (decision 26).
 
-**Onion.** An `onion` carrier address MAY be plain `http` with a `.onion` host: the onion service already authenticates the host by its address and encrypts end to end. It MAY be `https`. Everything else in this document is the same for both carrier kinds. A clearnet drop MAY send `Onion-Location` (spec/carriers/onion.md); onion-specific behavior beyond that is 0.2.
+**Onion.** An `onion` carrier address MAY be plain `http` with a `.onion` host: the onion service already authenticates the host by its address and encrypts end to end. It MAY be `https`. Everything else in this document is the same for both carrier kinds. A clearnet drop MAY send `Onion-Location` on its no-script page (spec/carriers/onion.md, O7). How a client reaches an onion address (through a Tor SOCKS proxy, never through DNS) is in [spec/carriers/onion.md](onion.md).
 
 **CORS.** A form on another origin must be able to post, and an owner app in a browser tab must be able to call the owner endpoints, so every response on every endpoint carries `Access-Control-Allow-Origin: *`, and a drop answers a preflight `OPTIONS` on any endpoint with 204 and (decision 27):
 
@@ -591,7 +596,7 @@ Access-Control-Max-Age: 7200
 - Responses also carry `Access-Control-Expose-Headers: Date, Retry-After`, so a browser client can read the clock skew and the retry time.
 - A drop MUST NOT send `Access-Control-Allow-Credentials`. The wildcard is safe because nothing here uses ambient credentials such as cookies: the owner's authentication is a signature that another origin cannot produce.
 
-**Caching.** The descriptor: `Cache-Control: public, max-age=300` (H5). Every other response, errors included: `Cache-Control: no-store`.
+**Caching.** The descriptor, and the form bundle when a drop serves it (H21): `Cache-Control: public, max-age=300` (H5). Every other response, errors and HTML pages included: `Cache-Control: no-store`.
 
 **Request size caps.** A drop MUST accept, and MAY refuse anything over:
 
@@ -599,6 +604,7 @@ Access-Control-Max-Age: 7200
 |---|---|
 | `POST {addr}/messages` body | The compact cap of H6 step 3. Over it: 413 `too-large` |
 | `POST {addr}/inbox/ack` body | 16,384 bytes (256 ids take 8,707). Over it: 413 `too-large` |
+| `POST {addr}/paste` and `POST {addr}/file` body | `A(C) + 4,096` bytes, with `C` the compact cap of H6 step 3 and `A` the armor cap of [spec/armor.md, A4](../armor.md#size-a4) (H17). Over it: 413 `too-large`, as an HTML page |
 | Any `GET` or `OPTIONS` body | 0 bytes. Any body: 400 `malformed` |
 | `Authorization` field value | 7,168 characters. Over it: 401 `auth` |
 | Request target | 512 bytes. Over it: 414, with no body |
@@ -611,23 +617,223 @@ The drop's front end (a reverse proxy, a platform) MUST let an `Authorization` f
 
 `@starside-io/nightside-form` defines `<nightside-form>`, a web component that seals in the browser and posts one compact envelope as H6 describes. In 0.1:
 
-**Who serves it.** The website that embeds the form serves the form script file itself, from the npm package (decision 34). A drop does not serve the form bundle in 0.1.
+**Who serves it.** The website that embeds the form serves the form script file itself, from the npm package (decision 34). A drop does not serve the form bundle in 0.1. From 0.2 a drop MAY serve it too (H21).
 
 **Form hash.** The descriptor's `form` (spec/schema.md, field 9) is SHA-256 of the exact bytes of the one published form script file. It is the digest a Subresource Integrity attribute `integrity="sha256-..."` carries: SRI writes it in base64, the descriptor holds the raw 32 bytes. The form script contains the SHA-256 of the WebAssembly module it loads and MUST check the module's bytes against it before instantiating it, so the one hash covers the module too (decision 31).
 
 **`to`.** The `to` attribute is a drop URL: an `https` origin or any URL on it, or `http` when the host is a `.onion` address (decision 32). The form fetches the descriptor from `/.well-known/nightside` on that origin (H2, H5), MUST verify both owner signatures as H5 requires, and only then uses the addresses in it. The optional `fingerprint` attribute is the owner fingerprint in its 52-character text form (schema decision 11); when it is present, the form MUST refuse to seal if the descriptor's owner fingerprint differs. A key address such as `tips@example.com` is not a `to` in 0.1; key addresses arrive with discovery at 0.4.
 
-**Scripts off.** Without scripts the element shows its fallback content: a short note telling the sender to seal with the `nightside` CLI (decision 33). The no-script paste page arrives with `/v1/paste` and the armor block at 0.2.
+**Scripts off.** Without scripts the element shows its fallback content: a short note telling the sender to seal with the `nightside` CLI (decision 33). From 0.2, where the drop offers the no-script page, the fallback links to it (H22).
 
 **Nothing kept, nothing else contacted.** The form MUST NOT store anything in browser storage (cookies, `localStorage`, `sessionStorage`, IndexedDB, the Cache API) and MUST NOT send a request to any origin other than the origin of `to`, the origins of the addresses in the verified descriptor, and the origin the form script was loaded from.
 
 **Success.** On a 2xx answer (H6) the form shows that the message was sent, and shows no receipt: receipts are 0.4.
 
+## No-script paths (H17)
+
+Specified for 0.2, not built yet. Tor Browser at its Safest security level disables JavaScript on all sites (Tor Project support, "Security levels"), so the form of H16 cannot seal there. A sender then seals with the `nightside` CLI on their own machine ([spec/armor.md](../armor.md)) and hands the sealed envelope to the drop with a plain HTML form, which a browser submits without any script. A drop never receives plaintext on these paths: only the armor block or the `.nightside` file the CLI wrote.
+
+**What a drop offers.** The no-script paths are three endpoints offered together or not at all (decision 35):
+
+| Method and path | Does | Section |
+|---|---|---|
+| `GET {addr}/paste` | The no-script page: a textarea, a file input, the owner fingerprint, the descriptor as a download and the CLI steps | H20 |
+| `POST {addr}/paste` | Takes one armor block from the textarea | H18 |
+| `POST {addr}/file` | Takes one `.nightside` file, binary or armored, from the file input | H18 |
+
+A drop that offers them offers them on every `http` and `onion` address it serves. A drop that does not answers all three with 404 `not-found` (H1). The descriptor has no field for this: whoever needs to know (a page author writing the fallback of H22, a test) sends `GET {addr}/paste`. A drop MAY offer them; nothing else in this document depends on them.
+
+In this section and the next, `{p}` is the path of the address through which a request arrived (`/v1` for `https://drop.example.com/v1`, empty for an address with no path), and `C` is the compact cap of H6 step 3 for that address.
+
+**Request encoding.** Both `POST` endpoints take `multipart/form-data` (RFC 7578) and nothing else (decision 36). It is the one form encoding of the HTML standard that carries the contents of a file input, so one parser serves both endpoints, and it carries the textarea's text without percent-encoding. A form that posts to these paths MUST have `method="post"` and `enctype="multipart/form-data"`; the default form encoding, `application/x-www-form-urlencoded` (HTML standard, 4.10.19.6), gets 415 `media-type`.
+
+**Fields.** The body has exactly one part (decision 37):
+
+- `POST {addr}/paste`: the part's `Content-Disposition` is `form-data` with `name="armor"`; its content is the textarea's text.
+- `POST {addr}/file`: the part's `Content-Disposition` is `form-data` with `name="file"`; its content is the file's bytes.
+
+The drop reads the part's name and content and nothing else. It ignores the part's `Content-Type` and its `filename` parameter. The file name is the one the sender's system gave the file, so it can name the sender: a drop MUST NOT store, log, show or act on it (H14). A part with a `Content-Transfer-Encoding` field (RFC 7578, section 4.7: senders SHOULD NOT generate one) is malformed. A form that posts to these paths therefore MUST NOT give a name to its submit button or carry any other named control, because a browser sends one part per named control.
+
+**Size.** The request body is at most `A(C) + 4,096` bytes, where `A` is the armor cap of [spec/armor.md, A4](../armor.md#size-a4) (decision 39). The 4,096 bytes cover the boundary lines and the part's header fields, a file name included. With `C` = 262,144 the cap is 365,572 bytes. A binary `.nightside` file is at most `C` bytes, which is less than `A(C)`.
+
+**Other origins.** `multipart/form-data` is a CORS-safelisted content type (Fetch, "CORS-safelisted request-header"), so a plain form on any origin can post to these paths without a preflight: the drop's own page (H20), a static page on another host, or an onion site. That is intended. Nothing on these paths uses cookies or any other ambient credential (H14), so a post from another origin can do nothing the sender could not do by hand.
+
+## Paste and file: POST {addr}/paste and POST {addr}/file (H18)
+
+Both endpoints end in exactly the checks of `POST {addr}/messages`. A drop MUST make these checks in this order and answer with the first that fails (decision 40), as an HTML page (H19):
+
+1. **Rate.** As H6 step 1: 429 `busy`.
+2. **Media type.** The `Content-Type` is `multipart/form-data` (compared case-insensitively, RFC 9110, section 8.3.1) with a `boundary` parameter (RFC 7578, section 4.1), or 415 `media-type`.
+3. **Size.** The body is at most `A(C) + 4,096` bytes (H17), or 413 `too-large`. A larger `Content-Length` gets 413 without reading the body; a body without `Content-Length` is read only up to the cap plus one byte.
+4. **Form.** The body parses as `multipart/form-data` under RFC 7578 with exactly one part, named `armor` on `/paste` and `file` on `/file`, with no `Content-Transfer-Encoding`. Otherwise 400 `malformed`.
+5. **Unwrap.**
+   - `/paste`: the part's content is decoded as an armor block with cap `C` ([spec/armor.md, A3](../armor.md#decoding-a3)).
+   - `/file`: the part's content is a binary envelope or an armor block, told apart by its first byte ([spec/armor.md, A5](../armor.md#file-form-a5)); an armor block is decoded as for `/paste` (decision 38). An empty file is not a valid block.
+   - "Not a valid block" gets 400 `malformed`; "too large" gets 413 `too-large`.
+6. **The envelope.** The bytes from step 5 go through H6 steps 3 to 11 exactly as the body of a `POST {addr}/messages` would: the compact cap, strict decode, suite, profile, sealing marker, recipients, layout, room and commit, with the same status and code for each, the same envelope id, the same storage, and the same rule for duplicates.
+
+So an envelope pasted, uploaded or posted as CBOR gets the same answer and becomes the same stored message, and the owner cannot tell which path a message came by. The drop stores the envelope bytes only, as H14 says: never the armored text, the part's header fields or the file name.
+
+| Check | Status | Code | Step |
+|---|---|---|---|
+| Over the drop's request rate limit | 429 | `busy` | 1 |
+| `Content-Type` is not `multipart/form-data` with a boundary | 415 | `media-type` | 2 |
+| Body larger than `A(C) + 4,096` | 413 | `too-large` | 3 |
+| Not `multipart/form-data`; no part, two or more parts, a part with another name, a `Content-Transfer-Encoding` | 400 | `malformed` | 4 |
+| Not a valid armor block (spec/armor.md, A3), or an empty file | 400 | `malformed` | 5 |
+| An armor block whose envelope is larger than `C` | 413 | `too-large` | 5 |
+| Every row of the H6 reject table from step 3 on, unchanged | As H6 | As H6 | 6 |
+
+**Example.** A sender pastes the block of [spec/armor.md, A6](../armor.md#example-a6) into the textarea of the page at `http://exampleabcxyz.onion/v1/paste`. The browser normalizes its line breaks to CR LF and sends:
+
+```
+POST /v1/paste HTTP/1.1
+Host: exampleabcxyz.onion
+Content-Type: multipart/form-data; boundary=nightsideexample7d3f
+Content-Length: 2000
+
+--nightsideexample7d3f
+Content-Disposition: form-data; name="armor"
+
+-----BEGIN NIGHTSIDE MESSAGE-----
+g6UBAQIZZHoEAQWBowFCazECWQRg8A3i6lQH6Q4kyoSvtmTJY2mrzi8l/XHHhlY4
+... (26 more lines)
+-----END NIGHTSIDE MESSAGE-----
+
+--nightsideexample7d3f--
+```
+
+Every line above ends in CR LF; the part's content is the 1,900 bytes of the block with CR LF line endings, and the blank line before the closing boundary is the block's own final line break. De-armored, it is the 1,332-byte envelope of the H6 example. Against a descriptor that lists `xwing`, offers `tip` and has a recipient `h'6b31'` with an `xwing` key, every check passes and the drop answers 200 with its success page (H19). The same file uploaded binary with `filename="message.nightside"` and `Content-Type: application/octet-stream` is a 1,501-byte body with the same result.
+
+## HTML responses (H19)
+
+The answers to `POST {addr}/paste` and `POST {addr}/file` are read by a person in a browser, so each is a small HTML page (decision 41):
+
+- Success is 200 with the success page. Not 204: a browser that receives 204 for a form submission stays on the form and shows nothing. Not a redirect: a 303 to a "sent" page would add a request and a URL to the browser's history.
+- A failure has the status and code of the check that failed (H18), from the table of H4, with that failure's page as the body. 429 and 503 carry `Retry-After` as in H4. A 5xx other than 503 MAY have no body.
+- Every page is a complete HTML document with `Content-Type: text/html; charset=utf-8` and the header fields of H20, with no script, no style, no image and nothing else loaded. Its only link is to `{p}/paste` when the drop offers the page.
+- Another method on `/paste` or `/file` gets 405 `method` as H4 says, in CBOR, with `Allow: GET, HEAD, POST` on `/paste` and `Allow: POST` on `/file`.
+
+**What a page may say.** The bytes of every page depend only on the drop's configuration (its descriptor and the page text its operator chose) and on the status and code. A drop MUST NOT put into a page any part of the request (H4), the envelope id, a time, a count of messages, the sender's address, or whether the envelope was already held. Not reflecting the request also means a pasted block can never inject markup into a page. In particular (decision 42):
+
+- The success page is byte for byte the same for every commit, a repeat included, so H6, "Duplicates and why they are not an oracle", holds unchanged: a party holding the header learns nothing from the page it would not learn from the 204 of `POST {addr}/messages`.
+- The success page MAY say that the drop stored the sealed message, that the drop cannot read it, and that the sender can close the page. It MUST NOT show the envelope id or any receipt: receipts are 0.4, and an id written down by the sender is a trace that ties them to a stored message for nothing in return.
+- An error page names the H4 code (for example `suite`) and says in one sentence what the sender can do:
+
+| Status | Code | The page tells the sender (informative wording) |
+|---|---|---|
+| 200 | none | The sealed message was stored. The drop cannot read it. There is no receipt. |
+| 400 | `malformed` | The block or file could not be read. Paste everything from the BEGIN line to the END line, or upload the file the CLI wrote. |
+| 413 | `too-large` | The message is larger than this drop takes. |
+| 415 | `media-type` | The form that sent this is not set up for this drop. Use the drop's own page. |
+| 422 | `suite`, `profile`, `recipient`, `layout`, `sealed` | The message was not sealed for this drop's current descriptor. Download the descriptor again and seal again. |
+| 429 | `busy` | The drop is busy. Try again later. |
+| 503 | `full` | The drop has no room now. Try again later. |
+
+## The no-script page: GET {addr}/paste (H20)
+
+`GET {addr}/paste` returns 200 with the no-script page; `HEAD` returns its header fields. The page is the same bytes for every request to the same drop configuration, on every address it serves: no token, no nonce, no time, nothing per visitor (decision 44).
+
+**What the page contains.** It MUST contain:
+
+1. A paste form: `<form method="post" action="{p}/paste" enctype="multipart/form-data">` with one `<textarea name="armor" autocomplete="off" spellcheck="false">` and a submit button without a `name`.
+2. A file form: `<form method="post" action="{p}/file" enctype="multipart/form-data">` with one `<input type="file" name="file">` (without `multiple`) and a submit button without a `name`.
+3. The owner fingerprint in its 52-character text form (schema decision 11), with a sentence telling the sender to compare it with a fingerprint from a source they trust other than this page. A hostile host can change the page; the fingerprint on it is a convenience, and the CLI's `--fingerprint` check against the downloaded descriptor is what protects the sender.
+4. A link to download the signed descriptor as a file: `<a href="/.well-known/nightside" download="nightside-descriptor.cbor">`. The descriptor is on the page's own origin (H2), and the `download` attribute saves a same-origin link as a file without any script (MDN, `<a>`, `download`), so H5 is unchanged (decision 45).
+5. The steps to seal with the CLI: get the CLI and check it against the release (RELEASING.md); seal against the downloaded descriptor with `--fingerprint` and `--armor`; paste the block or upload the file. It SHOULD also show the message types and profiles the descriptor offers that the drop takes (H11), for the CLI's `--type` and `--profile`, and how to send with the CLI through Tor instead ([spec/carriers/onion.md](onion.md)).
+
+Both `action` values are path-absolute (they start with `/` and have no scheme or host), so one page works on every origin the drop serves, a clearnet and an onion address alike, and `form-action 'self'` below holds.
+
+The page MAY contain any other text (the operator's name, the language of its choice) and links (`<a href>`) to other origins, for example where to get the CLI. It MUST NOT load anything: no `<script>`, no `<style>` element or `style` attribute, no image, no font, no frame, no `<link>` (a favicon included), no `<meta http-equiv="refresh">`, and no form that posts anywhere but `{p}/paste` and `{p}/file`. It is usable without any style: the textarea is sized with `rows` and `cols`.
+
+**Header fields.** Every response of H19 and H20 carries, besides `Date`, `Access-Control-Allow-Origin: *` and (on `https`) `Strict-Transport-Security` from H15 (decision 43):
+
+```
+Content-Type: text/html; charset=utf-8
+Content-Security-Policy: default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+Referrer-Policy: no-referrer
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+Cross-Origin-Opener-Policy: same-origin
+Cache-Control: no-store
+```
+
+| Field | Why |
+|---|---|
+| `default-src 'none'` | Every fetch directive falls back to `default-src` (CSP Level 3, 6.1.3), so the page can run no script and load no style, image, font, frame or connection, even in a browser with scripts on and even if markup were injected |
+| `form-action 'self'` | `form-action` does not fall back to `default-src` (MDN, CSP `form-action`), so it is set: the forms post only to the drop's own origin |
+| `base-uri 'none'` | No `<base>` element can move the path-absolute actions elsewhere |
+| `frame-ancestors 'none'` and `X-Frame-Options: DENY` | No other site can frame the page to relabel or overlay it. `frame-ancestors` does not fall back to `default-src` (CSP Level 3, 6.4.2); `X-Frame-Options` covers browsers without it (OWASP HTTP Headers Cheat Sheet) |
+| `Referrer-Policy: no-referrer` | A link on the page sends no `Referer` naming the drop (Referrer Policy, 3.1) |
+| `X-Content-Type-Options: nosniff` | As H15 |
+| `Cross-Origin-Opener-Policy: same-origin` | A page that opened this one keeps no handle on it (OWASP HTTP Headers Cheat Sheet) |
+| `Cache-Control: no-store` | No copy of the page, or of a page saying a message was sent, stays in the browser's cache (RFC 9111, 5.2.2.5): the Device layer of THREAT_MODEL.md |
+
+Not sent, on purpose: `Set-Cookie` (H14); `X-XSS-Protection` (the OWASP cheat sheet says not to set it); `Permissions-Policy` (the page runs no script, so there is no feature to restrict); `Cross-Origin-Embedder-Policy` and `Cross-Origin-Resource-Policy` (the page loads nothing, and H15 already shares every response with `Access-Control-Allow-Origin: *`); a `Server` version (H15). A clearnet drop MAY add `Onion-Location` ([spec/carriers/onion.md, O7](onion.md#onion-location-o7)).
+
+**Comparable practice.** SecureDrop's source interface sends `Cache-Control: no-store`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`, `X-Content-Type-Options: nosniff` and a policy starting `default-src 'none'` that allows its own scripts, styles, images and fonts (`source.conf`, the Apache site configuration in its repository). OnionShare sends `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'self'; img-src 'self' data:` (`web.py`). The no-script page loads nothing at all, so it can take the strictest form of both: `default-src 'none'` with no source allowed.
+
+**Example (informative).** The smallest page that meets this section, for the address `http://exampleabcxyz.onion/v1`:
+
+```html
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Send a sealed message</title>
+<h1>Send a sealed message</h1>
+<p>This page needs no JavaScript. Seal your message on your own computer with the
+nightside command line tool, then paste the block or upload the file here.</p>
+<p>Owner fingerprint: <code>rr6gbckj44s6mx7eo5bwzfzaeykj4q43q2xi5fsqnzlib3wadfhq</code>.
+Check it against one you got from a source you trust, not from this page.</p>
+<ol>
+<li>Get the nightside CLI and check it against its release.</li>
+<li><a href="/.well-known/nightside" download="nightside-descriptor.cbor">Download the signed descriptor</a>.</li>
+<li>Seal: <code>nightside seal --to nightside-descriptor.cbor --fingerprint rr6gbckj44s6mx7eo5bwzfzaeykj4q43q2xi5fsqnzlib3wadfhq --profile tip --type tip/v1 --message note.txt --armor --out message.txt</code></li>
+<li>Paste the contents of message.txt below, or upload it.</li>
+</ol>
+<form method="post" action="/v1/paste" enctype="multipart/form-data">
+<textarea name="armor" rows="20" cols="70" autocomplete="off" spellcheck="false"></textarea>
+<button>Send the pasted block</button>
+</form>
+<form method="post" action="/v1/file" enctype="multipart/form-data">
+<input type="file" name="file">
+<button>Send the file</button>
+</form>
+```
+
+## Form bundle on the drop (H21)
+
+Specified for 0.2, not built yet. A drop MAY serve the one-file form script and its WebAssembly module itself, so that a page on an onion site can load the form from the drop's own onion address and needs nothing from any other origin or network. It is off unless the operator turns it on (decision 46).
+
+| Method and path | Body | `Content-Type` |
+|---|---|---|
+| `GET {addr}/nightside-form.js` | The form script file, `nightside-form.js` of `@starside-io/nightside-form` | `text/javascript; charset=utf-8` (RFC 9239, section 2; a module script is always UTF-8, section 4) |
+| `GET {addr}/nightside-form.wasm` | The module that script loads, `nightside-form.wasm` | `application/wasm`, with no parameters (WebAssembly Web API, section 2, which refuses any other value when compiling a response) |
+
+- The file names are the package's, and the script loads its module from next to itself, so the pair works without the element's `wasm` attribute. `HEAD` returns the header fields.
+- **Pinned by the descriptor** (decision 48). A drop MUST NOT serve the bundle unless its descriptor has `form` (spec/schema.md, field 9) and the SHA-256 of the script bytes it would serve equals it, and MUST refuse to start with the bundle turned on otherwise. The module is pinned by the SHA-256 the script carries and checks before instantiating it (H16, decision 31). The drop serves the bytes unchanged; it MAY apply a `Content-Encoding`, which does not change the bytes a browser checks.
+- **Caching** (decision 47). `Cache-Control: public, max-age=300`, as the descriptor (decision 28), so a new script and the descriptor whose `form` pins it reach browsers within the same five minutes. A drop MAY send a strong `ETag` and answer `If-None-Match` with 304.
+- **Other origins.** The page that embeds the form writes the descriptor's `form` as its Subresource Integrity value and loads the script in CORS mode. Subresource Integrity requires CORS for a resource on another origin (SRI, 3.3.4, note), which `Access-Control-Allow-Origin: *` (H15) provides.
+- When the bundle is not turned on, both paths get 404 `not-found`. The no-script page of H20 never loads it.
+
+```html
+<script type="module" src="http://exampleabcxyz.onion/v1/nightside-form.js" crossorigin="anonymous"
+        integrity="sha256-<the descriptor's form, in base64>"></script>
+<nightside-form to="http://exampleabcxyz.onion/v1" fingerprint="rr6gbckj44s6mx7eo5bwzfzaeykj4q43q2xi5fsqnzlib3wadfhq">
+  <p>This form needs JavaScript. Without it, use the
+  <a href="http://exampleabcxyz.onion/v1/paste">page for sealed messages</a>.</p>
+</nightside-form>
+```
+
+## Browser form with scripts off, from 0.2 (H22)
+
+Specified for 0.2, not built yet. A browser that runs no script shows the element's fallback content, which the embedding page writes. Where the drop of `to` offers the no-script page (H17), the fallback SHOULD be a link to `{addr}/paste` for the address the sender should use (the onion address on an onion page), with a sentence saying that page needs no JavaScript (decision 49). Where the drop does not offer it, the fallback stays the note to seal with the `nightside` CLI of decision 33. With scripts on, the form behaves as H16 says, and sends to an onion address when `to` is one ([spec/carriers/onion.md, O4](onion.md#choosing-an-address-o4)).
+
 ## Decisions
 
 The owner answers by number.
 
-The owner accepted every decision below as proposed for wire version 1.
+The owner accepted decisions 1 to 34 as proposed for wire version 1. Decisions 35 to 50 are the defaults taken for 0.2 under the owner's standing instruction; each can be overturned by number.
 
 | # | Decision | Draft proposes | Alternatives | Why |
 |---|---|---|---|---|
@@ -665,23 +871,39 @@ The owner accepted every decision below as proposed for wire version 1.
 | 32 | `to` in 0.1 | A drop URL; descriptor from `/.well-known/nightside` on its origin; optional `fingerprint` attribute, checked when present | A key address such as `tips@example.com` | Uses only H2 and H5; key addresses need discovery, which is 0.4 |
 | 33 | Form with scripts off | Fallback content: a note to seal with the `nightside` CLI | A no-script paste page now | `/v1/paste` and the armor block are 0.2 |
 | 34 | Who serves the form in 0.1 | The embedding website, from the npm package | The drop serves the form bundle | No new drop endpoint in 0.1 |
+| 35 | No-script paths as a unit | `GET {addr}/paste`, `POST {addr}/paste` and `POST {addr}/file` are offered together or not at all, on every address; optional for a drop; no descriptor field, a `GET {addr}/paste` tells | Each endpoint optional on its own; a descriptor flag | The page links both posts; no new field (schema decision 35 would make it a new wire version) |
+| 36 | Request encoding | `multipart/form-data` only, for both endpoints | Also `application/x-www-form-urlencoded` on `/paste`; `text/plain` | The only HTML encoding that carries a file, so one parser; no percent-encoding of the block; works in every browser without scripts |
+| 37 | Fields | Exactly one part, `armor` on `/paste` and `file` on `/file`; part `Content-Type` and `filename` ignored, the file name never stored or logged | Ignore extra parts; accept either name on either path | Nothing else to parse or keep; the file name can identify the sender |
+| 38 | Armored file on `/file` | Accepted, told from binary by its first byte (spec/armor.md, A5 and decision 9) | Binary only | A sender who saved the block as a file (on Tails, say) can upload it; costs one byte test |
+| 39 | Body cap | `A(C) + 4,096` bytes, `A` from spec/armor.md, A4; 365,572 for a 262,144-byte compact cap | `C` alone; a fixed cap | Fits the largest armored envelope with CR LF and the multipart framing, and follows the drop's own compact cap |
+| 40 | Checks on the no-script paths | Rate, media type, body size, form, unwrap, then H6 steps 3 to 11 unchanged; unwrap failures are `malformed` or `too-large` | New error codes such as `armor` | Same answer and same stored message as `POST {addr}/messages`; no change to the `error-code` list |
+| 41 | Answer to a form post | An HTML page; 200 on success, H4 statuses on failure; no redirect | 204; 303 to a success page; CBOR as everywhere else | A person reads it in a browser; 204 shows nothing; a redirect adds a request and a history entry |
+| 42 | What the success page reveals | Fixed bytes for every commit, a repeat included; no envelope id, no time, no receipt | Show the envelope id | Keeps H6's duplicate rule; receipts are 0.4 and an id written down is only a trace |
+| 43 | Page header fields | CSP `default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Cache-Control: no-store`, `nosniff` | SecureDrop's set (`Referrer-Policy: same-origin`, CORP, own scripts and styles); OnionShare's (`default-src 'self'`) | The page loads nothing, so the strictest policy costs nothing; no-store keeps nothing on the sender's device |
+| 44 | Page path and shape | `GET {addr}/paste`; same bytes for every request; path-absolute form actions; no style, no image, nothing loaded | `GET {addr}/send`; `GET {addr}`; one inline style pinned by hash | One path name for the page and the paste it posts; a fixed page is testable and cannot tag a visitor; plain HTML works at Tor Browser's Safest level |
+| 45 | Descriptor download | A same-origin link to `/.well-known/nightside` with a `download` attribute; H5 unchanged | A second path with `Content-Disposition: attachment` | No new endpoint and no change to H5 |
+| 46 | Form bundle on the drop | Optional, off by default; `GET {addr}/nightside-form.js` and `GET {addr}/nightside-form.wasm` | Paths under `{addr}/form/`; content-addressed paths | The package's own file names, and the script finds its module next to itself; `{addr}/form` stays free for the deferred service sealed form |
+| 47 | Bundle caching | `public, max-age=300`, as the descriptor | `no-cache` with `ETag`; long-lived `immutable` | Script and descriptor `form` roll out together within five minutes |
+| 48 | Bundle pin | Served only when the descriptor's `form` equals SHA-256 of the script; otherwise the drop refuses to start with it on | Serve whatever is configured | A drop never serves a script its own descriptor does not pin |
+| 49 | Scripts off, from 0.2 | Where the drop offers the no-script page, the fallback links to `{addr}/paste`; decision 33 otherwise | Always the CLI note | The page is the path that works in Tor Browser at its Safest level |
+| 50 | Service sealed form (`POST {addr}/form`) | Stays deferred, with no target version | Specify it for 0.2 with the onion carrier, as the Deferred table had it | It sends plaintext to a server; no client can check that the server is the owner's own machine; the CLI and the no-script page already serve senders without scripts |
 
 ## Deferred
 
+Specified for 0.2, and so no longer deferred: the no-JavaScript paths `POST {addr}/paste` and `POST {addr}/file` (H17 to H19), the no-script page (H20), a drop serving the form bundle itself (H21, in place of decision 34 for drops that turn it on), the armor text block, which has no header lines ([spec/armor.md](../armor.md)), and the client rules for onion addresses ([spec/carriers/onion.md](onion.md)).
+
 | What | Needed by |
 |---|---|
-| `POST /v1/paste` and `POST /v1/file`, the no-JavaScript paths | 0.2 |
-| Armor text block and its header lines | 0.2 |
-| `POST /v1/form`, the service sealed form on the owner's own onion service | 0.2 (onion carrier) |
-| A drop serving the form bundle itself (decision 34) | 0.2 |
-| Onion-specific behavior beyond H15 (embedded Tor, Tor's onion proof of work) | 0.2 |
+| `POST {addr}/form`, the service sealed form on the owner's own onion service (decision 50) | Not scheduled: it sends plaintext to a server, and needs a way for a sender to know the server is the owner's own machine |
+| Tor embedded in a Nightside package (Arti or any other) | Not scheduled. Never in an existing package: if ever built, it is a separate transport package ([spec/carriers/onion.md, O1](onion.md#what-02-ships-o1)) |
+| Tor's onion service proof of work | Not protocol: a setting of the operator's tor (`HiddenServicePoWDefensesEnabled`), which needs nothing from the drop ([spec/carriers/onion.md, O8](onion.md#running-a-drop-as-an-onion-service-o8)) |
 | Multi-part upload API (`POST /v1/uploads`, `PUT /v1/uploads/{id}/{part}/{n}`, `POST /v1/uploads/{id}/seal`) | 0.3 |
 | `GET {addr}/messages/{id}/{part}/{n}`, part and chunk fetch | 0.3 |
-| `POST {addr}/messages/{id}/reply`, `GET {addr}/receipts/{id}`, receipts and replies, and a receipt body on the `POST {addr}/messages` response | 0.4 |
+| `POST {addr}/messages/{id}/reply`, `GET {addr}/receipts/{id}`, receipts and replies, a receipt body on the `POST {addr}/messages` response, and a receipt on the success page of H19 | 0.4 |
 | Discovery beyond `/.well-known/nightside` (DNS record, key addresses) | 0.4 |
 | DNS carrier | 0.5 |
 | Relay carrier, and archive retention on relays | 0.6 |
-| Proof of work algorithm, gate bytes and difficulty (decision 19) | A gate specification, before `contact` requires proof of work |
+| Proof of work algorithm, gate bytes and difficulty (decision 19), for messages from the browser, the CLI and a pasted block alike | A gate specification, before `contact` requires proof of work; not in 0.2 |
 | Invite tokens, and so the `secret` profile on a drop, with read once on fetch | Before the `secret` profile ships |
 | Signed app and agent keys (`report`, `agent`) and edge sealing (`hook`) on a drop | When those profiles ship; no roadmap step yet |
 | Several owners under one origin (decision 3) | When a host needs it |
@@ -725,5 +947,20 @@ Spec/schema.md is not edited by this document. No new field is needed in any obj
 | nginx header buffer default (4 buffers of 8k; a larger field gets 400) | nginx documentation | `large_client_header_buffers` | [nginx.org](https://nginx.org/en/docs/http/ngx_http_core_module.html#large_client_header_buffers) |
 | Cloudflare Workers request header limit (128 KB) | Cloudflare documentation | Workers limits | [developers.cloudflare.com](https://developers.cloudflare.com/workers/platform/limits/) |
 | TLS recommendations | RFC 9325 (BCP 195) | 3.1 | [rfc9325](https://www.rfc-editor.org/rfc/rfc9325.html) |
+| Tor Browser's Safest level disables JavaScript on all sites | Tor Project support, "Security levels" | whole | [support.torproject.org](https://support.torproject.org/security-settings/) |
+| `multipart/form-data`: boundary parameter, one part per field with `Content-Disposition: form-data; name`, `filename`, per-part `Content-Type`, no `Content-Transfer-Encoding` | RFC 7578 | 4.1, 4.2, 4.4, 4.7, 7 | [rfc7578](https://www.rfc-editor.org/rfc/rfc7578.html) |
+| Form encodings and their default; a file input with no file; escaping of names and file names; line breaks normalized to CR LF | HTML Living Standard | 4.10.19.6, 4.10.22.4, 4.10.22.6, 4.10.22.8 | [html.spec.whatwg.org](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html) |
+| Media type tokens are case-insensitive | RFC 9110 | 8.3.1 | [rfc9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3.1) |
+| `default-src` as the fallback for fetch directives; `frame-ancestors` does not fall back | Content Security Policy Level 3 | 6.1.3, 6.4.2 | [w3.org/TR/CSP3](https://www.w3.org/TR/CSP3/) |
+| `form-action` does not fall back to `default-src` | MDN | CSP `form-action` | [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/form-action) |
+| `no-referrer` policy | W3C Referrer Policy | 3.1, 4.1 | [w3.org/TR/referrer-policy](https://www.w3.org/TR/referrer-policy/) |
+| `no-store` | RFC 9111 | 5.2.2.5 | [rfc9111](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2.5) |
+| `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy`, `X-XSS-Protection` not set, `no-store` for sensitive responses | OWASP HTTP Headers Cheat Sheet | whole | [cheatsheetseries.owasp.org](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html) |
+| SecureDrop source interface response headers | SecureDrop repository, `install_files/ansible-base/roles/app/templates/sites-available/source.conf` | whole | [github.com/freedomofpress/securedrop](https://github.com/freedomofpress/securedrop/blob/develop/install_files/ansible-base/roles/app/templates/sites-available/source.conf) |
+| OnionShare response headers | OnionShare repository, `cli/onionshare_cli/web/web.py` | `security_headers`, `add_security_headers` | [github.com/onionshare/onionshare](https://github.com/onionshare/onionshare/blob/main/cli/onionshare_cli/web/web.py) |
+| `download` attribute, same-origin only | MDN | `<a>`, `download` | [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/a) |
+| `text/javascript`, module scripts in UTF-8 | RFC 9239 | 2, 4 | [rfc9239](https://www.rfc-editor.org/rfc/rfc9239.html) |
+| `application/wasm`, checked exactly when compiling a response | WebAssembly Web API | 2, 5 | [w3.org/TR/wasm-web-api-2](https://www.w3.org/TR/wasm-web-api-2/) |
+| Subresource Integrity requires CORS | W3C Subresource Integrity | 3.3.4, 5.3 | [w3.org/TR/SRI](https://www.w3.org/TR/SRI/) |
 
-Fetched and checked: RFC 9421, the IANA HTTP signature algorithm registry, C2SP httpsig-pq, RFC 9530, RFC 9449, NIP-98, the Matrix Server-Server API (the first part of the page; replay protection was not found there, and the rest of the page was not read), the SecureDrop journalist API and install pages, the Signal sealed sender post, the Magic Wormhole server protocol, RFC 9052 section 4.4, RFC 8615, the IANA well-known registry, RFC 8949 (table of contents only for sections 9.3 and 4.2.1), RFC 9457, the Fetch safelist, the MDN preflight cache page, the nginx and Cloudflare limits. Not verified: how Signal's service authenticates a recipient fetching its messages (secondary sources only say HTTP Basic with the account password); RFC 9110 section text for `token68`, 401 and `Date` (cited from the RFC's structure, not re-read); RFC 9325 and RFC 4648 (not re-fetched); request header limits on AWS Lambda function URLs and API Gateway (not found in the page read); how often each object store's lifecycle rules actually run.
+Fetched and checked: RFC 9421, the IANA HTTP signature algorithm registry, C2SP httpsig-pq, RFC 9530, RFC 9449, NIP-98, the Matrix Server-Server API (the first part of the page; replay protection was not found there, and the rest of the page was not read), the SecureDrop journalist API and install pages, the Signal sealed sender post, the Magic Wormhole server protocol, RFC 9052 section 4.4, RFC 8615, the IANA well-known registry, RFC 8949 (table of contents only for sections 9.3 and 4.2.1), RFC 9457, the Fetch safelist, the MDN preflight cache page, the nginx and Cloudflare limits. Not verified: how Signal's service authenticates a recipient fetching its messages (secondary sources only say HTTP Basic with the account password); RFC 9110 section text for `token68`, 401 and `Date` (cited from the RFC's structure, not re-read); RFC 9325 and RFC 4648 (not re-fetched); request header limits on AWS Lambda function URLs and API Gateway (not found in the page read); how often each object store's lifecycle rules actually run. For H17 to H22, fetched and checked in December 2026: the Tor support page on security levels, RFC 7578, HTML sections 4.10.19.6, 4.10.22.4, 4.10.22.6 and 4.10.22.8, CSP Level 3 sections 6.1.3 and 6.4.2, the MDN `form-action` and `<a>` pages, Referrer Policy 3.1 and 4.1, RFC 9111 5.2.2.5, the OWASP cheat sheet, SecureDrop's `source.conf` and OnionShare's `web.py` (main branches), RFC 9239, the WebAssembly Web API and SRI.

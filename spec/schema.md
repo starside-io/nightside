@@ -6,7 +6,7 @@ Schema for wire version 1. Normative together with [spec/sealing.md](sealing.md)
 
 This document gives the five Nightside objects a field-level shape in CDDL (RFC 8610): the descriptor, the header, the manifest, parts and their chunks, and the compact envelope that carries them together. The receipt only gets its reserved field.
 
-Cryptographic behavior (the content key, HPKE parameters, key derivation, nonces, AAD, the final-chunk marker), padding and chunk sealing are defined in [spec/sealing.md](sealing.md). Out of scope, and listed under [Deferred](#deferred): the proof of work algorithm, invite tokens, receipts, and the text forms used by DNS and armor.
+Cryptographic behavior (the content key, HPKE parameters, key derivation, nonces, AAD, the final-chunk marker), padding and chunk sealing are defined in [spec/sealing.md](sealing.md). Out of scope, and listed under [Deferred](#deferred): the proof of work algorithm, invite tokens, receipts, and the text form used by DNS. The armor text form is in [spec/armor.md](armor.md).
 
 The goal is the fewest fields that work. A field that is not needed for a step on the roadmap is left out.
 
@@ -435,7 +435,7 @@ The owner accepted every decision below as proposed for wire version 1.
 
 ## Deferred
 
-Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE parameters and content key wrapping (S1, S2), and the padding scheme (S6, S11, S14) are resolved in [spec/sealing.md](sealing.md#decisions). The bytes the form hash covers are resolved in [spec/carriers/http.md, H16](carriers/http.md#browser-form-in-01-h16).
+Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE parameters and content key wrapping (S1, S2), and the padding scheme (S6, S11, S14) are resolved in [spec/sealing.md](sealing.md#decisions). The bytes the form hash covers are resolved in [spec/carriers/http.md, H16](carriers/http.md#browser-form-in-01-h16). The armor text block is specified for 0.2 in [spec/armor.md](armor.md), with no header lines (armor decision 2); it wraps the compact envelope's bytes and changes nothing in this document.
 
 | What | Needed by |
 |---|---|
@@ -445,7 +445,6 @@ Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE
 | Proof of work algorithm and gate bytes, and the descriptor's `abuse` field (difficulty). Not in 0.1 ([spec/carriers/http.md](carriers/http.md#sender-gate-in-01-h12), decision 19). If the gate specification fixes difficulty per profile, the `abuse` field is not needed at all | A gate specification, before `contact` requires proof of work |
 | Invite token format | Before the `secret` profile ships |
 | Owner request signatures for reply calls. Inbox, fetch and ack are resolved by [spec/carriers/http.md, H7](carriers/http.md#owner-request-authentication-h7), which reply reuses | 0.4 |
-| Armor text block and its header lines | 0.2 |
 | Upload API request and response bodies | 0.3 |
 | Which bytes `limits.message` counts | 0.3, with the upload API |
 | `ref` part target format | 0.3 or later |

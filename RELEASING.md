@@ -19,7 +19,7 @@ Nightside has to run in browsers, phones, servers, serverless functions and a CL
 | **Node and serverless** | napi-rs, or the WASM build where native code can't load | npm packages | Drops on Workers, Lambda, Vercel, Deno |
 | **Apple and Android** | UniFFI | Swift package, Kotlin library | Mobile apps, the Emissary desktop app |
 | **Python, Go and C** | PyO3, a C ABI | PyPI wheels, a C header for Go and anything else | Newsroom tooling, scripts, other servers |
-| **Drop server** | Rust (axum) with SQLite and Arti | One Docker image and one binary | Self-hosted and onion drops |
+| **Drop server** | Rust | One binary; from 0.2 also one Docker image holding the drop only, with Tor run next to it, never inside it | Self-hosted and onion drops |
 
 ### Versions
 
