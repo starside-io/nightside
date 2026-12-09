@@ -82,6 +82,31 @@ impl Handler {
         })
     }
 
+    /// Sets the no-script paths, `Onion-Location` and the form bundle
+    /// (spec/carriers/http.md H17 to H21, spec/carriers/onion.md O7), all
+    /// off by default. Fails with `address-refused` when `onion` is not an
+    /// address of an `onion` carrier of the descriptor with a `.onion`
+    /// host, and with `descriptor-invalid`, as a drop must refuse to start,
+    /// when `bundle` is given and the descriptor's `form` is not SHA-256 of
+    /// its script (decision 48).
+    pub fn configure(
+        &mut self,
+        no_script: bool,
+        onion: Option<&str>,
+        bundle: Option<(Vec<u8>, Vec<u8>)>,
+    ) -> Result<(), Error> {
+        self.drop.set_no_script(no_script);
+        self.drop
+            .set_onion_location(onion)
+            .map_err(|e| Error::Rule(Code::AddressRefused, e.to_string()))?;
+        if let Some((script, wasm)) = bundle {
+            self.drop
+                .set_form_bundle(script, wasm)
+                .map_err(|e| Error::Rule(Code::DescriptorInvalid, e.to_string()))?;
+        }
+        Ok(())
+    }
+
     /// The most body bytes the handler takes for this request (read at
     /// most one more).
     pub fn body_limit(&self, method: &str, target: &str, via: Option<&str>) -> u64 {

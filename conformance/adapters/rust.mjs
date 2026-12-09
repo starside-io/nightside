@@ -322,7 +322,7 @@ export function create(root) {
       await server.stop();
     },
 
-    async startDrop(descriptorPath, { port = 0, room = true, dir }) {
+    async startDrop(descriptorPath, { port = 0, room = true, dir, noScript = false }) {
       return startServer(dropBin, [
         "--descriptor",
         descriptorPath,
@@ -331,6 +331,7 @@ export function create(root) {
         "--listen",
         `127.0.0.1:${port}`,
         ...(room ? [] : ["--quota", "0"]),
+        ...(noScript ? ["--no-script"] : []),
       ]);
     },
 

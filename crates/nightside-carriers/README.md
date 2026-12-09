@@ -10,7 +10,7 @@ No feature is on by default. With none, the crate is the HTTP carrier's wire obj
 
 | Feature | Adds |
 |---|---|
-| `drop` | The drop side: descriptor checks before a drop starts, the checks on `POST {addr}/messages`, owner request verification and the transport-free request handler. Enables `nightside-core/seal` |
+| `drop` | The drop side: descriptor checks before a drop starts, the checks on `POST {addr}/messages`, owner request verification and the transport-free request handler, with the optional no-script paths (`multipart/form-data` parsing, armor unwrap through `nightside-armor`, the HTML pages) and form bundle. Enables `nightside-core/seal` |
 | `client` | The client side: building each request, signing owner requests and checking each response. Enables `nightside-core/open` |
 | `test-util` | An in-memory store, `http::MemoryStore`, for tests. Enables no dependency |
 

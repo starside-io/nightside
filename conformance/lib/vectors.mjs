@@ -87,6 +87,22 @@ export function loadVectors(root) {
     errorBody: (code) => join(root, "http/examples", `error-${code}.cbor`),
   };
 
+  // The no-script paths: every path is relative to the vectors root.
+  const nameOpt = (rel, by) => (rel === null ? undefined : name(rel, by));
+  const noscript = {
+    headers: (httpIndex.noscript_headers ?? []).map((h) => [h.name, h.value]),
+    pages: (httpIndex.noscript_pages ?? []).map((v) => ({
+      ...v,
+      path: name(v.file, "http/index.json (noscript_pages)"),
+    })),
+    requests: (httpIndex.noscript_requests ?? []).map((v) => ({
+      ...v,
+      descriptorPath: name(v.descriptor, `http/index.json (noscript ${v.name})`),
+      bodyPath: nameOpt(v.body, `http/index.json (noscript ${v.name})`),
+      expectedPath: nameOpt(v.expected, `http/index.json (noscript ${v.name})`),
+    })),
+  };
+
   // Armor: every path in armor/index.json is relative to the vectors root.
   const armorIndexPath = join(root, "armor/index.json");
   const armorIndex = existsSync(armorIndexPath)
@@ -136,7 +152,7 @@ export function loadVectors(root) {
   // that a missing invalid vector cannot pass as "rejected".
   const present = (list) =>
     list.filter((v) =>
-      [v.path, v.sidecar, v.descriptorPath, v.bodyPath, v.envelopePath].every(
+      [v.path, v.sidecar, v.descriptorPath, v.bodyPath, v.envelopePath, v.expectedPath].every(
         (p) => p === undefined || existsSync(p),
       ),
     );
@@ -146,9 +162,11 @@ export function loadVectors(root) {
   }
   http.descriptors = present(http.descriptors);
   http.messages = present(http.messages);
+  noscript.pages = present(noscript.pages);
+  noscript.requests = present(noscript.requests);
   for (const list of ["encode", "decode", "file"]) {
     armor[list] = present(armor[list]);
   }
 
-  return { encoding, signed, sealed, http, armor, problems };
+  return { encoding, signed, sealed, http, noscript, armor, problems };
 }

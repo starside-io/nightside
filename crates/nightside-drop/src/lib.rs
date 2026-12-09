@@ -11,6 +11,7 @@
 //! - [`store`]: a folder of files meeting H13.
 //! - [`log`]: the optional request log, with only what H14 allows.
 //! - [`time`]: the clock and the two time formats.
+//! - `signal` (Unix): `SIGTERM` and `SIGINT` as a clean stop.
 //!
 //! The drop holds the owner's signed descriptor and sealed envelopes. It
 //! never holds a private key and has no option to load one.
@@ -18,7 +19,8 @@
 //! Errors go to standard error as one line, `nightside-drop: <message>`.
 //! Exit codes: 0 success, 1 failure, 2 usage error.
 
-#![forbid(unsafe_code)]
+// Denied, not forbidden: the `signal` module, and only it, allows it.
+#![deny(unsafe_code)]
 #![cfg_attr(
     not(test),
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
@@ -26,7 +28,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,6 +38,8 @@ use nightside_carriers::http::HttpDrop;
 
 pub mod log;
 pub mod server;
+#[cfg(unix)]
+mod signal;
 pub mod store;
 pub mod time;
 
@@ -54,6 +58,9 @@ pub const DEFAULT_LISTEN: &str = "127.0.0.1:8787";
 /// The largest descriptor file read, in bytes.
 const MAX_DESCRIPTOR_LEN: u64 = 1 << 20;
 
+/// The largest form bundle file read, in bytes.
+const MAX_BUNDLE_LEN: u64 = 16 << 20;
+
 /// Exit code for success.
 pub const EXIT_SUCCESS: u8 = 0;
 /// Exit code for a failure.
@@ -66,7 +73,8 @@ pub const HELP: &str = "\
 nightside-drop: the Nightside drop server (HTTP carrier)
 
 Usage: nightside-drop --descriptor FILE --store DIR [--listen ADDR:PORT]
-         [--quota BYTES] [--log]
+         [--quota BYTES] [--log] [--no-script [--onion-location ADDR]]
+         [--form-script FILE --form-wasm FILE]
 
 Serve the owner's signed descriptor and take sealed envelopes for the
 owner, over plain HTTP. Put a TLS reverse proxy or an onion service in
@@ -77,7 +85,8 @@ At start the descriptor is decoded and both owner signatures verified; the
 drop refuses to start if that fails, if it offers a profile a 0.1 drop does
 not take (secret, report, hook, agent), or if an http or onion address is
 not well formed. It then prints the owner fingerprint and the address it
-listens on.
+listens on. SIGTERM or SIGINT stops it: it stops accepting, lets requests in
+flight finish for up to 5 seconds, and exits 0.
 
 Options:
   --descriptor FILE  The owner's signed descriptor
@@ -88,6 +97,20 @@ Options:
   --log              Print one line per request: the hour, the endpoint,
                      the status and the error code. Nothing else. Off by
                      default: no request is logged
+  --no-script        Offer the no-script paths: the page at GET {addr}/paste
+                     and POST {addr}/paste and {addr}/file, which take a
+                     sealed message as an armor block or a .nightside file
+                     from a plain HTML form. Off by default (404)
+  --onion-location ADDR
+                     With --no-script: send Onion-Location with ADDR, an
+                     onion address of the descriptor, on the no-script pages
+                     served through a clearnet https address
+  --form-script FILE, --form-wasm FILE
+                     Serve the form bundle (nightside-form.js and
+                     nightside-form.wasm) at {addr}/nightside-form.js and
+                     {addr}/nightside-form.wasm. Both or neither. Refuses to
+                     start unless SHA-256 of the script is the descriptor's
+                     form hash. Off by default (404)
   -h, --help         Print this help
   -V, --version      Print the version
 
@@ -136,6 +159,18 @@ fn usage(message: impl AsRef<str>) -> Failure {
     ))
 }
 
+/// The no-script paths and the form bundle (spec/carriers/http.md H17 to
+/// H21), all off by default.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pages {
+    /// `--no-script`.
+    pub no_script: bool,
+    /// `--onion-location`.
+    pub onion_location: Option<String>,
+    /// `--form-script` and `--form-wasm`, both or neither.
+    pub form_bundle: Option<(PathBuf, PathBuf)>,
+}
+
 /// The parsed command line.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Args {
@@ -147,6 +182,8 @@ pub struct Args {
     pub listen: String,
     /// Quota, log and clock.
     pub options: Options,
+    /// The no-script paths and the form bundle.
+    pub pages: Pages,
 }
 
 /// What the command line asks for.
@@ -181,14 +218,17 @@ fn number(name: &str, value: &OsStr) -> Result<u64, Failure> {
 /// [`Failure::Usage`] for an unknown, repeated or malformed option, or a
 /// missing required one.
 pub fn parse_args(args: &[OsString]) -> Result<Command, Failure> {
-    const VALUED: [&str; 5] = [
+    const VALUED: [&str; 8] = [
         "descriptor",
         "store",
         "listen",
         "quota",
         "insecure-test-clock",
+        "onion-location",
+        "form-script",
+        "form-wasm",
     ];
-    const FLAGS: [&str; 1] = ["log"];
+    const FLAGS: [&str; 2] = ["log", "no-script"];
     let mut values: Vec<(&'static str, Option<OsString>)> = Vec::new();
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -254,6 +294,21 @@ pub fn parse_args(args: &[OsString]) -> Result<Command, Failure> {
         Some(v) => Clock::Fixed(number("insecure-test-clock", v)?),
         None => Clock::System,
     };
+    let no_script = values.iter().any(|(n, _)| *n == "no-script");
+    let onion_location = match value("onion-location") {
+        Some(v) if no_script => Some(
+            v.to_str()
+                .ok_or_else(|| usage("--onion-location is not valid UTF-8"))?
+                .to_owned(),
+        ),
+        Some(_) => return Err(usage("--onion-location needs --no-script")),
+        None => None,
+    };
+    let form_bundle = match (value("form-script"), value("form-wasm")) {
+        (Some(script), Some(wasm)) => Some((PathBuf::from(script), PathBuf::from(wasm))),
+        (None, None) => None,
+        _ => return Err(usage("--form-script and --form-wasm go together")),
+    };
     Ok(Command::Serve(Args {
         descriptor,
         store,
@@ -263,24 +318,54 @@ pub fn parse_args(args: &[OsString]) -> Result<Command, Failure> {
             log: values.iter().any(|(n, _)| *n == "log"),
             clock,
         },
+        pages: Pages {
+            no_script,
+            onion_location,
+            form_bundle,
+        },
     }))
 }
 
-/// Reads the descriptor file, at most [`MAX_DESCRIPTOR_LEN`] bytes.
-fn read_descriptor(path: &Path) -> Result<Vec<u8>, Failure> {
+/// Reads a file of at most `max` bytes; `what` names it in the error.
+fn read_capped(path: &Path, max: u64, what: &str) -> Result<Vec<u8>, Failure> {
     let shown = path.display();
     let file = std::fs::File::open(path)
         .map_err(|e| Failure::Start(format!("cannot read {shown}: {e}")))?;
     let mut bytes = Vec::new();
-    file.take(MAX_DESCRIPTOR_LEN + 1)
+    file.take(max + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| Failure::Start(format!("cannot read {shown}: {e}")))?;
-    if bytes.len() as u64 > MAX_DESCRIPTOR_LEN {
+    if bytes.len() as u64 > max {
         return Err(Failure::Start(format!(
-            "{shown} is over {MAX_DESCRIPTOR_LEN} bytes; not a descriptor"
+            "{shown} is over {max} bytes; not {what}"
         )));
     }
     Ok(bytes)
+}
+
+/// Reads the descriptor file, at most [`MAX_DESCRIPTOR_LEN`] bytes.
+fn read_descriptor(path: &Path) -> Result<Vec<u8>, Failure> {
+    read_capped(path, MAX_DESCRIPTOR_LEN, "a descriptor")
+}
+
+/// Turns on what `pages` asks for: the no-script paths, `Onion-Location`
+/// and the form bundle, whose script must be the one the descriptor pins.
+///
+/// # Errors
+///
+/// [`Failure::Start`] if a bundle file cannot be read, or the handler
+/// refuses an option.
+pub fn configure(drop: &mut HttpDrop, pages: &Pages) -> Result<(), Failure> {
+    drop.set_no_script(pages.no_script);
+    drop.set_onion_location(pages.onion_location.as_deref())
+        .map_err(|e| Failure::Start(format!("refusing to start: --onion-location: {e}")))?;
+    if let Some((script, wasm)) = &pages.form_bundle {
+        let script = read_capped(script, MAX_BUNDLE_LEN, "a form script")?;
+        let wasm = read_capped(wasm, MAX_BUNDLE_LEN, "a form module")?;
+        drop.set_form_bundle(script, wasm)
+            .map_err(|e| Failure::Start(format!("refusing to start: --form-script: {e}")))?;
+    }
+    Ok(())
 }
 
 /// The start-up checks: the descriptor (decode, both signatures, the
@@ -401,11 +486,48 @@ fn start(args: &[OsString], out: &Log, stderr: &mut dyn Write) -> Result<(), Fai
         );
     }
     let descriptor = read_descriptor(&args.descriptor)?;
-    let (drop, store) = prepare(descriptor, &args.store, &args.options)?;
+    let (mut drop, store) = prepare(descriptor, &args.store, &args.options)?;
+    configure(&mut drop, &args.pages)?;
+    // Before any thread starts, so that every thread inherits the mask.
+    #[cfg(unix)]
+    let signals = signal::Signals::block();
     let listener = TcpListener::bind(args.listen.as_str())
         .map_err(|e| Failure::Start(format!("cannot listen on {}: {e}", args.listen)))?;
     let stop = Arc::new(AtomicBool::new(false));
+    #[cfg(unix)]
+    if let Some(signals) = signals {
+        let stop = Arc::clone(&stop);
+        let wake = listener
+            .local_addr()
+            .map_err(|e| Failure::Start(format!("cannot read the listen address: {e}")))?;
+        let out = out.clone();
+        std::thread::Builder::new()
+            .name("nightside-drop-signal".into())
+            .spawn(move || {
+                signals.wait();
+                out.line("stopping");
+                stop.store(true, Ordering::Relaxed);
+                if !wake_accept(wake) {
+                    // The accept loop cannot be woken: end now.
+                    std::process::exit(i32::from(EXIT_SUCCESS));
+                }
+            })
+            .map_err(|e| Failure::Start(format!("cannot start the signal thread: {e}")))?;
+    }
     run_server(drop, store, &listener, &args.options, out, &stop)
+}
+
+/// Connects once to the listener at `addr`, so that its accept loop sees
+/// the stop flag. An unspecified address (`0.0.0.0`, `::`) is reached
+/// through loopback.
+fn wake_accept(mut addr: SocketAddr) -> bool {
+    if addr.ip().is_unspecified() {
+        addr.set_ip(match addr {
+            SocketAddr::V4(_) => std::net::Ipv4Addr::LOCALHOST.into(),
+            SocketAddr::V6(_) => std::net::Ipv6Addr::LOCALHOST.into(),
+        });
+    }
+    TcpStream::connect_timeout(&addr, Duration::from_secs(2)).is_ok()
 }
 
 #[cfg(test)]
@@ -453,6 +575,29 @@ mod tests {
         };
         assert_eq!(a.options.clock, Clock::Fixed(1_796_637_642));
         assert_eq!(a.options.quota, DEFAULT_QUOTA);
+        assert_eq!(a.pages, Pages::default());
+        let Ok(Command::Serve(a)) = parse_args(&os(&[
+            "--descriptor",
+            "d",
+            "--store",
+            "s",
+            "--no-script",
+            "--onion-location",
+            "http://x.onion/v1",
+            "--form-script=f.js",
+            "--form-wasm",
+            "f.wasm",
+        ])) else {
+            panic!("did not parse");
+        };
+        assert_eq!(
+            a.pages,
+            Pages {
+                no_script: true,
+                onion_location: Some("http://x.onion/v1".into()),
+                form_bundle: Some((PathBuf::from("f.js"), PathBuf::from("f.wasm"))),
+            }
+        );
     }
 
     #[test]
@@ -467,6 +612,18 @@ mod tests {
             &["--descriptor", "d", "--store", "s", "--key", "k"],
             &["--descriptor", "d", "--store", "s", "extra"],
             &["--descriptor"],
+            &["--descriptor", "d", "--store", "s", "--no-script=yes"],
+            &["--descriptor", "d", "--store", "s", "--onion-location", "x"],
+            &["--descriptor", "d", "--store", "s", "--form-script", "f"],
+            &["--descriptor", "d", "--store", "s", "--form-wasm", "f"],
+            &[
+                "--descriptor",
+                "d",
+                "--store",
+                "s",
+                "--no-script",
+                "--no-script",
+            ],
         ] {
             assert!(
                 matches!(parse_args(&os(args)), Err(Failure::Usage(_))),

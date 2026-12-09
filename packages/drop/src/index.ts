@@ -3,7 +3,10 @@
 // web-standard request handler over a store. Every rule of the HTTP API
 // runs in the drop WebAssembly build: this file reads the request, performs
 // the store operations the handler asks for, and writes the response it
-// produced. It logs nothing, and never reads the client's address.
+// produced. It logs nothing, and never reads the client's address. The
+// no-script paths (H17 to H21) run there too: the raw multipart body and
+// Content-Type go into the handler like any other body, so this file never
+// parses a form.
 
 import { LayoutReader, LayoutWriter } from "./internal/layout.js";
 import { once, type WasmSource, wasmSource } from "./internal/load.js";
@@ -55,6 +58,26 @@ export interface DropOptions {
   now?: () => number;
   /** `Retry-After` of a 503 `full`, in seconds. Default: the handler's, 3,600. */
   retryAfter?: number;
+  /**
+   * Offer the no-script paths: the page at `GET {addr}/paste`, and `POST
+   * {addr}/paste` and `POST {addr}/file` for an armor block or a
+   * `.nightside` file from a plain HTML form (spec/carriers/http.md H17 to
+   * H20). Default: off, all three answer 404.
+   */
+  noScript?: boolean;
+  /**
+   * With `noScript`: an onion address of the descriptor, sent as
+   * `Onion-Location` (with the endpoint path) on the no-script pages of a
+   * request that came `via` a clearnet `http` address (spec/carriers/onion.md,
+   * O7). Never on CBOR answers.
+   */
+  onionLocation?: string;
+  /**
+   * Serve the form bundle (H21) at `{addr}/nightside-form.js` and
+   * `{addr}/nightside-form.wasm`. `createDrop` rejects unless the
+   * descriptor's `form` is SHA-256 of `script`. Default: off, both 404.
+   */
+  formBundle?: { script: Uint8Array; wasm: Uint8Array };
   /**
    * The drop WebAssembly module, for hosts that cannot fetch it next to this
    * file (Cloudflare Workers: import `dist/wasm/drop/nightside_wasm_bg.wasm`
@@ -332,10 +355,25 @@ export async function createDrop(options: DropOptions): Promise<Drop> {
   if (trapped) {
     throw new Error("the drop WebAssembly instance trapped earlier; start a new process");
   }
+  if (options.onionLocation !== undefined && options.noScript !== true) {
+    throw new Error("onionLocation needs noScript");
+  }
   const handler: DropHandler = new glue.DropHandler(
     new Uint8Array(options.descriptor),
     options.retryAfter,
   );
+  try {
+    const bundle = options.formBundle;
+    handler.configure(
+      options.noScript === true,
+      options.onionLocation,
+      bundle === undefined ? undefined : new Uint8Array(bundle.script),
+      bundle === undefined ? undefined : new Uint8Array(bundle.wasm),
+    );
+  } catch (e) {
+    handler.free();
+    throw e;
+  }
   const { store } = options;
   const clock = options.now ?? (() => Date.now() / 1000);
 

@@ -7,6 +7,7 @@ declare const init: GlueInit;
 export default init;
 export class DropHandler {
   constructor(descriptor: Uint8Array, retryAfter?: number);
+  configure(noScript: boolean, onion?: string, script?: Uint8Array, wasm?: Uint8Array): void;
   body_limit(method: string, target: string, via?: string): number;
   start(request: Uint8Array): Uint8Array;
   resume(reply: Uint8Array): Uint8Array;
@@ -14,3 +15,6 @@ export class DropHandler {
   pending(): number;
   free(): void;
 }
+export function dearmor(text: Uint8Array, compact_cap: number): Uint8Array;
+export function read_nightside_file(bytes: Uint8Array, compact_cap: number): Uint8Array;
+export function armor_cap(compact_cap: number): number;

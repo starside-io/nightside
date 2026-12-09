@@ -22,10 +22,28 @@
 //!   [`StoreOp::HasRoom`]. Its `Retry-After` is [`HttpDrop::set_retry_after`].
 //! - **TLS** (H15), `Strict-Transport-Security`, `Content-Length`, and
 //!   logging only what H14 allows.
+//!
+//! # No-script paths and the form bundle
+//!
+//! Off by default. [`HttpDrop::set_no_script`] turns on `GET {addr}/paste`,
+//! `POST {addr}/paste` and `POST {addr}/file` together (H17 to H20,
+//! decision 35); [`HttpDrop::set_onion_location`] adds `Onion-Location` to
+//! their HTML pages when served through a clearnet `http` address
+//! (spec/carriers/onion.md, O7); [`HttpDrop::set_form_bundle`] serves the
+//! form script and its module (H21). The two `POST` paths parse the
+//! `multipart/form-data` body ([`super::form`]), unwrap the armor block or
+//! `.nightside` file (nightside-armor), then run the very code of `POST
+//! {addr}/messages` from H6 step 3 on, so an envelope gets the same status,
+//! code, envelope id and stored bytes whichever path it came by.
 
+use alloc::borrow::Cow;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::fmt;
 
+use nightside_armor::{ArmorError, armor_cap, dearmor, read_nightside_file};
+
+use nightside_core::CarrierKind;
 use nightside_core::{
     AUTHORIZATION_SCHEME, Carrier, Descriptor, EnvelopeId, OwnerAuth, ProfileId, REQUEST_WINDOW,
     ReceivedRequest, base32, body_hash, owner_request, verify_authorization,
@@ -37,6 +55,8 @@ use super::check::{StartError, api_carriers, check_descriptor, check_message_via
 use super::date::http_date;
 use super::error::{ErrorCode, encode_error};
 use super::expiry::{commit_hour, expires_at};
+use super::form::{boundary, single_part};
+use super::page::{CSP, HTML_MEDIA_TYPE, paste_page, result_page};
 use super::store::{
     Cursor, INDEX_PREFIX, PutOutcome, Store, StoreOp, StoreReply, StoredMessage, apply, index_key,
     index_value, message_key, message_value, next_cursor, parse_index_key, parse_index_value,
@@ -52,7 +72,27 @@ pub const ACK_BODY_MAX_LEN: u64 = 16_384;
 /// number.
 pub const DEFAULT_RETRY_AFTER: u64 = 3_600;
 
+/// The bytes a no-script `POST` body may carry on top of the armor cap
+/// (H17, decision 39): boundary lines and the part's header fields.
+pub const FORM_OVERHEAD: u64 = 4_096;
+
+/// The body cap of `POST {addr}/paste` and `POST {addr}/file` for a
+/// compact cap `C`: `A(C) + 4,096` (H17, H15).
+pub fn form_body_cap(compact_cap: u64) -> u64 {
+    u64::try_from(armor_cap(compact_cap))
+        .unwrap_or(u64::MAX)
+        .saturating_add(FORM_OVERHEAD)
+}
+
+/// `Content-Type` of the form script (H21, RFC 9239).
+pub const FORM_SCRIPT_MEDIA_TYPE: &str = "text/javascript; charset=utf-8";
+
+/// `Content-Type` of the form module (H21).
+pub const FORM_WASM_MEDIA_TYPE: &str = "application/wasm";
+
 const ALLOW_DESCRIPTOR: &str = "GET, HEAD, OPTIONS";
+const ALLOW_PASTE: &str = "GET, HEAD, POST";
+const ALLOW_FILE: &str = "POST";
 const ALLOW_POST: &str = "POST, OPTIONS";
 const ALLOW_GET: &str = "GET, OPTIONS";
 
@@ -93,6 +133,9 @@ pub struct Response {
     pub headers: Vec<(String, String)>,
     /// The body; empty for none.
     pub body: Vec<u8>,
+    /// The error code of an error answer, CBOR or HTML, for a log that
+    /// keeps only what H14 allows. Not sent.
+    pub code: Option<ErrorCode>,
 }
 
 impl Response {
@@ -121,7 +164,69 @@ pub enum Step {
 pub struct Pending {
     now: u64,
     retry_after: u64,
+    /// Set when the request came by a no-script path: its answers are
+    /// HTML pages (H19).
+    html: Option<Html>,
     state: State,
+}
+
+/// How to answer a no-script `POST` (H19).
+#[derive(Clone, Debug)]
+struct Html {
+    /// `{p}`, the path of the address the request came through.
+    path: String,
+    /// The `Onion-Location` value, when O7 allows one.
+    onion: Option<String>,
+}
+
+impl Html {
+    /// The page for `code` (`None` for success), with its status.
+    fn respond(&self, now: u64, code: Option<ErrorCode>, retry_after: Option<u64>) -> Response {
+        let status = code.map_or(200, ErrorCode::status);
+        let mut response = html_response(
+            now,
+            status,
+            result_page(code, &self.path).into_bytes(),
+            self.onion.as_deref(),
+        );
+        response.code = code;
+        if let Some(seconds) = retry_after {
+            response
+                .headers
+                .push(header("Retry-After", &seconds.to_string()));
+        }
+        response
+    }
+
+    fn fail(&self, now: u64, code: ErrorCode) -> Step {
+        Step::Done(self.respond(now, Some(code), None))
+    }
+}
+
+/// Why a no-script or form bundle option cannot be set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfigError {
+    /// The `Onion-Location` address is not an `addrs` entry of an `onion`
+    /// carrier of the descriptor with a `.onion` host (O7).
+    OnionLocation,
+    /// The form bundle was asked for, but the descriptor has no `form`
+    /// (H21, decision 48).
+    FormNotPinned,
+    /// SHA-256 of the form script is not the descriptor's `form` (H21,
+    /// decision 48).
+    FormMismatch,
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::OnionLocation => {
+                "the Onion-Location address is not an onion address of the descriptor"
+            }
+            Self::FormNotPinned => "the descriptor has no form hash, so no form bundle is served",
+            Self::FormMismatch => "SHA-256 of the form script is not the descriptor's form hash",
+        })
+    }
 }
 
 /// What a request does once owner authentication, including the replay
@@ -203,6 +308,12 @@ pub struct HttpDrop {
     /// The index in `descriptor.carriers` of each entry of `addrs`.
     carriers: Vec<usize>,
     retry_after: u64,
+    /// Whether the no-script paths are offered (H17).
+    no_script: bool,
+    /// The onion address for `Onion-Location` (O7).
+    onion_location: Option<String>,
+    /// The form script and module, when served (H21).
+    bundle: Option<(Vec<u8>, Vec<u8>)>,
 }
 
 impl HttpDrop {
@@ -236,7 +347,82 @@ impl HttpDrop {
             paths,
             carriers,
             retry_after: DEFAULT_RETRY_AFTER,
+            no_script: false,
+            onion_location: None,
+            bundle: None,
         })
+    }
+
+    /// Offers, or stops offering, the no-script paths: `GET {addr}/paste`,
+    /// `POST {addr}/paste` and `POST {addr}/file`, all three together on
+    /// every address (H17, decision 35). Off by default: all three are
+    /// 404 `not-found`.
+    pub fn set_no_script(&mut self, on: bool) {
+        self.no_script = on;
+    }
+
+    /// Sets the onion address sent as `Onion-Location` on the HTML pages
+    /// of the no-script paths (spec/carriers/onion.md, O7), or none. The
+    /// field is sent only on a request that came through a clearnet `http`
+    /// carrier address ([`Request::via`]), never through an onion address
+    /// or an unknown one; its value is the onion address followed by the
+    /// endpoint path (`/paste`, `/file`).
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::OnionLocation`] unless `onion` is an `addrs` entry
+    /// of an `onion` carrier of the descriptor whose host ends in
+    /// `.onion`.
+    pub fn set_onion_location(&mut self, onion: Option<&str>) -> Result<(), ConfigError> {
+        let Some(onion) = onion else {
+            self.onion_location = None;
+            return Ok(());
+        };
+        let known = self.addrs.iter().zip(&self.carriers).any(|(a, &c)| {
+            a == onion
+                && self
+                    .descriptor
+                    .carriers
+                    .get(c)
+                    .is_some_and(|c| c.kind == CarrierKind::Onion)
+        });
+        // The address passed H2 at start; its host is what follows `://`
+        // up to a `:`, a `/` or the end.
+        let host = onion
+            .find("://")
+            .and_then(|i| onion.get(i + 3..))
+            .and_then(|rest| rest.split([':', '/']).next())
+            .unwrap_or_default();
+        if !known || host.len() <= 6 || !host.ends_with(".onion") {
+            return Err(ConfigError::OnionLocation);
+        }
+        self.onion_location = Some(onion.to_string());
+        Ok(())
+    }
+
+    /// Serves the form bundle (H21): `script` at `GET
+    /// {addr}/nightside-form.js` and `wasm` at `GET
+    /// {addr}/nightside-form.wasm`, unchanged. Off by default: both are
+    /// 404 `not-found`.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::FormNotPinned`] when the descriptor has no `form`,
+    /// [`ConfigError::FormMismatch`] when SHA-256 of `script` is not it
+    /// (decision 48). A drop must then refuse to start.
+    pub fn set_form_bundle(&mut self, script: Vec<u8>, wasm: Vec<u8>) -> Result<(), ConfigError> {
+        let pinned = self.descriptor.form.ok_or(ConfigError::FormNotPinned)?;
+        let hash = body_hash(&script).map_err(|_| ConfigError::FormMismatch)?;
+        if hash != pinned {
+            return Err(ConfigError::FormMismatch);
+        }
+        self.bundle = Some((script, wasm));
+        Ok(())
+    }
+
+    /// Whether the no-script paths are offered.
+    pub fn no_script(&self) -> bool {
+        self.no_script
     }
 
     /// Sets the `Retry-After` of a 503 `full`, in seconds.
@@ -270,6 +456,9 @@ impl HttpDrop {
                 compact_cap(&self.descriptor, self.carrier_of(via, base))
             }
             ("POST", Some((Route::Ack, _))) => ACK_BODY_MAX_LEN,
+            ("POST", Some((Route::Paste | Route::File, base))) if self.no_script => {
+                form_body_cap(compact_cap(&self.descriptor, self.carrier_of(via, base)))
+            }
             _ => 0,
         }
     }
@@ -301,6 +490,58 @@ impl HttpDrop {
         error_with_retry(now, ErrorCode::Busy, retry_after)
     }
 
+    /// The 429 `busy` response for this request: the HTML page of H19 on
+    /// `POST {addr}/paste` and `POST {addr}/file` when the no-script paths
+    /// are offered, else [`HttpDrop::busy`].
+    pub fn busy_for(
+        &self,
+        method: &str,
+        target: &str,
+        via: Option<&str>,
+        retry_after: u64,
+        now: u64,
+    ) -> Response {
+        let (path, _) = split_target(target);
+        match route(&self.paths, path) {
+            Some((found @ (Route::Paste | Route::File), base))
+                if self.no_script && method == "POST" =>
+            {
+                match self.html(via, found, base) {
+                    Some(html) => html.respond(now, Some(ErrorCode::Busy), Some(retry_after)),
+                    None => self.busy(retry_after, now),
+                }
+            }
+            _ => self.busy(retry_after, now),
+        }
+    }
+
+    /// How a no-script request through the address path at `base` is
+    /// answered.
+    fn html(&self, via: Option<&str>, found: Route<'_>, base: Option<usize>) -> Option<Html> {
+        let suffix = if found == Route::File {
+            super::addr::FILE_PATH
+        } else {
+            super::addr::PASTE_PATH
+        };
+        let clearnet = via
+            .and_then(|v| self.addrs.iter().position(|a| a == v))
+            .and_then(|i| self.carriers.get(i))
+            .and_then(|&c| self.descriptor.carriers.get(c))
+            .is_some_and(|c| c.kind == CarrierKind::Http);
+        let onion = match &self.onion_location {
+            Some(onion) if clearnet => {
+                let mut value = onion.clone();
+                value.push_str(suffix);
+                Some(value)
+            }
+            _ => None,
+        };
+        Some(Html {
+            path: self.paths.get(base?)?.clone(),
+            onion,
+        })
+    }
+
     /// Handles one request against a synchronous store.
     pub fn handle<S: Store + ?Sized>(&self, request: &Request<'_>, store: &mut S) -> Response {
         let mut step = self.start(request);
@@ -327,6 +568,15 @@ impl HttpDrop {
         let Some((found, base)) = route(&self.paths, path) else {
             return done_error(now, ErrorCode::NotFound);
         };
+        // Paths of options that are off are unknown paths (H1, H17, H21).
+        let off = match found {
+            Route::Paste | Route::File => !self.no_script,
+            Route::FormScript | Route::FormWasm => self.bundle.is_none(),
+            _ => false,
+        };
+        if off {
+            return done_error(now, ErrorCode::NotFound);
+        }
         let has_body =
             !request.body.is_empty() || request.content_length.is_some_and(|len| len > 0);
         if request.method == "OPTIONS" {
@@ -344,7 +594,144 @@ impl HttpDrop {
             Route::Inbox | Route::Message(_) | Route::Ack => {
                 self.owner(request, found, query, has_body)
             }
+            Route::Paste | Route::File => {
+                self.no_script_path(request, found, query, has_body, base)
+            }
+            Route::FormScript | Route::FormWasm => {
+                Step::Done(self.bundle_response(request, found, query, has_body))
+            }
         }
+    }
+
+    /// `GET {addr}/nightside-form.js` and `GET {addr}/nightside-form.wasm`
+    /// (H21), once the bundle is set.
+    fn bundle_response(
+        &self,
+        request: &Request<'_>,
+        found: Route<'_>,
+        query: Option<&str>,
+        has_body: bool,
+    ) -> Response {
+        let now = request.now;
+        let head = match request.method {
+            "GET" => false,
+            "HEAD" => true,
+            _ => return method_not_allowed(now, ALLOW_DESCRIPTOR),
+        };
+        if query.is_some() || has_body {
+            return error(now, ErrorCode::Malformed);
+        }
+        let Some((script, wasm)) = &self.bundle else {
+            return error(now, ErrorCode::NotFound);
+        };
+        let (bytes, media) = if found == Route::FormScript {
+            (script, FORM_SCRIPT_MEDIA_TYPE)
+        } else {
+            (wasm, FORM_WASM_MEDIA_TYPE)
+        };
+        let mut headers = base_headers(now, "public, max-age=300");
+        headers.push(header("Content-Type", media));
+        Response {
+            status: 200,
+            headers,
+            body: if head { Vec::new() } else { bytes.clone() },
+            code: None,
+        }
+    }
+
+    /// `GET {addr}/paste` (H20), `POST {addr}/paste` and `POST
+    /// {addr}/file` (H18, H19), once the no-script paths are on.
+    fn no_script_path(
+        &self,
+        request: &Request<'_>,
+        found: Route<'_>,
+        query: Option<&str>,
+        has_body: bool,
+        base: Option<usize>,
+    ) -> Step {
+        let now = request.now;
+        let Some(html) = self.html(request.via, found, base) else {
+            return Step::Done(bare(now, 500));
+        };
+        match (found, request.method) {
+            (Route::Paste, "GET" | "HEAD") => {
+                if query.is_some() || has_body {
+                    return done_error(now, ErrorCode::Malformed);
+                }
+                let Ok(fingerprint) = self.descriptor.fingerprint() else {
+                    return Step::Done(bare(now, 500));
+                };
+                let body = if request.method == "HEAD" {
+                    Vec::new()
+                } else {
+                    let profiles: Vec<&str> = self
+                        .descriptor
+                        .profiles
+                        .keys()
+                        .map(ProfileId::name)
+                        .collect();
+                    let types: Vec<&str> =
+                        self.descriptor.accepts.iter().map(String::as_str).collect();
+                    paste_page(&fingerprint.to_base32(), &html.path, &profiles, &types).into_bytes()
+                };
+                Step::Done(html_response(now, 200, body, html.onion.as_deref()))
+            }
+            (_, "POST") => self.form_post(request, found, query, base, html),
+            (Route::Paste, _) => Step::Done(method_not_allowed(now, ALLOW_PASTE)),
+            _ => Step::Done(method_not_allowed(now, ALLOW_FILE)),
+        }
+    }
+
+    /// H18 steps 2 to 6 (step 1, the rate, is the caller's).
+    fn form_post(
+        &self,
+        request: &Request<'_>,
+        found: Route<'_>,
+        query: Option<&str>,
+        base: Option<usize>,
+        html: Html,
+    ) -> Step {
+        let now = request.now;
+        if query.is_some() {
+            return html.fail(now, ErrorCode::Malformed);
+        }
+        // 2. Media type.
+        let boundary = match boundary(request.content_type) {
+            Ok(b) => b,
+            Err(code) => return html.fail(now, code),
+        };
+        // 3. Size.
+        let carrier = self.carrier_of(request.via, base);
+        let cap = compact_cap(&self.descriptor, carrier);
+        let body_cap = form_body_cap(cap);
+        if request.content_length.is_some_and(|len| len > body_cap)
+            || request.body.len() as u64 > body_cap
+        {
+            return html.fail(now, ErrorCode::TooLarge);
+        }
+        // 4. Form.
+        let (name, paste) = if found == Route::File {
+            ("file", false)
+        } else {
+            ("armor", true)
+        };
+        let part = match single_part(request.body, boundary) {
+            Ok(part) if part.has_name(name) => part,
+            _ => return html.fail(now, ErrorCode::Malformed),
+        };
+        // 5. Unwrap.
+        let unwrapped = if paste {
+            dearmor(part.content, cap).map(Cow::Owned)
+        } else {
+            read_nightside_file(part.content, cap)
+        };
+        let envelope = match unwrapped {
+            Ok(envelope) => envelope,
+            Err(ArmorError::Invalid) => return html.fail(now, ErrorCode::Malformed),
+            Err(ArmorError::TooLarge) => return html.fail(now, ErrorCode::TooLarge),
+        };
+        // 6. H6 steps 3 to 11, unchanged.
+        self.commit(now, carrier, &envelope, Some(html))
     }
 
     /// `GET /.well-known/nightside` (H5).
@@ -369,6 +756,7 @@ impl HttpDrop {
             status: 200,
             headers,
             body: if head { Vec::new() } else { self.bytes.clone() },
+            code: None,
         }
     }
 
@@ -390,20 +778,39 @@ impl HttpDrop {
         if request.content_length.is_some_and(|len| len > cap) {
             return done_error(now, ErrorCode::TooLarge);
         }
-        let accepted = match check_message_via(&self.descriptor, carrier, request.body) {
-            Ok(accepted) => accepted,
-            Err(code) => return done_error(now, code),
+        self.commit(now, carrier, request.body, None)
+    }
+
+    /// H6 steps 3 to 9 on `envelope`, then room and commit through the
+    /// store. The one code path of `POST {addr}/messages` and of the
+    /// no-script paths after their unwrap step (H18 step 6); `html` is
+    /// set for the latter, whose answers are pages.
+    fn commit(
+        &self,
+        now: u64,
+        carrier: Option<&Carrier>,
+        envelope: &[u8],
+        html: Option<Html>,
+    ) -> Step {
+        let fail = |code| match &html {
+            Some(html) => html.fail(now, code),
+            None => done_error(now, code),
         };
-        let Ok(size) = u32::try_from(request.body.len()) else {
-            return done_error(now, ErrorCode::TooLarge);
+        let accepted = match check_message_via(&self.descriptor, carrier, envelope) {
+            Ok(accepted) => accepted,
+            Err(code) => return fail(code),
+        };
+        let Ok(size) = u32::try_from(envelope.len()) else {
+            return fail(ErrorCode::TooLarge);
         };
         let hour = commit_hour(now);
         let id = accepted.envelope_id.as_bytes();
-        let value = message_value(hour, accepted.profile, request.body);
+        let value = message_value(hour, accepted.profile, envelope);
         let bytes = value.len() as u64;
         let pending = Pending {
             now,
             retry_after: self.retry_after,
+            html,
             state: State::SendRoom {
                 message_key: message_key(id),
                 value,
@@ -482,6 +889,7 @@ impl HttpDrop {
         let pending = Pending {
             now,
             retry_after: self.retry_after,
+            html: None,
             state: State::Replay(plan),
         };
         Step::Store(op, pending)
@@ -542,12 +950,19 @@ impl Pending {
         let Self {
             now,
             retry_after,
+            html,
             state,
         } = self;
         let next = |state| Pending {
             now,
             retry_after,
+            html: html.clone(),
             state,
+        };
+        // The answer to a commit: 204, or the success page (H19).
+        let committed = || match &html {
+            Some(html) => Step::Done(html.respond(now, None, None)),
+            None => Step::Done(bare(now, 204)),
         };
         match (state, reply) {
             (
@@ -559,7 +974,10 @@ impl Pending {
                 StoreReply::HasRoom(room),
             ) => {
                 if !room {
-                    return Step::Done(error_with_retry(now, ErrorCode::Full, retry_after));
+                    return Step::Done(match &html {
+                        Some(html) => html.respond(now, Some(ErrorCode::Full), Some(retry_after)),
+                        None => error_with_retry(now, ErrorCode::Full, retry_after),
+                    });
                 }
                 let op = StoreOp::Put {
                     key: message_key,
@@ -586,7 +1004,7 @@ impl Pending {
             },
             (State::SendRepair(commit), StoreReply::Get(value)) => match value {
                 // Expired since the put: nothing to repair.
-                None => Step::Done(bare(now, 204)),
+                None => committed(),
                 // The hour and the size are the stored copy's: a repeat
                 // with the same header may carry other chunks (H6).
                 Some(value) => match StoredMessage::parse(&value)
@@ -598,7 +1016,7 @@ impl Pending {
                     None => Step::Done(bare(now, 500)),
                 },
             },
-            (State::SendIndex, StoreReply::Put(_)) => Step::Done(bare(now, 204)),
+            (State::SendIndex, StoreReply::Put(_)) => committed(),
             (State::Replay(plan), StoreReply::Put(outcome)) => {
                 if outcome == PutOutcome::Existed {
                     return done_error(now, ErrorCode::Auth);
@@ -777,6 +1195,29 @@ fn bare(now: u64, status: u16) -> Response {
         status,
         headers: base_headers(now, "no-store"),
         body: Vec::new(),
+        code: None,
+    }
+}
+
+/// An HTML page of H19 or H20 with the header fields of H20 (decision
+/// 43), and `Onion-Location` when O7 allows it. No cookie, ever.
+fn html_response(now: u64, status: u16, body: Vec<u8>, onion: Option<&str>) -> Response {
+    let mut headers = base_headers(now, "no-store");
+    headers.extend([
+        header("Content-Type", HTML_MEDIA_TYPE),
+        header("Content-Security-Policy", CSP),
+        header("Referrer-Policy", "no-referrer"),
+        header("X-Frame-Options", "DENY"),
+        header("Cross-Origin-Opener-Policy", "same-origin"),
+    ]);
+    if let Some(onion) = onion {
+        headers.push(header("Onion-Location", onion));
+    }
+    Response {
+        status,
+        headers,
+        body,
+        code: None,
     }
 }
 
@@ -788,6 +1229,7 @@ fn cbor_response(now: u64, body: Vec<u8>) -> Response {
         status: 200,
         headers,
         body,
+        code: None,
     }
 }
 
@@ -803,6 +1245,7 @@ fn error(now: u64, code: ErrorCode) -> Response {
         status: code.status(),
         headers,
         body: encode_error(code),
+        code: Some(code),
     }
 }
 

@@ -14,7 +14,7 @@ pnpm build
 node conformance/run.mjs
 ```
 
-It needs Node 26. It prints one line per case, then a summary table (binding by check), a sealer by opener matrix, a client by drop matrix, every case that does not apply with the reason, and every failure. It exits 1 if any case fails, 0 otherwise. A full run takes about ten seconds.
+It needs Node 26. It prints one line per case, then a summary table (binding by check), a sealer by opener matrix, a client by drop matrix, every case that does not apply with the reason, and every failure. It exits 1 if any case fails, 0 otherwise. A full run takes about a minute.
 
 Options:
 
@@ -39,6 +39,8 @@ Everything the suite writes (key files, envelopes, drop stores) goes in folders 
 4. **Cross carrier.** For each ordered pair (client binding, drop binding), over real loopback HTTP with a port the OS picks: the descriptor is fetched and verified, a message is sent, the inbox lists it, it is fetched and opened, it is acknowledged, and the inbox no longer lists it.
 5. **Armor.** For each binding with armor operations: the block of every valid sealed vector must equal its `armor/encode/` file byte for byte (`xwing-large-part` has none), and every `armor/index.json` decode and file vector must give its result, the envelope's exact bytes or the failure class (`invalid`, `too-large`). Then the bindings must agree with each other on every block and every result.
 
+6. **No-script paths.** For each drop binding, started with its no-script option: every `noscript_requests` vector of `http/index.json` over real loopback HTTP, with its status, the exact bytes of its expected body (a page, a CBOR error, or none), its `Allow`, and on every page exactly the `noscript_headers` fields in order (the fields of the HTTP shell, `Date`, `Content-Length`, `Connection`, `Keep-Alive` and `Transfer-Encoding`, left out). A `POST` is sent twice (five times for a 413) and must get the same answer each time, so a repeat gets the same success page. Bodies are the vector's file, or built by the form rule of test-vectors/README.md from its envelope. Then the drops must give each other byte-identical statuses, header fields and bodies for every vector both ran. Last, for each drop, a fresh owner, and each pair of a sealing binding and an owner client binding: a message sealed by the first is posted as a pasted block (that binding's own armor, with CR LF line endings), a binary file and an armored file, and each time the drop answers with the success page and the owner client lists exactly one message, fetches and opens it, acknowledges it, and lists none.
+
 ## Adapters
 
 `adapters/rust.mjs` runs the built `nightside` CLI and `nightside-drop` server, and for check 5 `armor-tool`, an example binary of nightside-armor (`crates/nightside-armor/examples/armor-tool.rs`), until the CLI reads and writes armor itself. `adapters/js.mjs` imports the built `packages/js/dist` and `packages/drop/dist` by path and runs `packages/drop/dist/serve.js` as the drop.
@@ -56,7 +58,7 @@ Every `.mjs` file in `adapters/` is a binding. It exports `create(root)`, which 
 | `seal(owner, message, suite)` | 3 | Seal `{ text, from, files: [{ name, bytes }] }` to `owner.descriptor`; resolve the envelope |
 | `makeOwner(address)` | 3, 4 | Optional: fresh owner keys and a descriptor with an http carrier at `address`; resolve `{ descriptor, descriptorPath, fingerprint, signing, keys }` |
 | `dropStarts(path)` | 1 | Start a drop with the descriptor; throw if it refuses |
-| `startDrop(path, { port, room, dir })` | 1, 4 | Start a drop listening on 127.0.0.1; resolve `{ port, stop }` |
+| `startDrop(path, { port, room, dir, noScript })` | 1, 4, 6 | Start a drop listening on 127.0.0.1, with the no-script paths when `noScript`; resolve `{ port, stop }` |
 | `dropVia`, `dropNoRoom` | 1 | Optional reason strings when the drop cannot take a request through a named carrier, or cannot be started with no room |
 | `armor` | 5 | `{ encode(envelope), decode(path, compactCap), readFile(path, compactCap) }`: resolve the block or the envelope as bytes, or throw with `armorClass` (`invalid`, `too-large`, `not-an-envelope`) |
 | `client.session(owner, address)` | 4 | Resolve `{ descriptor?, send, list, fetchOpen, ack }` for that drop; `client.steps` notes steps the binding merges |
@@ -72,6 +74,6 @@ To add a binding (Swift, Python), add `adapters/NAME.mjs` with the members it ca
 - **Encoding vectors in JS.** `@starside-io/nightside` has no decode-only call; `readDescriptor` verifies signatures, which the encoding vectors' placeholder signatures cannot pass.
 - **Envelope id from the CLI.** `nightside open` does not print the envelope id, so only the JS binding's id is compared with the sealed vectors.
 - **HTTP vectors beyond messages and descriptors.** The `examples`, `envelopes` and `owner_requests` lists are checked for existence only; the crate and package tests (`crates/nightside-carriers`, `packages/drop`) cover them. Owner requests need the drop's clock set to the vector's `now`, which only `nightside-drop` offers (`--insecure-test-clock`), and reproducing a client's token needs signing randomness no client takes.
-- **Some message vectors.** `drop-offers-secret` vectors (a drop refuses to start with it), `via` vectors on the JS drop (`serve.js` passes no carrier address) and the `full` vector on the JS drop (`serve.js` has no quota option).
+- **Some message vectors.** `drop-offers-secret` vectors (a drop refuses to start with it), `via` vectors on the JS drop (`serve.js` passes no carrier address) and the `full` vector on the JS drop (`serve.js` has no quota option). The same holds for the no-script vectors built from them. `Onion-Location` and the form bundle are options the vectors do not turn on; the crate and package tests cover them.
 - **Key generation and descriptor building in JS.** `@starside-io/nightside` has neither, so the Rust binding makes every owner for checks 3 and 4. The CLI also merges steps: `send` fetches and verifies the descriptor, and `inbox --out-dir` fetches and opens in one command.
 - Browsers, other operating systems, release builds and the archive suites.

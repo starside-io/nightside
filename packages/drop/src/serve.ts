@@ -2,10 +2,13 @@
 // A drop on node:http, for tests and local use:
 //
 //   node dist/serve.js --descriptor FILE --store DIR [--listen HOST:PORT]
+//     [--no-script [--onion-location ADDR]] [--form-script FILE --form-wasm FILE]
 //
 // Listens on 127.0.0.1:8787 by default (port 0 picks a free one). Prints one
 // line once it listens, with the address it listens on, and nothing per
-// request (H14). Runs fileStore's sweep at start and every hour. TLS is not
+// request (H14). --no-script, --onion-location and --form-script with
+// --form-wasm are createDrop's noScript, onionLocation and formBundle; the
+// body cap of each path (A(C) + 4,096 on /paste and /file) is the handler's. Runs fileStore's sweep at start and every hour. TLS is not
 // here: put it in front, or use the onion carrier.
 //
 // An answer to a request whose body was not read to its end (413 before the
@@ -92,7 +95,8 @@ function linger(request: IncomingMessage, socket: LingerSocket, announced?: bigi
 
 function usage(problem: string): never {
   process.stderr.write(
-    `serve: ${problem}\nusage: node serve.js --descriptor FILE --store DIR [--listen HOST:PORT]\n`,
+    `serve: ${problem}\nusage: node serve.js --descriptor FILE --store DIR [--listen HOST:PORT]\n` +
+      "  [--no-script [--onion-location ADDR]] [--form-script FILE --form-wasm FILE]\n",
   );
   process.exitCode = 2;
   throw new Error(problem);
@@ -103,10 +107,18 @@ function options(argv: string[]): {
   store: string;
   host: string;
   port: number;
+  noScript: boolean;
+  onionLocation: string | undefined;
+  formScript: string | undefined;
+  formWasm: string | undefined;
 } {
   let descriptor: string | undefined;
   let store: string | undefined;
   let listen = "127.0.0.1:8787";
+  let noScript = false;
+  let onionLocation: string | undefined;
+  let formScript: string | undefined;
+  let formWasm: string | undefined;
   for (let i = 0; i < argv.length; i++) {
     const value = argv[i + 1];
     switch (argv[i]) {
@@ -122,6 +134,21 @@ function options(argv: string[]): {
         listen = value ?? "";
         i++;
         break;
+      case "--no-script":
+        noScript = true;
+        break;
+      case "--onion-location":
+        onionLocation = value;
+        i++;
+        break;
+      case "--form-script":
+        formScript = value;
+        i++;
+        break;
+      case "--form-wasm":
+        formWasm = value;
+        i++;
+        break;
       default:
         usage(`unknown argument ${argv[i]}`);
     }
@@ -129,19 +156,38 @@ function options(argv: string[]): {
   if (descriptor === undefined || store === undefined) {
     usage("--descriptor and --store are required");
   }
+  if (onionLocation !== undefined && !noScript) {
+    usage("--onion-location needs --no-script");
+  }
+  if ((formScript === undefined) !== (formWasm === undefined)) {
+    usage("--form-script and --form-wasm go together");
+  }
   const at = listen.lastIndexOf(":");
   const host = listen.slice(0, at).replace(/^\[(.*)\]$/, "$1");
   const port = Number(listen.slice(at + 1));
   if (at <= 0 || !Number.isInteger(port) || port < 0 || port > 65_535) {
     usage("--listen is HOST:PORT");
   }
-  return { descriptor, store, host, port };
+  return { descriptor, store, host, port, noScript, onionLocation, formScript, formWasm };
 }
 
 async function main(): Promise<void> {
   const args = options(process.argv.slice(2));
   const store = fileStore(args.store);
-  const drop = await createDrop({ descriptor: await readFile(args.descriptor), store });
+  const drop = await createDrop({
+    descriptor: await readFile(args.descriptor),
+    store,
+    noScript: args.noScript,
+    ...(args.onionLocation === undefined ? {} : { onionLocation: args.onionLocation }),
+    ...(args.formScript === undefined || args.formWasm === undefined
+      ? {}
+      : {
+          formBundle: {
+            script: await readFile(args.formScript),
+            wasm: await readFile(args.formWasm),
+          },
+        }),
+  });
   const sweep = () => {
     store.sweep(Math.floor(Date.now() / 1000)).catch(() => {});
   };

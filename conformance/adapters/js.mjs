@@ -148,7 +148,7 @@ export function create(root) {
       });
     },
 
-    async startDrop(descriptorPath, { port = 0, room = true, dir }) {
+    async startDrop(descriptorPath, { port = 0, room = true, dir, noScript = false }) {
       if (!room) {
         throw new Error("serve.js has no quota option");
       }
@@ -160,6 +160,7 @@ export function create(root) {
         join(dir, "store"),
         "--listen",
         `127.0.0.1:${port}`,
+        ...(noScript ? ["--no-script"] : []),
       ]);
     },
     dropNoRoom: "serve.js has no quota option, so a full store cannot be set up over HTTP",

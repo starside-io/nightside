@@ -233,6 +233,21 @@ impl DropHandler {
             .map_err(|e| thrown(&e))
     }
 
+    /// Turns on the no-script paths, `Onion-Location` (an onion address of
+    /// the descriptor) and the form bundle (script and module, both or
+    /// neither); throws `address-refused` or `descriptor-invalid`.
+    pub fn configure(
+        &mut self,
+        no_script: bool,
+        onion: Option<alloc::string::String>,
+        script: Option<alloc::vec::Vec<u8>>,
+        wasm: Option<alloc::vec::Vec<u8>>,
+    ) -> Result<(), JsValue> {
+        self.inner
+            .configure(no_script, onion.as_deref(), script.zip(wasm))
+            .map_err(|e| thrown(&e))
+    }
+
     /// The most body bytes this request may carry, as a number (exact up
     /// to 2^53).
     pub fn body_limit(

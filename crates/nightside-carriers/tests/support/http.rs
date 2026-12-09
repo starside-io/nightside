@@ -28,6 +28,9 @@ use nightside_core::{
     generate_key_pair, generate_owner_keys,
 };
 
+#[path = "noscript.rs"]
+pub mod noscript;
+
 // ---- small helpers ----
 
 /// Lowercase hex.
@@ -1513,7 +1516,9 @@ pub fn index_json() -> String {
         )
         .unwrap();
     }
-    out.push_str("  ]\n}\n");
+    out.push_str("  ],\n");
+    out.push_str(&noscript::index_lists());
+    out.push_str("}\n");
     out
 }
 
@@ -1541,6 +1546,7 @@ pub fn all_files() -> Vec<(String, Vec<u8>)> {
             request_json(d, &built, &owner).into_bytes(),
         ));
     }
+    files.extend(noscript::files());
     files.push(("index.json".into(), index_json().into_bytes()));
     files.sort();
     files

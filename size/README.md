@@ -33,7 +33,7 @@ Measured at 0.1.0 with Rust 1.94, after the size work of phase 8 (wasm-opt `-Oz 
 | `@starside-io/nightside-form/nightside-form` | 24211 | 8481 | 11264 |
 | `nightside-wasm/sender` | 653685 | 197978 | 203776 |
 | `nightside-wasm/owner` | 901257 | 267484 | 275456 |
-| `nightside-wasm/drop` | 347305 | 109929 | 115712 |
+| `nightside-wasm/drop` | 367511 | 119844 | 122880 |
 | `nightside-wasm/form` | 653685 | 197978 | 203776 |
 
 Measured on 2026-12-09 with Rust 1.94, when the armor entry point was added, and its budget (bytes; the JavaScript is not minified; it includes the glue of both the sender and the owner build):
@@ -41,6 +41,8 @@ Measured on 2026-12-09 with Rust 1.94, when the armor entry point was added, and
 | id | raw | gzip | budget |
 |---|---:|---:|---:|
 | `@starside-io/nightside/armor` | 52457 | 10814 | 13312 |
+
+On 2026-12-09 the `nightside-wasm/drop` budget was reset from 115,712 to 122,880 bytes for the 0.2 no-script paths (its row above is that day's measurement): the module grew from 351,992 raw and 112,333 gzip to 367,511 raw and 119,844 gzip, made of the HTML page text, the `multipart/form-data` parser, the handler's no-script and HTML page parts, the fingerprint and base32 code the page needs, and the `configure` binding.
 
 Most of each WebAssembly build is post-quantum code: ML-DSA-87 verification (descriptor signatures), ML-KEM encapsulation and SHA-3. The HPKE provider (hpke-rs-libcrux) also links P-256, AES-GCM and ML-KEM-512, which the launch suites never use: it selects algorithms at run time and its dependencies enable them unconditionally, so no Cargo feature removes them.
 

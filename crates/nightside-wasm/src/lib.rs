@@ -194,7 +194,13 @@
 //! ## Drop handler
 //!
 //! `new DropHandler(descriptor, retry_after)` refuses a descriptor a drop
-//! must not start with. `body_limit(method, target, via)` is the most body
+//! must not start with. `configure(no_script, onion, script, wasm)` turns
+//! on the no-script paths, `Onion-Location` and the form bundle
+//! (spec/carriers/http.md H17 to H21, onion.md O7); it throws
+//! `address-refused` or `descriptor-invalid` for what a drop must not start
+//! with. The
+//! multipart parsing, the unwrap and the pages run here, so a host passes
+//! the raw body and `Content-Type` values as for any other request. `body_limit(method, target, via)` is the most body
 //! bytes a request may carry (read at most one more). `start(request)`
 //! and `resume(reply)` return a step; see [`handler`] for why the waiting
 //! state stays inside the module under a handle. `abort(handle)` forgets

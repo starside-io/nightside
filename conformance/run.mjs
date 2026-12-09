@@ -54,6 +54,7 @@ const CHECKS = {
   cross: "3 cross seal",
   carrier: "4 cross carrier",
   armor: "5 armor",
+  noscript: "6 no-script",
 };
 const results = [];
 
@@ -622,6 +623,303 @@ async function checkArmor(adapters, v) {
   }
 }
 
+// ---------------------------------------------------------------- check 6
+
+/** Header fields of the HTTP shell, which differ between servers and are not compared. */
+const TRANSPORT = new Set(["date", "content-length", "connection", "keep-alive", "transfer-encoding"]);
+
+/**
+ * One request over loopback with exact header fields. Resolves the status,
+ * the header fields in order and as written (without the TRANSPORT ones),
+ * and the body.
+ */
+function exchange(port, method, path, headers, body) {
+  return new Promise((done, fail) => {
+    const fields = { ...headers };
+    if (body !== null) {
+      fields["Content-Length"] = body.length;
+    }
+    const req = request(
+      { host: "127.0.0.1", port, method, path, headers: fields, agent: false },
+      (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => {
+          const raw = [];
+          for (let i = 0; i < res.rawHeaders.length; i += 2) {
+            if (!TRANSPORT.has(res.rawHeaders[i].toLowerCase())) {
+              raw.push([res.rawHeaders[i], res.rawHeaders[i + 1]]);
+            }
+          }
+          done({ status: res.statusCode, headers: raw, body: new Uint8Array(Buffer.concat(chunks)) });
+        });
+        res.on("error", fail);
+      },
+    );
+    req.on("error", fail);
+    req.end(body ?? undefined);
+  });
+}
+
+/** spec/armor.md, A2, of any bytes, with the line ending `eol`. */
+function armorText(bytes, eol) {
+  const lines = Buffer.from(bytes).toString("base64").match(/.{1,64}/g) ?? [];
+  return utf8(
+    `-----BEGIN NIGHTSIDE MESSAGE-----${eol}${lines.map((l) => l + eol).join("")}-----END NIGHTSIDE MESSAGE-----${eol}`,
+  );
+}
+
+const BOUNDARY = "nightsideexample7d3f";
+const FORM_TYPE = `multipart/form-data; boundary=${BOUNDARY}`;
+
+/** One form part around `content`, as test-vectors/README.md, "No-script paths", frames it. */
+function onePart(head, content) {
+  return new Uint8Array(
+    Buffer.concat([
+      Buffer.from(`--${BOUNDARY}\r\n${head}\r\n\r\n`),
+      Buffer.from(content),
+      Buffer.from(`\r\n--${BOUNDARY}--\r\n`),
+    ]),
+  );
+}
+
+/** The body of a vector built by the form rule (test-vectors/README.md). */
+function formBody(form, envelope) {
+  if (form === "paste") {
+    return onePart('Content-Disposition: form-data; name="armor"', armorText(envelope, "\r\n"));
+  }
+  if (form === "file-binary") {
+    return onePart(
+      'Content-Disposition: form-data; name="file"; filename="message.nightside"\r\nContent-Type: application/octet-stream',
+      envelope,
+    );
+  }
+  return onePart(
+    'Content-Disposition: form-data; name="file"; filename="message.txt"\r\nContent-Type: text/plain',
+    armorText(envelope, "\n"),
+  );
+}
+
+const sameFields = (what, got, want) => {
+  const show = (h) => h.map(([n, v]) => `${n}: ${v}`).join(" | ");
+  if (show(got) !== show(want)) {
+    throw new Error(`${what}: got [${show(got)}], expected [${show(want)}]`);
+  }
+};
+
+/**
+ * Check 6. Every noscript_requests vector against every drop over loopback
+ * HTTP, with the exact status, body and page header fields; the drops must
+ * give each other byte-identical answers; then an envelope sealed by each
+ * binding, pasted (its own armor) and uploaded (binary and armored) to each
+ * drop, is listed, fetched, opened and acknowledged by each owner client.
+ */
+async function checkNoScript(adapters, v, maker) {
+  section(CHECKS.noscript);
+  const drops = adapters.filter((a) => typeof a.startDrop === "function");
+  const answers = new Map();
+  for (const a of drops) {
+    const mine = new Map();
+    answers.set(a.name, mine);
+    const groups = new Map();
+    for (const r of v.noscript.requests) {
+      const label = `no-script ${r.name}`;
+      if (r.via !== null && typeof a.dropVia === "string") {
+        record("noscript", [a.name], label, "na", a.dropVia);
+      } else if (!r.room && typeof a.dropNoRoom === "string") {
+        record("noscript", [a.name], label, "na", a.dropNoRoom);
+      } else {
+        const key = `${r.descriptorPath} ${r.room} ${r.no_script}`;
+        groups.set(key, [...(groups.get(key) ?? []), r]);
+      }
+    }
+    for (const list of groups.values()) {
+      const first = list[0];
+      let server;
+      try {
+        server = await a.startDrop(first.descriptorPath, {
+          room: first.room,
+          dir: makeTemp("noscript"),
+          noScript: first.no_script,
+        });
+      } catch (e) {
+        for (const r of list) {
+          record("noscript", [a.name], `no-script ${r.name}`, "fail", `drop: ${oneLine(e)}`);
+        }
+        continue;
+      }
+      try {
+        for (const r of list) {
+          await attempt("noscript", [a.name], `no-script ${r.name}`, async () => {
+            const headers = {
+              Host: r.via === null ? `127.0.0.1:${server.port}` : new URL(r.via).host,
+            };
+            if (r.content_type !== null) {
+              headers["Content-Type"] = r.content_type;
+            }
+            const body =
+              r.bodyPath === undefined
+                ? null
+                : r.form === null
+                  ? new Uint8Array(readFileSync(r.bodyPath))
+                  : formBody(r.form, new Uint8Array(readFileSync(r.bodyPath)));
+            const want =
+              r.expectedPath === undefined ? new Uint8Array(0) : new Uint8Array(readFileSync(r.expectedPath));
+            const times = r.method === "POST" ? (r.status === 413 ? POSTS : 2) : 1;
+            for (let n = 1; n <= times; n++) {
+              const at = `request ${n} of ${times}`;
+              let got;
+              try {
+                got = await exchange(server.port, r.method, r.target, headers, body);
+              } catch (e) {
+                throw new Error(`${at}: no answer read (${oneLine(e)})`);
+              }
+              if (got.status !== r.status) {
+                throw new Error(`${at}: status ${got.status}, expected ${r.status}`);
+              }
+              sameBytes(`${at}: body`, got.body, want);
+              const allow = got.headers.find(([name]) => name.toLowerCase() === "allow")?.[1] ?? null;
+              if (allow !== r.allow) {
+                throw new Error(`${at}: Allow ${allow}, expected ${r.allow}`);
+              }
+              if (r.answer === "page" || (r.method === "HEAD" && r.status === 200)) {
+                const fields = [...v.noscript.headers];
+                if (r.status === 429 || r.status === 503) {
+                  fields.push(["Retry-After", "3600"]);
+                }
+                sameFields(`${at}: header fields`, got.headers, fields);
+              }
+              mine.set(r.name, got);
+            }
+          });
+        }
+      } finally {
+        await server.stop();
+      }
+    }
+  }
+  if (drops.length > 1) {
+    const names = drops.map((a) => a.name);
+    for (const r of v.noscript.requests) {
+      const got = names.map((n) => answers.get(n).get(r.name));
+      if (got.some((g) => g === undefined)) {
+        continue;
+      }
+      await attempt("noscript", names, `same answer, no-script ${r.name}`, () => {
+        const [a, ...rest] = got;
+        for (const b of rest) {
+          if (a.status !== b.status) {
+            throw new Error(`status ${a.status} and ${b.status}`);
+          }
+          sameFields("header fields", b.headers, a.headers);
+          sameBytes("body", b.body, a.body);
+        }
+      });
+    }
+  }
+
+  // Sealed by each binding, handed over by paste and by file, read by each owner.
+  const message = MESSAGES[1];
+  const sent = new Uint8Array(
+    readFileSync(v.noscript.pages.find((p) => p.name === "sent")?.path ?? ""),
+  );
+  const sealers = adapters.filter((a) => typeof a.seal === "function" && typeof a.armor === "object");
+  const owners = adapters.filter((a) => a.client !== undefined);
+  for (const host of drops) {
+    let server;
+    let owner;
+    let address;
+    for (let tries = 0; tries < 2 && server === undefined; tries++) {
+      const port = await freePort();
+      address = `https://127.0.0.1:${port}/v1`;
+      owner = await maker.makeOwner(address);
+      try {
+        server = await host.startDrop(owner.descriptorPath, {
+          port,
+          dir: makeTemp("noscript-cross"),
+          noScript: true,
+        });
+      } catch (e) {
+        if (tries === 1) {
+          record("noscript", [host.name], "drop starts with --no-script", "fail", oneLine(e));
+        }
+      }
+    }
+    if (server === undefined) {
+      continue;
+    }
+    try {
+      for (const sealer of sealers) {
+        let envelope;
+        let block;
+        try {
+          envelope = await sealer.seal(owner, message, "xwing");
+          block = await sealer.armor.encode(envelope);
+        } catch (e) {
+          record("noscript", [sealer.name, host.name], "seal and armor", "fail", oneLine(e));
+          continue;
+        }
+        const crlf = utf8(Buffer.from(block).toString("utf8").replaceAll("\n", "\r\n"));
+        const ways = [
+          ["paste", "/v1/paste", onePart('Content-Disposition: form-data; name="armor"', crlf)],
+          [
+            "binary file",
+            "/v1/file",
+            onePart(
+              'Content-Disposition: form-data; name="file"; filename="message.nightside"\r\nContent-Type: application/octet-stream',
+              envelope,
+            ),
+          ],
+          [
+            "armored file",
+            "/v1/file",
+            onePart('Content-Disposition: form-data; name="file"; filename="message.txt"', block),
+          ],
+        ];
+        for (const client of owners) {
+          for (const [way, path, body] of ways) {
+            const who = [sealer.name, host.name, client.name];
+            await attempt(
+              "noscript",
+              who,
+              `sealed by ${sealer.name}, ${way} to ${host.name}, read by ${client.name}`,
+              async () => {
+                const got = await exchange(
+                  server.port,
+                  "POST",
+                  path,
+                  { Host: `127.0.0.1:${server.port}`, "Content-Type": FORM_TYPE },
+                  body,
+                );
+                if (got.status !== 200) {
+                  throw new Error(`status ${got.status}`);
+                }
+                sameBytes("success page", got.body, sent);
+                const session = await client.client.session(owner, address);
+                if (typeof session.descriptor === "function") {
+                  await session.descriptor();
+                }
+                const ids = await session.list();
+                if (ids.length !== 1) {
+                  throw new Error(`inbox lists ${ids.length} messages, expected 1`);
+                }
+                checkOpened(await session.fetchOpen(ids[0]), expectedFromMessage(message));
+                await session.ack(ids[0]);
+                const left = await session.list();
+                if (left.length !== 0) {
+                  throw new Error(`${left.length} still listed after ack`);
+                }
+              },
+            );
+          }
+        }
+      }
+    } finally {
+      await server.stop();
+    }
+  }
+}
+
 // ---------------------------------------------------------------- summary
 
 function summary(adapters) {
@@ -759,6 +1057,9 @@ async function main() {
     );
   }
   await checkArmor(ready, v);
+  if (maker !== undefined) {
+    await checkNoScript(ready, v, maker);
+  }
   const failed = summary(adapters);
   process.stdout.write(`\n  ${((Date.now() - started) / 1000).toFixed(1)} s\n`);
   return failed;

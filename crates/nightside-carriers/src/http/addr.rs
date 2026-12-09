@@ -27,6 +27,21 @@ pub const INBOX_PATH: &str = "/inbox";
 /// `POST {addr}/inbox/ack` (H10).
 pub const ACK_PATH: &str = "/inbox/ack";
 
+/// `GET {addr}/paste` and `POST {addr}/paste` (H18, H20), when the drop
+/// offers the no-script paths.
+pub const PASTE_PATH: &str = "/paste";
+
+/// `POST {addr}/file` (H18), when the drop offers the no-script paths.
+pub const FILE_PATH: &str = "/file";
+
+/// `GET {addr}/nightside-form.js` (H21), when the drop serves the form
+/// bundle.
+pub const FORM_SCRIPT_PATH: &str = "/nightside-form.js";
+
+/// `GET {addr}/nightside-form.wasm` (H21), when the drop serves the form
+/// bundle.
+pub const FORM_WASM_PATH: &str = "/nightside-form.wasm";
+
 /// The longest request target a drop takes, in bytes (H15). Over it, 414
 /// with no body.
 pub const REQUEST_TARGET_MAX_LEN: usize = 512;
@@ -165,6 +180,16 @@ pub enum Route<'a> {
     Message(&'a str),
     /// `{addr}/inbox/ack` (H10).
     Ack,
+    /// `{addr}/paste` (H18, H20). A path the drop knows only when it
+    /// offers the no-script paths; the handler answers 404 otherwise.
+    Paste,
+    /// `{addr}/file` (H18), as [`Route::Paste`].
+    File,
+    /// `{addr}/nightside-form.js` (H21). Known only when the drop serves
+    /// the form bundle; the handler answers 404 otherwise.
+    FormScript,
+    /// `{addr}/nightside-form.wasm` (H21), as [`Route::FormScript`].
+    FormWasm,
 }
 
 /// Splits a request target (origin form) into its path and its query.
@@ -182,6 +207,10 @@ fn endpoint(rest: &str) -> Option<Route<'_>> {
         MESSAGES_PATH => Some(Route::Messages),
         INBOX_PATH => Some(Route::Inbox),
         ACK_PATH => Some(Route::Ack),
+        PASTE_PATH => Some(Route::Paste),
+        FILE_PATH => Some(Route::File),
+        FORM_SCRIPT_PATH => Some(Route::FormScript),
+        FORM_WASM_PATH => Some(Route::FormWasm),
         _ => {
             let id = rest.strip_prefix(MESSAGES_PATH)?.strip_prefix('/')?;
             (!id.is_empty() && !id.contains('/')).then_some(Route::Message(id))
@@ -296,6 +325,16 @@ mod tests {
         assert_eq!(route(&paths, "/messages"), Some((Route::Messages, Some(1))));
         assert_eq!(route(&paths, "/v1/x/inbox"), Some((Route::Inbox, Some(2))));
         assert_eq!(route(&paths, "/v1/inbox/ack"), Some((Route::Ack, Some(0))));
+        assert_eq!(route(&paths, "/v1/paste"), Some((Route::Paste, Some(0))));
+        assert_eq!(route(&paths, "/file"), Some((Route::File, Some(1))));
+        assert_eq!(
+            route(&paths, "/v1/nightside-form.js"),
+            Some((Route::FormScript, Some(0)))
+        );
+        assert_eq!(
+            route(&paths, "/v1/x/nightside-form.wasm"),
+            Some((Route::FormWasm, Some(2)))
+        );
         assert_eq!(
             route(&paths, "/v1/messages/abc"),
             Some((Route::Message("abc"), Some(0)))

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Send a sealed message</title>
+<h1>Send a sealed message</h1>
+<p>This page needs no JavaScript. Seal your message on your own computer with the nightside command line tool, then paste the block or upload the file here. This drop only ever receives the sealed message, which it cannot read.</p>
+<p>Owner fingerprint: <code>rr6gbckj44s6mx7eo5bwzfzaeykj4q43q2xi5fsqnzlib3wadfhq</code>. Check it against one you got from a source you trust, not from this page.</p>
+<ol>
+<li>Get the nightside CLI and check it against its release.</li>
+<li><a href="/.well-known/nightside" download="nightside-descriptor.cbor">Download the signed descriptor</a>.</li>
+<li>Seal: <code>nightside seal --to nightside-descriptor.cbor --fingerprint rr6gbckj44s6mx7eo5bwzfzaeykj4q43q2xi5fsqnzlib3wadfhq --message note.txt --armor --out message.txt</code></li>
+<li>Paste the contents of message.txt below, or upload it.</li>
+</ol>
+<p>Profiles this drop takes, for <code>--profile</code>: <code>tip</code>, <code>contact</code>, <code>file</code>. Message types, for <code>--type</code>: <code>contact/v1</code>, <code>file/v1</code>, <code>tip/v1</code>. Give both when the descriptor offers more than one.</p>
+<p>If you run Tor, you can send with <code>nightside send --tor-proxy</code> to the onion address the descriptor lists instead.</p>
+<form method="post" action="/v1/paste" enctype="multipart/form-data">
+<textarea name="armor" rows="20" cols="70" autocomplete="off" spellcheck="false"></textarea>
+<button>Send the pasted block</button>
+</form>
+<form method="post" action="/v1/file" enctype="multipart/form-data">
+<input type="file" name="file">
+<button>Send the file</button>
+</form>

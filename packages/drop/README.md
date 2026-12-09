@@ -23,7 +23,7 @@ npm install @starside-io/nightside-drop
 
 ## createDrop
 
-`createDrop({ descriptor, store, now?, retryAfter?, wasm? })` resolves to `{ fetch(request, info?), handle(raw), broken }`.
+`createDrop({ descriptor, store, now?, retryAfter?, wasm?, noScript?, onionLocation?, formBundle? })` resolves to `{ fetch(request, info?), handle(raw), broken }`.
 
 - It rejects when a drop must not start with the descriptor (H5, H11): a signature that does not verify, a profile a 0.1 drop does not take (`secret`, `report`, `hook`, `agent`), a carrier address that breaks H2, or no `http` or `onion` address. The drop never signs anything and holds no private key.
 - `now` is the drop's clock in Unix seconds (default `Date.now()`); `retryAfter` is the `Retry-After` of a 503 `full` (default 3,600). `wasm` is the drop module for hosts that cannot fetch `dist/wasm/drop/nightside_wasm_bg.wasm` next to `dist/index.js` (on Cloudflare Workers, import the `.wasm` file and pass the module).
@@ -34,6 +34,19 @@ npm install @starside-io/nightside-drop
 - Not here: rate limiting (429 `busy` is the host's job, before the handler), TLS (`Strict-Transport-Security` included), and the random listing delay of H14.
 
 **Traps.** The release build aborts on a Rust panic, which traps the WebAssembly instance. After a trap nothing in that instance's memory is trusted: every drop of the process answers 500 to every request, `drop.broken` is `true`, and `createDrop` rejects. Replace the process or isolate. There is no re-instantiation: the wasm-bindgen glue holds one instance per module.
+
+## No-script paths (from 0.2)
+
+Off by default. With `noScript: true` the drop offers the three paths of spec/carriers/http.md H17 to H20, together:
+
+- `GET {addr}/paste` (and `HEAD`): the no-script page. A textarea for an armor block, a file input for a `.nightside` file, the owner fingerprint, a link that downloads the signed descriptor, and the CLI steps. The same bytes for every visitor; no script, no style, nothing loaded.
+- `POST {addr}/paste` and `POST {addr}/file`: `multipart/form-data` with exactly one part, `armor` or `file`. The drop unwraps the block or the file (binary or armored) and then makes exactly the checks of `POST {addr}/messages`, storing exactly the same bytes. The part's file name and `Content-Type` are never read, stored or logged.
+- Every answer is a small HTML page with the H4 status: 200 and the same page for every commit (a repeat included), or the page of the error code. The pages carry `Content-Security-Policy: default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin` and `Cache-Control: no-store`, and never a cookie. Another method on these paths gets 405 in CBOR.
+
+The form parsing, the unwrap, the checks and the pages all run in the WebAssembly handler, from `nightside-carriers`, the code of the Rust `nightside-drop` too: `fetch` and `handle` pass the raw body and the `Content-Type` values, never `Request.formData()`. Both drops answer the vectors of `test-vectors/v1/http/noscript/` byte for byte. The body is read up to `A(C) + 4,096` bytes on these two paths (365,572 for a compact cap of 262,144), and a larger `Content-Length` gets the 413 page without the body being read.
+
+- `onionLocation` (with `noScript`): an onion address of the descriptor. The pages of a request that came `via` a clearnet `http` address carry `Onion-Location` with that address and the same endpoint path (spec/carriers/onion.md, O7); never through an onion address, never when `via` is unknown, never on CBOR answers. `createDrop` rejects an address that is not an `onion` carrier address of the descriptor (`code` `address-refused`).
+- `formBundle: { script, wasm }`: serves `nightside-form.js` and `nightside-form.wasm` of `@starside-io/nightside-form` at `{addr}/nightside-form.js` (`text/javascript; charset=utf-8`) and `{addr}/nightside-form.wasm` (`application/wasm`), with `Cache-Control: public, max-age=300` (H21). `createDrop` rejects (`code` `descriptor-invalid`) unless the descriptor's `form` is SHA-256 of `script`. Off: both paths are 404.
 
 ## The Store interface
 
@@ -75,9 +88,10 @@ What it cannot guarantee:
 
 ```
 node dist/serve.js --descriptor FILE --store DIR [--listen HOST:PORT]
+  [--no-script [--onion-location ADDR]] [--form-script FILE --form-wasm FILE]
 ```
 
-A drop on `node:http` over `fileStore(DIR)`, for tests and local use. It listens on `127.0.0.1:8787` by default (port `0` picks a free one) and prints one line once it listens, with the address it listens on, and nothing per request. It keeps each `Authorization` and `Content-Type` field apart and passes the request target exactly as received. A request whose body it does not read to the end gets `Connection: close`; serve.js then reads and drops what the client still sends, for at most 2 seconds and 1 MiB (never more than the announced `Content-Length`), before it closes, so a client still uploading reads the answer rather than a reset (RFC 9112, section 9.6). There is no TLS: put a TLS front end before it, or serve it as an onion service, whose addresses may be plain `http` (H15).
+A drop on `node:http` over `fileStore(DIR)`, for tests and local use. It listens on `127.0.0.1:8787` by default (port `0` picks a free one) and prints one line once it listens, with the address it listens on, and nothing per request. It keeps each `Authorization` and `Content-Type` field apart and passes the request target exactly as received. A request whose body it does not read to the end gets `Connection: close`; serve.js then reads and drops what the client still sends, for at most 2 seconds and 1 MiB (never more than the announced `Content-Length`), before it closes, so a client still uploading reads the answer rather than a reset (RFC 9112, section 9.6). `--no-script`, `--onion-location` and `--form-script` with `--form-wasm` are the options of the same names above; serve.js passes no carrier address, so it never sends `Onion-Location`. There is no TLS: put a TLS front end before it, or serve it as an onion service, whose addresses may be plain `http` (H15).
 
 ## Cloudflare KV and R2
 

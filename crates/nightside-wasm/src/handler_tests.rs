@@ -378,3 +378,54 @@ fn a_failed_store_answers_500_and_abort_forgets() {
     assert_eq!(h.pending(), 0);
     assert_eq!(h.start(&[1, 2]), Err(Error::Layout));
 }
+
+/// The no-script paths through the layouts: the raw multipart body and
+/// `Content-Type` go in, the vector's page comes out, and the options
+/// refuse what the handler refuses.
+#[test]
+fn no_script_paths() {
+    let mut h = Handler::new(&read("http/descriptors/drop.cbor"), None).unwrap();
+    let mut store = MemoryStore::new();
+    let now = 1_796_637_642;
+    // Off by default.
+    let (status, _) = drive(&mut h, &Req::get("/v1/paste", now), &mut store);
+    assert_eq!(status, 404);
+    h.configure(true, None, None).unwrap();
+    let (status, body) = drive(&mut h, &Req::get("/v1/paste", now), &mut store);
+    assert_eq!(
+        (status, body),
+        (200, read("http/noscript/pages/paste.html"))
+    );
+    for (target, file) in [
+        ("/v1/paste", "paste-h18-example"),
+        ("/v1/file", "file-h18-example"),
+    ] {
+        let body = read(&format!("http/noscript/requests/{file}.bin"));
+        let req = Req {
+            method: "POST",
+            target,
+            authorization: Vec::new(),
+            content_type: Some("multipart/form-data; boundary=nightsideexample7d3f"),
+            body: &body,
+            now,
+        };
+        let (status, page) = drive(&mut h, &req, &mut store);
+        assert_eq!((status, page), (200, read("http/noscript/pages/sent.html")));
+    }
+    assert_eq!(h.body_limit("POST", "/v1/paste", None), 365_572);
+    // The options.
+    assert_eq!(
+        h.configure(true, Some("https://drop.example.com/v1"), None)
+            .unwrap_err()
+            .code(),
+        Code::AddressRefused
+    );
+    h.configure(true, Some("http://exampleabcxyz.onion/v1"), None)
+        .unwrap();
+    assert_eq!(
+        h.configure(true, None, Some((b"script".to_vec(), b"wasm".to_vec())))
+            .unwrap_err()
+            .code(),
+        Code::DescriptorInvalid
+    );
+}

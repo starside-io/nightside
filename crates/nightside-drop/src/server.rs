@@ -38,8 +38,7 @@ use std::time::{Duration, Instant};
 
 use nightside_carriers::http::addr::split_target;
 use nightside_carriers::http::{
-    ErrorCode, HttpDrop, MEDIA_TYPE, Request, Response, Route, decode_error, encode_error, origin,
-    route,
+    ErrorCode, HttpDrop, MEDIA_TYPE, Request, Response, Route, encode_error, origin, route,
 };
 use nightside_core::owner_request::addr_path;
 
@@ -60,6 +59,10 @@ pub const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The time a whole request (head and body) may take to arrive.
 pub const REQUEST_DEADLINE: Duration = Duration::from_secs(60);
+
+/// Once the server stops accepting, how long requests in flight have to
+/// finish before [`serve`] returns anyway.
+pub const DRAIN: Duration = Duration::from_secs(5);
 
 /// The longest chunk size line or trailer field of a chunked body.
 const CHUNK_LINE_MAX: usize = 1_024;
@@ -110,6 +113,9 @@ impl Context {
             Some((Route::Message(_), _)) => "message",
             Some((Route::Inbox, _)) => "inbox",
             Some((Route::Ack, _)) => "ack",
+            Some((Route::Paste, _)) => "paste",
+            Some((Route::File, _)) => "file",
+            Some((Route::FormScript | Route::FormWasm, _)) => "form",
             None => "unknown",
         }
     }
@@ -178,8 +184,9 @@ impl Drop for Slot {
 
 /// Accepts connections on `listener` and serves each on its own thread
 /// until `stop` is set (and one more connection arrives to wake the
-/// loop). An accept error is not fatal: the loop waits briefly and goes
-/// on, so running out of file descriptors does not stop the drop.
+/// loop), then waits up to [`DRAIN`] for the connections in flight. An
+/// accept error is not fatal: the loop waits briefly and goes on, so
+/// running out of file descriptors does not stop the drop.
 pub fn serve(listener: &TcpListener, context: &Arc<Context>, stop: &AtomicBool) {
     let slots = Arc::new(Slots {
         count: Mutex::new(0),
@@ -209,6 +216,22 @@ pub fn serve(listener: &TcpListener, context: &Arc<Context>, stop: &AtomicBool) 
         // If no thread can be started, the stream and the slot are
         // dropped with the closure: the connection is closed unanswered.
         let _ = spawned;
+    }
+    let deadline = Instant::now() + DRAIN;
+    let mut count = slots
+        .count
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    while *count > 0 {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        count = slots
+            .freed
+            .wait_timeout(count, left)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .0;
     }
 }
 
@@ -321,6 +344,7 @@ fn malformed(now: u64) -> Response {
         status: 400,
         headers,
         body: encode_error(ErrorCode::Malformed),
+        code: Some(ErrorCode::Malformed),
     }
 }
 
@@ -331,6 +355,7 @@ fn bare(now: u64, status: u16) -> Response {
         status,
         headers: base_headers(now),
         body: Vec::new(),
+        code: None,
     }
 }
 
@@ -511,12 +536,12 @@ fn connection(stream: TcpStream, context: &Context) {
     };
     let written = write_response(&mut conn.stream, &response, head_request);
     if let Some(log) = &context.log {
-        let code = if response.status >= 400 {
-            decode_error(&response.body).ok()
-        } else {
-            None
-        };
-        log.request(context.clock.now(), endpoint, response.status, code);
+        log.request(
+            context.clock.now(),
+            endpoint,
+            response.status,
+            response.code,
+        );
     }
     if written.is_ok() {
         linger(&mut conn.stream);

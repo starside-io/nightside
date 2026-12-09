@@ -1,11 +1,12 @@
 # Test vectors
 
-Test vectors for Nightside wire version 1, in four sets:
+Test vectors for Nightside wire version 1, in five sets:
 
 - Encoding vectors (`v1/valid/`, `v1/invalid/`): deterministic CBOR (RFC 8949) for the wire format of `spec/schema.md`. Every implementation must match them byte for byte.
 - Sealed vectors (`v1/sealed/`): whole messages sealed and opened as `spec/sealing.md` defines. Every implementation must open them; see below.
 - Signed vectors (`v1/signed/`): descriptors signed by real owner keys as `spec/schema.md`, "Owner key, signature and fingerprint", defines. Every implementation must verify the valid ones, reject the invalid ones and compute the same fingerprint; see below.
-- HTTP carrier vectors (`v1/http/`): the bodies, owner request signatures and drop checks of `spec/carriers/http.md`. Every client and drop must match them; see below.
+- HTTP carrier vectors (`v1/http/`): the bodies, owner request signatures and drop checks of `spec/carriers/http.md`, and its no-script paths. Every client and drop must match them; see below.
+- Armor vectors (`v1/armor/`): the armor text block and the `.nightside` file form of `spec/armor.md`. Every encoder and decoder must match them; see below.
 
 ## Layout
 
@@ -140,12 +141,15 @@ The inputs and seeds are defined in `crates/nightside-core/tests/support/signed.
 
 ```
 v1/http/
-  index.json              every vector, in five lists (examples, descriptors, envelopes,
-                          owner_requests, messages), each sorted by name
+  index.json              every vector, in eight lists (examples, descriptors, envelopes,
+                          owner_requests, messages, noscript_headers, noscript_pages,
+                          noscript_requests), each sorted by name but noscript_headers
   examples/NAME.cbor      the worked examples of spec/carriers/http.md, byte for byte
   descriptors/NAME.cbor   signed descriptors a drop is configured with
   envelopes/NAME.cbor     envelopes with one defect each, made from sealed/xwing-one-recipient
   requests/NAME.json      one owner request each, as a drop receives it
+  noscript/pages/NAME.html      the HTML pages of the no-script paths, byte for byte
+  noscript/requests/NAME.bin    whole request bodies the form rule below does not build
 ```
 
 - `examples`: the 13 `error` bodies (H4), the H8 inbox and empty inbox, the H10 ack body and the H7 `request-to-sign`. Each must decode strictly as its `object` and encode back to the same bytes.
@@ -153,14 +157,35 @@ v1/http/
 - `owner_requests`: each JSON holds the descriptor it is checked against (`signed/minimal.cbor`), the drop's clock `now`, the `method`, the request `target` as received, the `body` (hex) and every `Authorization` field value. `expect` is `valid` or `RequestAuth`. A valid one also holds its `request_to_sign`, the `replay_hash` the drop keeps for H7 check 9, its `time`, `nonce` and `ml_dsa_87_rnd`, and the owner seeds: with those, both signatures are reproducible. Each invalid one starts from the valid `base` and has exactly one defect, named in its `reason`, covering every check of H7 "Verifying" but the replay cache, which needs drop state.
 - `messages`: one `POST /v1/messages` each, with the `descriptor` and the `body` as paths under `v1/` (most bodies are existing `sealed/` and `sealed/invalid/` files, used by reference), the one `content_type` value (or `null` for none), the carrier address the request came `via` (or `null` when the drop cannot tell), whether the drop has `room`, and the expected `status` and `code`. An accepted one (204) also gives the `profile` and the `ttl` (H11). Every row of the H6 reject table has at least one vector, except the rate limit (429 `busy`), which is the drop's own policy and not a function of the request.
 
+### No-script paths
+
+The three endpoints of H17 to H20 (`GET {addr}/paste`, `POST {addr}/paste`, `POST {addr}/file`), every address path `/v1`.
+
+- `noscript_pages`: `paste`, the no-script page of `descriptors/drop.cbor` (H20); `sent`, the one success page (H19); and `error-CODE` for each of the ten codes a `POST` to these paths can get. Each with its `status` and `code`.
+- `noscript_headers`: the header fields of every page, in order, `Date` left out (it comes first). A 429 or 503 page adds `Retry-After` after them. `Onion-Location` (spec/carriers/onion.md, O7) is not in the set: it is an option, and the vectors run without it.
+- `noscript_requests`: one request each, with the `descriptor`, whether the drop offers the paths (`no_script`), the `method`, the request `target`, the one `content_type` (or `null`), the `body`, the carrier address it came `via`, whether the drop has `room`, and the expected `status` and `code`. `answer` is `page` (the body is the file `expected`, an HTML page), `cbor` (the body is `expected`, the CBOR error body of `code`) or `empty`; a 405 gives its `allow`.
+
+The body is `null` (none), a whole file under `noscript/requests/` when `form` is `null`, or built by the form rule from the envelope at `body` when `form` is one of:
+
+| `form` | Target | The one part |
+|---|---|---|
+| `paste` | `/v1/paste` | `Content-Disposition: form-data; name="armor"`; the canonical block of spec/armor.md, A2, of the envelope's bytes, with every `LF` written as `CR LF` (as a browser sends a textarea) |
+| `file-binary` | `/v1/file` | `Content-Disposition: form-data; name="file"; filename="message.nightside"` and `Content-Type: application/octet-stream`; the envelope's bytes |
+| `file-armor` | `/v1/file` | `Content-Disposition: form-data; name="file"; filename="message.txt"` and `Content-Type: text/plain`; the canonical block with `LF` line endings (as the CLI writes it) |
+
+The whole body is `--nightsideexample7d3f`, CR LF, the part's header lines each ending in CR LF, CR LF, the content, CR LF, then `--nightsideexample7d3f--` and CR LF, with `Content-Type: multipart/form-data; boundary=nightsideexample7d3f`: the framing of the H18 example. A2 is applied to any bytes here, envelopes that fail H6 included, which the armor encoder itself refuses. `paste-h18-example` and `file-h18-example` are this rule's output for `sealed/xwing-one-recipient`, 2,000 and 1,501 bytes, as H18 states.
+
+Every `messages` vector is sent by each of the three forms (`paste-NAME`, `file-binary-NAME`, `file-armor-NAME`) and expects the same status and code, with the success page for a 204 (H18 step 6), except the `media-type-*` vectors (the CBOR `Content-Type` a form never sends; the form's own are below) and the `drop-offers-secret` vectors (a drop refuses to start with it). The other requests cover each step of H18 (wrong media type and the urlencoded form encoding, 415; no part, two parts, a named submit button, a wrong part name, `Content-Transfer-Encoding`, LF framing and a folded header line, 400; an empty file and an empty paste, 400; a body one byte over `A(C) + 4,096` and an armored envelope of `C + 1` bytes, 413, each next to the same at the cap), the page, `HEAD`, a query, 405 on each path, the preflight, and a drop that does not offer the paths (404 `not-found` in CBOR).
+
 ### What an implementation must do
 
 - A client signs owner requests that a drop verifies: the valid requests must verify against their descriptor at `now`, and signing with the listed seeds, `nonce`, `time` and `ml_dsa_87_rnd` must reproduce the token.
 - A drop must accept every valid owner request, reject every invalid one with 401 `auth`, and answer every message vector with its status and code. For `drop-offers-secret`, which a drop refuses to start with, the expected code is that of the H6 checks alone.
+- A drop that offers the no-script paths must answer every `noscript_requests` vector with its status, the exact bytes of its expected body, and, on a page, exactly the `noscript_headers` fields; and must store for each accepted one exactly what the same envelope stores through `POST /v1/messages`.
 
 ### Provenance
 
-These vectors are produced by nightside-carriers and nightside-core with fixed seeds, from the existing `sealed/` and `signed/` files. The worked examples were also encoded by hand with a standalone script and match the hex in spec/carriers/http.md.
+These vectors are produced by nightside-carriers and nightside-core with fixed seeds, from the existing `sealed/` and `signed/` files. The worked examples were also encoded by hand with a standalone script and match the hex in spec/carriers/http.md. The pages are those of nightside-carriers, which both the Rust drop and `@starside-io/nightside-drop` serve; the conformance suite checks both against them.
 
 ### Regenerating
 
@@ -168,7 +193,7 @@ These vectors are produced by nightside-carriers and nightside-core with fixed s
 cargo run -p nightside-carriers --example http-vectors --features drop,client
 ```
 
-The inputs and seeds are defined in `crates/nightside-carriers/tests/support/http.rs`. Running the example twice writes identical files, and `cargo test -p nightside-carriers --all-features` regenerates every file in memory and compares it byte for byte with the one on disk.
+The inputs and seeds are defined in `crates/nightside-carriers/tests/support/http.rs`, and the no-script vectors in `tests/support/noscript.rs` next to it. Running the example twice writes identical files, and `cargo test -p nightside-carriers --all-features` regenerates every file in memory and compares it byte for byte with the one on disk.
 
 ## Armor vectors
 

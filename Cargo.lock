@@ -975,6 +975,7 @@ dependencies = [
  "libcrux-ed25519",
  "libcrux-ml-dsa",
  "libcrux-sha2",
+ "nightside-armor",
  "nightside-core",
 ]
 
@@ -983,6 +984,7 @@ name = "nightside-cli"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.4.3",
+ "nightside-armor",
  "nightside-carriers",
  "nightside-core",
  "nightside-drop",
@@ -1014,6 +1016,7 @@ version = "0.1.0"
 name = "nightside-drop"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "nightside-carriers",
  "nightside-core",
 ]

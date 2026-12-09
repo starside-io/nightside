@@ -278,6 +278,7 @@ fn table_matches_tree() {
     // and http/ the HTTP carrier vectors, checked by nightside-carriers'
     // tests/http_vectors.rs.
     let top: BTreeSet<String> = [
+        "armor",
         "generate.py",
         "http",
         "index.json",

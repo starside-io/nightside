@@ -21,7 +21,9 @@ The `nightside-drop` image holds the drop binary and nothing else: no Tor, no sh
 
 The descriptor is the owner's signed descriptor, mounted read-only. Every option of [the drop](../../crates/nightside-drop/README.md#running-it) can be given after the image name, which replaces the default arguments, so repeat `--descriptor`, `--store` and `--listen` when you add one.
 
-The drop does not handle `SIGTERM` itself. Run it with an init (`--init`, or `init: true` in compose, as the example does), or `docker stop` waits 10 seconds and then kills it.
+The drop handles `SIGTERM` itself: `docker stop` makes it stop accepting, gives requests in flight up to 5 seconds, and exit with 0. No init is needed.
+
+The example adds `--no-script`, which serves the page for senders whose browser runs no script at `{addr}/paste` (see [the drop's README](../../crates/nightside-drop/README.md#no-script-paths)); leave it out to answer 404 there.
 
 ## Building
 
@@ -89,7 +91,7 @@ docker compose logs drop
 
 The drop prints `fingerprint <52 characters>` and `listening 0.0.0.0:8787`; the fingerprint must equal the one from step 2. If the descriptor does not verify, it prints one line starting `nightside-drop: refusing to start:` and exits.
 
-Senders reach the drop at `http://<address>.onion/v1` through Tor. The owner reads the inbox from their own machine through a Tor they run, with the 0.2 CLI ([spec/carriers/onion.md, O8](../../spec/carriers/onion.md#the-reference-cli-informative)):
+Senders reach the drop at `http://<address>.onion/v1` through Tor, and a sender without scripts at `http://<address>.onion/v1/paste`. The owner reads the inbox from their own machine through a Tor they run, with the 0.2 CLI ([spec/carriers/onion.md, O8](../../spec/carriers/onion.md#the-reference-cli-informative)):
 
 ```
 nightside inbox --at http://<address>.onion/v1 --tor-proxy socks5h://127.0.0.1:9050 --out-dir messages
@@ -118,7 +120,7 @@ With it, Tor puts a puzzle in the onion service's descriptor and serves rendezvo
 Run only the drop, published on loopback, and point the host's onion service at it:
 
 ```
-docker run -d --init --name nightside-drop \
+docker run -d --name nightside-drop \
   -p 127.0.0.1:8787:8787 \
   -v nightside-store:/var/lib/nightside \
   -v "$PWD/descriptor.cbor:/etc/nightside/descriptor.cbor:ro" \

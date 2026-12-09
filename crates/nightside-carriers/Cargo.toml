@@ -13,6 +13,10 @@ include = ["src/**/*", "README.md", "LICENSE-APACHE", "LICENSE-MIT"]
 
 [dependencies]
 nightside-core = { workspace = true }
+# The armor block and .nightside file reader of the no-script paths
+# (spec/carriers/http.md H18 step 5), for the drop side only. No feature;
+# it depends on nightside-core alone.
+nightside-armor = { workspace = true, optional = true }
 
 # Test vector generation only (examples/http-vectors.rs and its tests):
 # raw signatures over chosen bytes and the generator draws, straight
@@ -27,9 +31,9 @@ libcrux-sha2 = { workspace = true }
 [features]
 default = []
 # The drop side of the HTTP carrier: descriptor checks at start, the
-# POST /messages checks, owner request verification and the request
-# handler. Verifying needs nightside-core's `seal`.
-drop = ["nightside-core/seal"]
+# POST /messages checks, owner request verification, the request handler
+# and the no-script paths. Verifying needs nightside-core's `seal`.
+drop = ["nightside-core/seal", "dep:nightside-armor"]
 # The client side: request building, owner request signing and response
 # checks. Signing needs nightside-core's `open`.
 client = ["nightside-core/open"]

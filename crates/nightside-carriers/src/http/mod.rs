@@ -10,7 +10,9 @@
 //! | [`expiry`] | H11, profiles a 0.1 drop takes, ttl, expiry | none |
 //! | [`store`] | H13, storage contract, key layout, cursors | none |
 //! | `check` | H5, H6, H11, the drop's checks | `drop` |
-//! | `handler` | H1, H5 to H10, H15, the request handler | `drop` |
+//! | `handler` | H1, H5 to H10, H15, H17 to H21, the request handler | `drop` |
+//! | [`form`] | H17, H18, `multipart/form-data` of the no-script paths | none |
+//! | `page` | H19, H20, the HTML pages | `drop` |
 //! | `client` | H5 to H10, requests and responses | `client` |
 //!
 //! A drop is a thin shell around [`HttpDrop`] (feature `drop`): it reads a
@@ -27,14 +29,18 @@ pub mod client;
 mod date;
 pub mod error;
 pub mod expiry;
+pub mod form;
 #[cfg(feature = "drop")]
 pub mod handler;
+#[cfg(feature = "drop")]
+pub mod page;
 pub mod store;
 pub mod wire;
 
 pub use addr::{
-    ACK_PATH, AddrError, DESCRIPTOR_PATH, INBOX_PATH, MESSAGES_PATH, REQUEST_TARGET_MAX_LEN, Route,
-    check_addr, descriptor_url, origin, route,
+    ACK_PATH, AddrError, DESCRIPTOR_PATH, FILE_PATH, FORM_SCRIPT_PATH, FORM_WASM_PATH, INBOX_PATH,
+    MESSAGES_PATH, PASTE_PATH, REQUEST_TARGET_MAX_LEN, Route, check_addr, descriptor_url, origin,
+    route,
 };
 #[cfg(feature = "drop")]
 pub use check::{
@@ -50,10 +56,14 @@ pub use error::{ErrorCode, decode_error, encode_error};
 pub use expiry::{
     HOUR, TAKEN_PROFILES, archives, commit_hour, default_ttl, expires_at, is_taken, ttl,
 };
+pub use form::{FORM_MEDIA_TYPE, Part, boundary, single_part};
 #[cfg(feature = "drop")]
 pub use handler::{
-    ACK_BODY_MAX_LEN, DEFAULT_RETRY_AFTER, HttpDrop, Pending, Request, Response, Step,
+    ACK_BODY_MAX_LEN, ConfigError, DEFAULT_RETRY_AFTER, FORM_OVERHEAD, FORM_SCRIPT_MEDIA_TYPE,
+    FORM_WASM_MEDIA_TYPE, HttpDrop, Pending, Request, Response, Step, form_body_cap,
 };
+#[cfg(feature = "drop")]
+pub use page::{CSP, HTML_MEDIA_TYPE};
 #[cfg(any(test, feature = "test-util"))]
 pub use store::MemoryStore;
 pub use store::{
