@@ -28,7 +28,16 @@ test(`${pkg.name}: every typed entry point checks with strict and skipLibCheck f
     symlinkSync(pkgDir, join(dir, "node_modules", pkg.name), "dir");
     const imports = entries.map((e, i) => `import * as e${i} from "${e}";`).join("\n");
     const all = entries.map((_, i) => `e${i}`).join(", ");
-    writeFileSync(join(dir, "check.ts"), `${imports}\nexport const all = [${all}];\n`);
+    // SendOptions takes the user's `to` (spec/carriers/onion.md, O4) as a string or a URL.
+    const sendOptions = [
+      'import type { SendOptions } from "@starside-io/nightside-carrier-http";',
+      'export const onion: SendOptions = { to: "http://exampleabcxyz.onion/v1" };',
+      'export const both: SendOptions = { to: new URL("https://drop.example.com"), address: "x" };',
+    ].join("\n");
+    writeFileSync(
+      join(dir, "check.ts"),
+      `${imports}\n${sendOptions}\nexport const all = [${all}];\n`,
+    );
     const compilerOptions = {
       strict: true,
       skipLibCheck: false,

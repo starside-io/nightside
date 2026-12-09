@@ -48,6 +48,11 @@ jobs:
       - name: Build the nightside CLI and drop
         run: cargo build -p nightside-cli -p nightside-drop
 
+      # Check 5 runs target/debug/examples/armor-tool; built here so the
+      # suite does not compile it during the run.
+      - name: Build the armor tool
+        run: cargo build -p nightside-armor --example armor-tool
+
       # No version input: the action reads "packageManager" (pnpm@10.32.1)
       # from package.json, so the version lives in one place.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1

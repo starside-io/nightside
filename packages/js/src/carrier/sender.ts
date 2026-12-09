@@ -4,6 +4,7 @@
 // the sender WebAssembly build.
 
 import { type Drop, readDrop } from "../internal/drop.js";
+import { NightsideError } from "../internal/errors.js";
 import { type CallOptions, checkResult, exchange, readRequest } from "../internal/http.js";
 import { LayoutReader } from "../internal/layout.js";
 import { senderWasm } from "../internal/sender-wasm.js";
@@ -36,10 +37,21 @@ export async function getDescriptor(
 export interface SendOptions extends CallOptions {
   /**
    * The carrier address to send to; it must be one the descriptor lists.
-   * Default: the first `http` address. An `onion` address is used only when
-   * given here.
+   * Default: the first `http` address, or the first `onion` address when
+   * `to` is an onion address. Otherwise an `onion` address is used only
+   * when given here.
    */
   address?: string;
+  /**
+   * The `to` the user gave: the drop URL `getDescriptor` was called with
+   * (spec/carriers/onion.md, O4). When its host ends in `.onion`, the
+   * envelope goes to the first address of the descriptor's first `onion`
+   * carrier, never to an `http` address: with none listed, or with an
+   * `address` that is not an `onion` address of the descriptor, the call
+   * fails with `address-refused` before anything is sent. Any other `to`
+   * changes nothing.
+   */
+  to?: string | URL;
 }
 
 export interface SendResult {
@@ -52,7 +64,8 @@ export interface SendResult {
 /**
  * Sends one compact envelope to the drop (`POST {addr}/messages`). The
  * descriptor's signatures are verified again first, and an envelope over the
- * drop's compact cap is refused before anything is sent. Any 2xx means the
+ * drop's compact cap is refused before anything is sent. With an onion
+ * `to`, only an onion address is used (`SendOptions.to`). Any 2xx means the
  * envelope is committed; its body is ignored. Another status rejects with a
  * CarrierError.
  */
@@ -64,7 +77,10 @@ export async function send(
   const descriptor = drop instanceof Uint8Array ? drop : drop.bytes;
   const envelope = sealed instanceof Uint8Array ? sealed : sealed.envelope;
   const glue = await senderWasm();
-  const r = new LayoutReader(glue.send_request(descriptor, envelope, options.address));
+  const address = isOnion(options.to)
+    ? onionAddress(glue.describe(descriptor), descriptor, options.address)
+    : options.address;
+  const r = new LayoutReader(glue.send_request(descriptor, envelope, address));
   const id = r.raw(32).slice();
   const idText = r.text();
   const request = readRequest(r);
@@ -72,4 +88,47 @@ export async function send(
   const response = await exchange({ ...request, body: envelope }, options, SEND_RESPONSE_READ);
   checkResult(glue.read_send(response.status, response.body), response, "send").finish();
   return { id, idText };
+}
+
+const refused = (message: string) => new NightsideError(message, "address-refused");
+
+/** Whether `to` is given and its host ends in `.onion`. A `to` that is not a URL is refused. */
+function isOnion(to: string | URL | undefined): boolean {
+  if (to === undefined) {
+    return false;
+  }
+  let host: string;
+  try {
+    host = (to instanceof URL ? to : new URL(to)).hostname;
+  } catch {
+    throw refused("the `to` given is not a URL; nothing sent");
+  }
+  return /\.onion\.?$/.test(host);
+}
+
+/**
+ * The address for an onion `to` (spec/carriers/onion.md, O4): `address`
+ * when it is an `onion` address of the descriptor, else, when none is
+ * given, the descriptor's first `onion` address. The addresses are read
+ * from the descriptor bytes the module verifies, never from a Drop object.
+ */
+function onionAddress(layout: Uint8Array, descriptor: Uint8Array, address?: string): string {
+  const onion = readDrop(new LayoutReader(layout), descriptor).carriers.filter(
+    (c) => c.kind === "onion",
+  );
+  if (address !== undefined) {
+    if (onion.some((c) => c.address === address)) {
+      return address;
+    }
+    throw refused(
+      "the `to` given is an onion address, so the address given must be an onion address the descriptor lists; nothing sent",
+    );
+  }
+  const first = onion[0];
+  if (first === undefined) {
+    throw refused(
+      "the `to` given is an onion address and the descriptor lists no onion address; nothing sent, and http is not used instead",
+    );
+  }
+  return first.address;
 }

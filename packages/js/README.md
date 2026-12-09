@@ -73,6 +73,7 @@ const { id, idText } = await send(drop, sealed);
 
 - `getDescriptor(where)` fetches `/.well-known/nightside` on the origin of a carrier address or an origin, and verifies both owner signatures (and `fingerprint`, if given) before returning. The origin must be `https`, or `http` with a `.onion` host. The result is the same `Drop` as `readDescriptor`'s; `drop.addresses` lists its `http` and `onion` carrier addresses.
 - `send(drop, sealed)` verifies the descriptor again, picks the address (`address` if the descriptor lists it, else its first `http` address; an `onion` address only when given), refuses an envelope over the drop's compact cap before sending, and posts it. Any 2xx means committed; the body is ignored. It never falls back from `https` to `http`.
+- `send(drop, sealed, { to })`: pass the `to` the user gave (the drop URL given to `getDescriptor`). When its host ends in `.onion` (spec/carriers/onion.md, O4), `send` posts to the first address of the descriptor's first `onion` carrier and fails with `address-refused`, sending nothing, when the descriptor lists none; it never falls back to an `http` address. An `address` given with an onion `to` must be an `onion` address of the descriptor, or the call fails the same way. Any other `to` changes nothing. An `Onion-Location` header is never read: the addresses come from the signed descriptor only.
 - Every call takes `fetch` (default `globalThis.fetch`) and `signal`, and sends with `redirect: "error"`, `credentials: "omit"`, `cache: "no-store"` and `referrerPolicy: "no-referrer"`. A status that is not the call's success rejects with a `CarrierError` carrying `status`, the error `code` name (H4) when the body is an error, and the drop's `date`.
 
 ## Inbox
@@ -142,7 +143,7 @@ try {
 | `profile-refused`      | The profile is unknown or not offered, or several are offered and none was given                                                   |
 | `suite-refused`        | The suite is unknown, reserved (FrodoKEM, HQC) or not listed                                                                       |
 | `recipient-missing`    | No recipient in the descriptor has a key for the suite                                                                             |
-| `address-refused`      | The address or location given cannot be used, or the descriptor has no `http` address to default to                                |
+| `address-refused`      | The address or location given cannot be used, or no `http` address to default to (no `onion` one for an onion `to`)                |
 | `over-compact-cap`     | `send`: the envelope is over the drop's compact cap; nothing was sent                                                              |
 | `text-invalid`         | `seal`: a `message` given as bytes is not valid UTF-8                                                                              |
 | `envelope-invalid`     | `send`, `armor`: the envelope does not decode                                                                                      |

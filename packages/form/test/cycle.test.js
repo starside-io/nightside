@@ -11,9 +11,9 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fetchMessage, inbox, open } from "@starside-io/nightside/open";
-import { getDescriptor, NightsideError, seal } from "@starside-io/nightside/seal";
+import { getDescriptor, NightsideError, seal, send } from "@starside-io/nightside/seal";
 import { createDrop, memoryStore } from "@starside-io/nightside-drop";
-import { classify, readConfig, Sender } from "../dist/logic.js";
+import { classify, isOnion, readConfig, Sender } from "../dist/logic.js";
 import { pinSenderWasm } from "../dist/wasm.js";
 
 const root = new URL("../../../", import.meta.url);
@@ -282,4 +282,44 @@ test("Onion-Location on a response is ignored", async () => {
     files: [],
   });
   assert.deepEqual(seen, [`GET ${ORIGIN}/.well-known/nightside`, `POST ${TO}/messages`]);
+});
+
+test("isOnion agrees with the onion test send makes on its to", async () => {
+  // minimal.cbor lists no onion address: send refuses an onion `to` and
+  // posts any other to its http address.
+  const descriptor = read("signed/minimal.cbor");
+  const sealed = await seal(descriptor, { message: "x", profile: "tip", type: "tip/v1" });
+  for (const [to, onion] of [
+    ["http://x.onion/v1", true],
+    ["https://x.onion./v1", true],
+    ["HTTPS://X.ONION/v1", true],
+    ["https://x.onion.example.com/v1", false],
+    ["https://notonion/v1", false],
+    ["https://[2001:db8::1]/v1", false],
+    ["x.onion", false],
+  ]) {
+    assert.equal(isOnion(to), onion, to);
+    const posted = [];
+    const fetch = async (url) => {
+      posted.push(String(url));
+      return new Response(null, { status: 204 });
+    };
+    const library = await send(descriptor, sealed, { fetch, to }).then(
+      () => "http",
+      (e) => (e instanceof NightsideError && e.code === "address-refused" ? e.message : e),
+    );
+    if (onion) {
+      assert.match(library, /lists no onion address/, to);
+    } else if (to === "x.onion") {
+      // Not a URL: neither calls it onion; send refuses it, readConfig too.
+      assert.match(library, /not a URL/, to);
+      assert.equal(readConfig({ to }).reason, "toInvalid");
+    } else {
+      assert.equal(library, "http", to);
+      assert.deepEqual(posted, [`${TO}/messages`], to);
+    }
+    if (library !== "http") {
+      assert.deepEqual(posted, [], to);
+    }
+  }
 });

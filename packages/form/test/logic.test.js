@@ -6,9 +6,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CarrierError, NightsideError } from "@starside-io/nightside/seal";
 import {
+  carrierKind,
   checkDrop,
   checkSize,
-  chooseAddress,
   classify,
   compactCap,
   DEFAULT_PROFILE,
@@ -525,37 +525,44 @@ test("isOnion is true only for a host that ends in .onion", () => {
   assert.equal(isOnion("not a url"), false);
 });
 
-test("chooseAddress: the first address of the first onion carrier for an onion to", () => {
+test("an onion to needs an onion carrier, and is checked against the first one's cap", () => {
   const onionConfig = readConfig(attrs({ to: ONION }));
-  assert.equal(chooseAddress(fakeDrop(), onionConfig), ONION);
+  assert.equal(carrierKind(onionConfig), "onion");
+  assert.equal(carrierKind(readConfig(attrs())), "http");
+  assert.equal(checkDrop(fakeDrop(), onionConfig), undefined);
   const two = fakeDrop({
     carriers: [
-      { address: TO, kind: "http" },
-      { address: SECOND_ONION, kind: "onion" },
-      { address: ONION, kind: "onion" },
+      { address: TO, kind: "http", max: 30 },
+      { address: SECOND_ONION, kind: "onion", max: 20 },
+      { address: ONION, kind: "onion", max: 10 },
     ],
   });
-  assert.equal(chooseAddress(two, onionConfig), SECOND_ONION);
+  assert.equal(checkDrop(two, onionConfig), undefined);
+  // The cap of the address send uses: the first onion address, not ONION.
+  assert.equal(compactCap(two, "onion"), 20);
+  assert.equal(compactCap(two, carrierKind(onionConfig)), 20);
   const none = fakeDrop({ addresses: [TO], carriers: [{ address: TO, kind: "http" }] });
-  assert.equal(chooseAddress(none, onionConfig).reason, "onionMissing");
-  // Not an onion to: nothing chosen, send takes the first http address as in 0.1.
-  assert.equal(chooseAddress(fakeDrop(), readConfig(attrs())), undefined);
-  assert.equal(chooseAddress(none, readConfig(attrs())), undefined);
+  assert.equal(checkDrop(none, onionConfig).reason, "onionMissing");
+  // Not an onion to: the first http address, as in 0.1.
+  assert.equal(checkDrop(none, readConfig(attrs())), undefined);
+  assert.equal(compactCap(two, carrierKind(readConfig(attrs()))), 30);
 });
 
 test("an onion to sends to the onion address and checks its carrier's cap", async () => {
   const { calls, log } = fakeCalls();
   await new Sender(readConfig(attrs({ to: ONION })), calls).submit(input);
   assert.equal(log.send.length, 1);
-  assert.equal(log.send[0].options.address, ONION);
-  assert.equal(compactCap(fakeDrop(), ONION), 262_144);
+  // send picks the onion address from `to` (O4); the form names no address.
+  assert.equal(log.send[0].options.to, ONION);
+  assert.equal("address" in log.send[0].options, false);
+  assert.equal(compactCap(fakeDrop(), "onion"), 262_144);
   const capped = fakeDrop({
     carriers: [
       { address: TO, kind: "http", max: 1_000 },
       { address: ONION, kind: "onion", max: 10 },
     ],
   });
-  assert.equal(compactCap(capped, ONION), 10);
+  assert.equal(compactCap(capped, "onion"), 10);
   assert.equal(compactCap(capped), 1_000);
   const small = fakeCalls({ drop: { carriers: capped.carriers } });
   const e = await failure(
@@ -589,7 +596,7 @@ test("an onion to with no onion carrier fails and seals and sends nothing", asyn
   assert.deepEqual(seen, []);
 });
 
-test("a non-onion to passes no address to send, as in 0.1", async () => {
+test("a non-onion to passes its to and no address to send, as in 0.1", async () => {
   for (const drop of [
     undefined,
     {
@@ -602,6 +609,7 @@ test("a non-onion to passes no address to send, as in 0.1", async () => {
     const { calls, log } = fakeCalls({ drop });
     await new Sender(readConfig(attrs()), calls).submit(input);
     assert.equal("address" in log.send[0].options, false);
+    assert.equal(log.send[0].options.to, TO);
   }
 });
 
@@ -618,7 +626,8 @@ test("with an onion to, requests go only to the allowed origins", async () => {
       return fakeDrop();
     },
     send: async (_drop, sealed, options) => {
-      await options.fetch(`${options.address}/messages`);
+      assert.equal(options.to, ONION);
+      await options.fetch(`${ONION}/messages`);
       await assert.rejects(options.fetch("https://tracker.example.net/pixel"));
       await assert.rejects(options.fetch("http://otheronionxyz.onion/v1/messages"));
       return { id: sealed.id, idText: "" };
