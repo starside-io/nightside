@@ -4,21 +4,21 @@ exclude = ["research"]
 resolver = "3"
 
 [workspace.package]
-version = "0.2.0-rc.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.94"
 license = "Apache-2.0 OR MIT"
 repository = "https://github.com/starside-io/nightside"
 
 [workspace.dependencies]
-nightside-protocol = { version = "0.2.0-rc.1", path = "crates/nightside-protocol", default-features = false }
-nightside-core = { version = "0.2.0-rc.1", path = "crates/nightside-core", default-features = false }
-nightside-armor = { version = "0.2.0-rc.1", path = "crates/nightside-armor", default-features = false }
-nightside-discovery = { version = "0.2.0-rc.1", path = "crates/nightside-discovery", default-features = false }
-nightside-carriers = { version = "0.2.0-rc.1", path = "crates/nightside-carriers", default-features = false }
-nightside-drop = { version = "0.2.0-rc.1", path = "crates/nightside-drop", default-features = false }
-nightside-wasm = { version = "0.2.0-rc.1", path = "crates/nightside-wasm", default-features = false }
-nightside-ffi = { version = "0.2.0-rc.1", path = "crates/nightside-ffi", default-features = false }
+nightside-protocol = { version = "0.2.0", path = "crates/nightside-protocol", default-features = false }
+nightside-core = { version = "0.2.0", path = "crates/nightside-core", default-features = false }
+nightside-armor = { version = "0.2.0", path = "crates/nightside-armor", default-features = false }
+nightside-discovery = { version = "0.2.0", path = "crates/nightside-discovery", default-features = false }
+nightside-carriers = { version = "0.2.0", path = "crates/nightside-carriers", default-features = false }
+nightside-drop = { version = "0.2.0", path = "crates/nightside-drop", default-features = false }
+nightside-wasm = { version = "0.2.0", path = "crates/nightside-wasm", default-features = false }
+nightside-ffi = { version = "0.2.0", path = "crates/nightside-ffi", default-features = false }
 
 # Cryptography (spec/sealing.md, "Library mapping"). Exact pins: every crate
 # here is pre-1.0. Default features stay off so no system RNG is linked.
