@@ -4,7 +4,7 @@ Sealing construction for wire version 1. Normative together with [spec/schema.md
 
 ## Scope
 
-How a version 1 message is sealed and opened: the content key, how it is wrapped for each recipient, how part keys are derived, how parts are padded and split into chunks, how chunks are sealed, and every check an opener makes. The objects themselves (descriptor, header, manifest, chunks, compact envelope) and their CBOR encoding are in [spec/schema.md](schema.md). Proof of work, invite tokens, receipts, reply sealing and owner request signatures are out of scope.
+How a version 1 message is sealed and opened: the content key, how it is wrapped for each recipient, how part keys are derived, how parts are padded and split into chunks, how chunks are sealed, and every check an opener makes. The objects themselves (descriptor, header, manifest, chunks, compact envelope) and their CBOR encoding are in [spec/schema.md](schema.md). Proof of work, invite tokens and owner request signatures are out of scope. The receipt phrase and its derivations, the reply key and the reply signature are specified for 0.4 in S17 to S19; a reply is sealed as any other message.
 
 Rule zero holds throughout: every construction below is a published one, used as published, and each is cited in [Sources](#sources). Nothing here is new cryptography.
 
@@ -237,6 +237,89 @@ This follows age. Its specification says "Streaming decryption MUST signal an er
 
 The sealer needs randomness for the CEK (32 bytes) and for each HPKE encapsulation (one per recipient). The core library takes it from the caller and never reads a system RNG. The bytes must come from a cryptographically secure source. This document does not specify a DRBG. Test vectors fix the randomness, so they reproduce byte for byte.
 
+## Receipt phrase, receipt token and receipt id (S17)
+
+Specified for 0.4, not built yet. A receipt lets a sender who kept nothing but a few words come back to the drop, see whether the owner has the message, and read the owner's reply. Three values are derived from the words, and they MUST NOT be confused:
+
+| Value | Who holds it | What it is for | Where it travels |
+|---|---|---|---|
+| Receipt phrase | The sender only | The secret everything else comes from | Nowhere: written down or memorised |
+| Receipt token | The sender; the drop sees it when asked | Proves to the drop that the asker holds the phrase | The path of `GET {addr}/receipts/{token}` ([spec/carriers/http.md, H32](carriers/http.md#receipts-get-addrreceiptstoken-h32)) |
+| Receipt id | Anyone who sees the header | Lets the drop file the receipt without learning the token | The header's `receipt` (key 3) |
+
+| Constant | Value |
+|---|---|
+| `RECEIPT_SALT` | `nightside v1 receipt` (20 bytes, hex `6e69676874736964652076312072656365697074`) |
+| `TOKEN_INFO` | `nightside v1 receipt token` (26 bytes, hex `6e6967687473696465207631207265636569707420746f6b656e`) |
+| `ID_PREFIX` | `nightside v1 receipt id` (23 bytes, hex `6e69676874736964652076312072656365697074206964`) |
+| `REPLY_INFO` | `nightside v1 reply key` (22 bytes, hex `6e6967687473696465207631207265706c79206b6579`) |
+
+**The phrase** (schema decision 39). Ten words drawn independently and uniformly from the EFF large wordlist (7,776 words), from the caller's randomness (S10). That is `10 * log2(7,776)`, about 129.2 bits. The phrase's bytes are the ten words in lowercase ASCII, in the order drawn, joined by single spaces (0x20), with nothing before or after. A client that reads a phrase typed by a person folds ASCII letters to lowercase, splits on any run of whitespace, and MUST refuse it unless it is exactly ten words of the list; it then rebuilds the bytes as above.
+
+Why ten words and no slow hash: the receipt id is in the header, which every carrier of the message sees, so anyone holding the header can test guesses of the phrase offline at the cost of one HKDF and one SHA-256 each. A memorable short phrase made safe by a deliberately slow password hash (Argon2, scrypt) would need a primitive that is not in the tree (rule zero, [Library mapping](#library-mapping-informative)). Without one, the phrase itself must carry enough entropy that an offline search is out of reach: about 129 bits, the security level of the 256-bit symmetric keys elsewhere in the protocol against a classical search, and still far beyond reach of a quantum search, which gives at best a square-root speedup that does not parallelise well.
+
+**Derivation.** With HKDF-SHA256 as in [Notation](#notation):
+
+```
+PRK_r   = HKDF-Extract(salt = RECEIPT_SALT, IKM = phrase bytes)          ; 32 bytes
+token   = HKDF-Expand(PRK_r, info = TOKEN_INFO, L = 32)                  ; receipt token
+id      = SHA-256(ID_PREFIX || token)                                   ; receipt id, 32 bytes
+```
+
+- The header's `receipt` is exactly `id`, 32 bytes, when a sender sets one (schema decision 40).
+- The drop is given `token` and computes `id` from it to find the receipt. It cannot get the phrase or `PRK_r` back from `token`, so it cannot derive the reply key (S18).
+- A carrier that holds only the header has `id`. It cannot compute `token` from it (SHA-256 is one-way), so it cannot ask the drop about the receipt.
+- A sender MUST draw a fresh phrase for every message, and MUST NOT reuse a phrase, a token or an id across messages.
+
+**Example** (the derivation only; the words are illustrative and the vectors will use words from the list). For the 65-byte phrase `absurd baffle cable dagger eagle fabric gadget habitat ice jaguar`:
+
+```
+PRK_r = b2c9c5d5f48c675f80bbf5ed8ccccedd6b13be34820dcf584c5d3e4df79ed365
+token = 52cf1db292ed72610ace15d4d40dc4c535cad1110e4d75f1641afd88502ba97a
+        text form: klhr3mus5vzgccwocxknidoeyu24vuirbzgxl4ledl6yqublvf5a
+id    = 6164b221c1139522cd5b7b395b0e181bc80c0715512821124046277f867a52f4
+```
+
+## Reply key (S18)
+
+Specified for 0.4, not built yet. The manifest's `reply` (key 4) is a one-time public key the owner seals a reply to. It is derived from the receipt phrase, so the sender can re-derive the private key from the words alone:
+
+```
+seed    = HKDF-Expand(PRK_r, info = REPLY_INFO || be(suite, 2), L = 32)   ; reply private key
+public  = the KEM public key generated from seed, for suite
+```
+
+- `suite` is the message's suite (the header's `suite`), and the manifest's `reply` is `{1: suite, 2: public}`.
+- `seed` is the reply private key itself, in exactly the form recipient private keys already have: for both launch suites the KEM's private key is a 32-byte seed that the KEM expands. For `xwing` it is the X-Wing decapsulation key and `public` is `GenerateKeyPairDerand(seed)` (draft-connolly-cfrg-xwing-kem-11, sections 5.1 and 5.2.1). For `mlkem1024-p384` it is the 32-byte seed of MLKEM1024-P384 (`Nseed` = `Ndk` = 32, draft-irtf-cfrg-concrete-hybrid-kems-04, section 4.3), expanded as that draft says. This is the KEM's own key generation from a seed, as `kem_key_gen_derand` of `hpke-rs-libcrux` 0.8.1 implements it for both suites, and not HPKE `DeriveKeyPair`, which S2 notes the protocol never uses.
+- The info carries the suite, so the same phrase never gives the same seed for two suites.
+- Key generation from a seed can fail for `mlkem1024-p384`, with negligible probability, if the P-384 scalar sampling rejects every candidate. A sender MUST derive the reply key right after drawing the phrase, and draw a new phrase if it fails, so a phrase a sender writes down always works.
+- A sender sets `reply` only when the header has a `receipt`: without the phrase, nobody could fetch or open the reply. A sender MUST NOT set `reply` on a profile whose "Replies" column in the profile table of spec/nightside.md says No (`secret`, `file`, `report`, `hook`).
+
+The reply itself is an ordinary sealed message (S1 to S8) to this one key, with:
+
+- One wrap, whose `kid` is the 5 bytes `reply` (hex `7265706c79`), and the header `suite` equal to the reply key's suite.
+- The header `profile` of the message it answers, and no `receipt`, `gate` or `sealed` field.
+- A manifest of type `reply/v1`, with no `reply` key: a reply cannot be answered in 0.4.
+
+The sender opens it as S8 says, with the one recipient key (`kid` `reply`, private key `seed`).
+
+## Reply signature (S19)
+
+Specified for 0.4, not built yet. Anyone can seal a message to the reply key, so the sender needs to know a reply comes from the owner. The owner signs it with both owner keys, exactly as it signs a descriptor (schema decision 9) and an owner request (spec/carriers/http.md, H7), under its own context string, so a reply signature can never be taken for either:
+
+```cddl
+reply-to-sign = [
+  "nightside reply",        ; context
+  bstr .size 32,            ; the receipt id of the message answered (S17)
+  bstr .size 32,            ; SHA-256 of the reply's compact envelope bytes
+]
+```
+
+- Signed bytes: the deterministic CBOR of `reply-to-sign`. Ed25519 signs it as pure Ed25519, ML-DSA-87 as pure ML-DSA with an empty context. The signature is an `owner-sig` (spec/schema.md), with exactly the descriptor's owner algorithms.
+- The hash covers the whole reply envelope, chunks included, not only its envelope id, because an envelope id does not commit to the chunks (spec/schema.md, "Envelope id").
+- The receipt id binds the reply to the message: a drop cannot move a signed reply from one receipt to another.
+- The sender verifies the signature with the `owner` keys of the drop's descriptor, after verifying that descriptor and checking its fingerprint against the one the sender trusts (spec/discovery.md, D2 and D3), and before opening the reply. A reply whose signature does not verify is discarded unopened.
+
 ## Decisions
 
 | # | Decision | Value | Source | Why |
@@ -257,6 +340,9 @@ The sealer needs randomness for the CEK (32 bytes) and for each HPKE encapsulati
 | S14 | Cover padding | None in wire version 1; Padme on each part is the only padding | Nightside | Keeps version 1 to one padding rule |
 | S15 | Releasing plaintext | Per chunk only after its tag verifies; a part is accepted only after all its checks; earlier output is provisional; `secret` parts and the manifest are released only whole | age specification, "Payload"; age(1) | Streams large parts without holding them in memory, without acting on unverified output |
 | S16 | Text parts | A part of kind `text` is valid UTF-8 before padding; a sealer refuses one that is not, an opener rejects the message | RFC 3629; Nightside | The kind promises text, and both sides enforce it, so no client has to guess at bytes it shows as text |
+| S17 | Receipt | Ten words from the EFF large wordlist (about 129 bits); `PRK_r` = HKDF-Extract(`nightside v1 receipt`, phrase); token = HKDF-Expand(`PRK_r`, `nightside v1 receipt token`, 32); receipt id = SHA-256(`nightside v1 receipt id` \|\| token) | RFC 5869; FIPS 180-4; Nightside | No slow hash in the tree, so the phrase carries the entropy; the drop gets a token it can check and the header carries only its hash |
+| S18 | Reply key | seed = HKDF-Expand(`PRK_r`, `nightside v1 reply key` \|\| be(suite, 2), 32), the KEM private key seed; public key by the KEM's key generation from the seed; reply sealed as any message to one wrap with kid `reply` | draft-connolly-cfrg-xwing-kem-11, 5.2.1; draft-irtf-cfrg-concrete-hybrid-kems-04, 4.3; Nightside | The sender re-derives the key from the words alone; the seed is the private key form both launch suites already use |
+| S19 | Reply signature | Both owner keys over `["nightside reply", receipt id, SHA-256 of the reply envelope]` | schema decision 9; Nightside | The descriptor's signature scheme under a new context; covers every byte of the reply and binds it to one receipt |
 ## Library mapping (informative)
 
 Project rule: cryptography only through libcrux, and HPKE only through hpke-rs on its libcrux backend. Versions and licenses below are as resolved by a scratch Cargo build on crates.io in December 2026 (rustc 1.89.0), for the host (aarch64-apple-darwin) and for `wasm32-unknown-unknown` with the library `no_std`.
@@ -291,6 +377,10 @@ The scratch build replayed the draft-ietf-hpke-pq-05 test vectors A.5 (MLKEM768-
 | STREAM | Hoang, Reyhanitabar, Rogaway, Vizár, "Online Authenticated-Encryption and its Nonce-Reuse Misuse-Resistance", CRYPTO 2015, LNCS 9215, pp. 493 to 517 | | [doi 10.1007/978-3-662-47989-6_24](https://doi.org/10.1007/978-3-662-47989-6_24), [ePrint 2015/189](https://eprint.iacr.org/2015/189) |
 | Padme | Nikitin, Barman, Lueks, Underwood, Hubaux, Ford, "Reducing Metadata Leakage from Encrypted Files and Communication with PURBs", PoPETs 2019 (4), pp. 6 to 33 | 4.4, Algorithm 1 | [PoPETs](https://petsymposium.org/popets/2019/popets-2019-0056.pdf), [arXiv 1806.03160](https://arxiv.org/abs/1806.03160) |
 | SHA-256 | FIPS 180-4 | 6.2 | [NIST](https://csrc.nist.gov/pubs/fips/180-4/upd1/final) |
+| X-Wing decapsulation key as a 32-byte seed, `GenerateKeyPairDerand` (S18) | draft-connolly-cfrg-xwing-kem-11 | 5.1, 5.2, 5.2.1 | [datatracker](https://datatracker.ietf.org/doc/html/draft-connolly-cfrg-xwing-kem) |
+| MLKEM1024-P384 `Nseed` and `Ndk` of 32 bytes (S18) | draft-irtf-cfrg-concrete-hybrid-kems-04 | 4.3 | [datatracker](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-concrete-hybrid-kems) |
+| `kem_key_gen_derand`: KEM key pair from a seed (S18) | `hpke-rs-crypto` 0.8.0 `HpkeCrypto`; `hpke-rs-libcrux` 0.8.1 source, `kem_key_gen_derand` for `MlKem1024P384` and `XWingDraft06` | trait docs; `src/lib.rs` | [docs.rs](https://docs.rs/hpke-rs-crypto/0.8.0/hpke_rs_crypto/trait.HpkeCrypto.html) |
+| EFF large wordlist, 7,776 words (S17) | Electronic Frontier Foundation, "Dice-generated passphrases" | whole | [eff.org/dice](https://www.eff.org/dice) |
 | Deterministic CBOR | RFC 8949 | 4.2.1 | [rfc8949](https://www.rfc-editor.org/rfc/rfc8949.html#section-4.2.1) |
 
 Fetched and checked: every row except two. The STREAM paper's PDF refused automated download (HTTP 403); its ePrint abstract page and its CRYPTO 2015 listing were checked, and the nonce layout used here is taken from the age specification, which cites it. FIPS 180-4 and RFC 8949 were not re-fetched; they are cited as spec/schema.md already uses them.

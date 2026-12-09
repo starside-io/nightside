@@ -2,7 +2,7 @@
 
 Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design/nightside-protocol.html`).
 
-This is the overview. The normative wire version 1 rules are in [spec/schema.md](schema.md), [spec/sealing.md](sealing.md), [spec/carriers/http.md](carriers/http.md) and [spec/suites.md](suites.md); where this page and those differ, they win. Receipts, replies, the multi-part upload API, the armor text block, the DNS and relay carriers and the no-JavaScript paths are not built in 0.1: what this page says about them is design intent and may change. The armor text block ([spec/armor.md](armor.md)), the no-JavaScript paths ([spec/carriers/http.md, H17 to H22](carriers/http.md#no-script-paths-h17)) and the client rules for onion addresses ([spec/carriers/onion.md](carriers/onion.md)) are built in 0.2. The multi-part upload API and reading a message by part and chunk are specified for 0.3, not built yet ([spec/carriers/http.md, H23 to H31](carriers/http.md#multi-part-messages-h23)).
+This is the overview. The normative wire version 1 rules are in [spec/schema.md](schema.md), [spec/sealing.md](sealing.md), [spec/carriers/http.md](carriers/http.md) and [spec/suites.md](suites.md); where this page and those differ, they win. Receipts, replies, the multi-part upload API, the armor text block, the DNS and relay carriers and the no-JavaScript paths are not built in 0.1: what this page says about them is design intent and may change. The armor text block ([spec/armor.md](armor.md)), the no-JavaScript paths ([spec/carriers/http.md, H17 to H22](carriers/http.md#no-script-paths-h17)) and the client rules for onion addresses ([spec/carriers/onion.md](carriers/onion.md)) are built in 0.2. Receipts and replies ([spec/carriers/http.md, H32 to H35](carriers/http.md#receipts-get-addrreceiptstoken-h32)) and key addresses and the DNS record ([spec/discovery.md](discovery.md)) are specified for 0.4, not built yet. The multi-part upload API and reading a message by part and chunk are specified for 0.3, not built yet ([spec/carriers/http.md, H23 to H31](carriers/http.md#multi-part-messages-h23)).
 
 ## Principles, in order of priority
 
@@ -63,7 +63,7 @@ Holds device keys and the owner signing keys (Ed25519 and ML-DSA-87, both requir
 | **Header** | Carrier and owner | Version, suite id, optional receipt id, profile, content key wrapped per recipient, padded part sizes, optional proof of work or invite token, optional sealing marker. The envelope id is never carried: it is SHA-256 of the header ([spec/schema.md, Header](schema.md#header), decision 20). |
 | **Manifest** | Owner only | Type, optional sender details, body, reply key, and the list of parts with name, media type, size and hash. |
 | **Part** | Owner only | One piece of the message: text, JSON, file, secret or a reference. Split into fixed-size chunks. |
-| **Receipt** | Sender only | A short passphrase that lets the sender check delivery and read a reply. The header carries only an opaque receipt id; how the passphrase, the receipt id and the reply key relate is deferred to 0.4 ([spec/schema.md, Receipt](schema.md#receipt-deferred)). Not built in 0.1. |
+| **Receipt** | Sender only | Ten words that let the sender check delivery and read a reply. The header carries only a receipt id derived from them ([spec/sealing.md, S17](sealing.md#receipt-phrase-receipt-token-and-receipt-id-s17); [spec/schema.md, Receipt](schema.md#receipt)). Specified for 0.4, not built yet. |
 
 ### Encoding: CBOR
 
@@ -105,8 +105,8 @@ HTTP and onion carriers share this API ([spec/carriers/http.md](carriers/http.md
 | `GET {addr}/messages/{id}/head` | Owner, signed | The header and the sealed manifest (part 0). |
 | `GET {addr}/messages/{id}/{part}/{n}` | Owner, signed | Any chunk of parts 1 to N, on demand. |
 | `POST {addr}/inbox/ack` | Owner, signed | Confirms receipt. Deletes, unless the profile archives. |
-| `POST {addr}/messages/{id}/reply` | Owner, signed | Leaves a reply sealed to the sender's one-time reply key. |
-| `GET {addr}/receipts/{id}` | Sender, receipt | Delivery status and any sealed reply. |
+| `POST {addr}/replies/{receipt-id}` | Owner, signed | Leaves a signed reply sealed to the sender's one-time reply key. |
+| `GET {addr}/receipts/{token}` | Sender, receipt | Delivery status and any sealed reply. |
 
 ### Profiles
 

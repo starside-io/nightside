@@ -14,7 +14,9 @@ The HTTP API that the `http` carrier (carrier kind 1) and the `onion` carrier (k
 - Built in 0.2: the no-JavaScript paths, `POST {addr}/paste` and `POST {addr}/file`, their HTML responses and the no-script page at `GET {addr}/paste` (H17 to H20); a drop serving the form bundle itself (H21); and the browser form with scripts off (H22). The armor text block they carry is in [spec/armor.md](../armor.md), and the client rules for onion addresses are in [spec/carriers/onion.md](onion.md).
 - Specified for 0.3, not built yet: multi-part messages (H23), the upload API (`POST {addr}/uploads`, `PUT {addr}/uploads/{id}/{part}/{n}`, `POST {addr}/uploads/{id}/commit`, H24 to H27), reading a message by head and chunk (H28), storage for uploads (H29), streaming (H30), and the no-script paths and the browser form with uploads (H31).
 
-Out of scope, and listed under [Deferred](#deferred): the service sealed form, receipts, replies, the DNS and relay carriers, discovery beyond the well-known location, and any proof of work algorithm.
+- Specified for 0.4, not built yet: receipts (`GET {addr}/receipts/{token}`, H32), replies (`POST {addr}/replies/{receipt-id}`, H33), their storage (H34) and their clients (H35). Key addresses and the DNS record that lead a client to a drop are in [spec/discovery.md](../discovery.md).
+
+Out of scope, and listed under [Deferred](#deferred): the service sealed form, the DNS and relay carriers, and any proof of work algorithm.
 
 A drop is the server side of this API. It holds the owner's signed descriptor (public keys only) and sealed envelopes. It never holds a private key and never reads a plaintext.
 
@@ -52,11 +54,13 @@ cursor = bstr .size (1..64)   ; opaque to the owner, chosen by the drop
 | `POST {addr}/uploads/{id}/commit` (0.3, optional) | Sender | `part-chunks` (part 0) | 204, no body | H26 |
 | `GET {addr}/messages/{id}/head` (0.3) | Owner, signed | none | 200, `envelope-head` | H28 |
 | `GET {addr}/messages/{id}/{part}/{n}` (0.3) | Owner, signed | none | 200, one chunk, `application/octet-stream` | H28 |
+| `GET {addr}/receipts/{token}` (0.4, optional) | Sender, with the receipt token | none | 200, `receipt-state` | H32 |
+| `POST {addr}/replies/{receipt-id}` (0.4, optional) | Owner, signed | `reply` | 204, no body | H33 |
 | `OPTIONS` on any path above | Browser preflight | none | 204 | H15 |
 
 - A request to any other path under `{addr}`, or to `/.well-known/nightside` with any method but GET, HEAD or OPTIONS, gets the error of H4: 404 `not-found` for an unknown path, 405 `method` for a known path with another method.
 - The only query parameter defined is `after` on `GET {addr}/inbox`. Any other query parameter, or a query on any other endpoint, gets 400 `malformed`. A preflight `OPTIONS` (H15) is answered whatever its query, because a browser sends it to the URL of the request it precedes, query included.
-- On the owner endpoints (three in 0.1, five from 0.3) the drop checks owner authentication (H7) before anything else that depends on the path, the query or the body. An unauthenticated request gets 401 `auth` whether or not the id, the cursor or the body is valid, so a caller without the owner keys cannot tell whether a message id exists (decision 22).
+- On the owner endpoints (three in 0.1, five from 0.3, six from 0.4) the drop checks owner authentication (H7) before anything else that depends on the path, the query or the body. An unauthenticated request gets 401 `auth` whether or not the id, the cursor or the body is valid, so a caller without the owner keys cannot tell whether a message id exists (decision 22).
 
 ## Addresses and versioning (H2)
 
@@ -172,7 +176,7 @@ A drop MUST make these checks in this order and answer with the first that fails
 - It MUST NOT try to open, decrypt or parse any chunk, the manifest included. It cannot, and trying would mean holding keys.
 - It MUST NOT check the message type against `accepts`: the type is inside the sealed manifest. `accepts` guides senders only.
 - It MUST NOT require that every descriptor recipient has a wrap. A sender may seal to some recipients only.
-- It MUST NOT check the `gate` or the `receipt` field. Both are stored as part of the header and ignored in 0.1 (H12; receipts are 0.4).
+- It MUST NOT check the `gate` or the `receipt` field. Both are stored as part of the header and ignored in 0.1 (H12). From 0.4 a drop that offers receipts files a 32-byte `receipt` at commit (H32), and still never refuses a message because of the field.
 - It MUST NOT change a byte of the envelope. What it stores and later serves is exactly the body it received, so the owner computes the same envelope id.
 - It MUST NOT look for, record or act on anything that identifies the sender (H14).
 
@@ -471,6 +475,7 @@ ack = [+ envelope-id]       ; at most 256 ids, no repeats
 - An empty list, more than 256 ids, or a repeated id gets 400 `malformed`. The body cap is 16,384 bytes (H15).
 - Response: 204 No Content, once every deletion in the list is durable. If the drop fails partway, it answers 5xx and the owner sends the same ack again.
 - An owner SHOULD ack a message once it has stored it locally, including a message that failed to open: a drop cannot tell a bad message from a good one, and an unacknowledged message only waits for its expiry.
+- From 0.4, ack of a message with a receipt marks the receipt acknowledged before the message is deleted (H32, H34).
 - From 0.3, ack of a message that arrived as an upload also deletes its upload, and its chunks are removed within 86,400 seconds (H27, H29). An ack covers every part, fetched or not (H28).
 
 ### Example
@@ -568,7 +573,7 @@ THREAT_MODEL.md promises no IP logs, coarse timestamps, and nothing readable on 
 - A drop MUST NOT keep any record of a message after its ack deletes it or after it expires, apart from bytes waiting for physical removal under H13, and MUST NOT keep the ids of acknowledged messages.
 - A drop MUST NOT store any secret: no private key, no token, no password. The only owner material it holds is the signed descriptor.
 - A drop MUST NOT store anything about the owner's requests except the replay cache hashes of H7.
-- For uploads (0.3), the rules of H29 apply in addition.
+- For uploads (0.3), the rules of H29 apply in addition. For receipts and replies (0.4), H34 changes the rule above on records kept after an ack.
 
 **Logged**
 
@@ -621,6 +626,7 @@ Access-Control-Max-Age: 7200
 | `POST {addr}/uploads` body (0.3) | The compact cap of H6 step 3. Over it: 413 `too-large` |
 | `PUT {addr}/uploads/{id}/{part}/{n}` body (0.3) | 1,048,592 bytes, and exactly the chunk's length (H25). Over it: 413 `too-large` |
 | `POST {addr}/uploads/{id}/commit` body (0.3) | The compact cap of H6 step 3. Over it: 413 `too-large` |
+| `POST {addr}/replies/{receipt-id}` body (0.4) | The compact cap of H6 step 3 plus 8,192 bytes (H33). Over it: 413 `too-large` |
 | Any `GET` or `OPTIONS` body | 0 bytes. Any body: 400 `malformed` |
 | `Authorization` field value | 7,168 characters. Over it: 401 `auth` |
 | Request target | 512 bytes. Over it: 414, with no body |
@@ -643,7 +649,7 @@ The drop's front end (a reverse proxy, a platform) MUST let an `Authorization` f
 
 **Nothing kept, nothing else contacted.** The form MUST NOT store anything in browser storage (cookies, `localStorage`, `sessionStorage`, IndexedDB, the Cache API) and MUST NOT send a request to any origin other than the origin of `to`, the origins of the addresses in the verified descriptor, and the origin the form script was loaded from.
 
-**Success.** On a 2xx answer (H6) the form shows that the message was sent, and shows no receipt: receipts are 0.4.
+**Success.** On a 2xx answer (H6) the form shows that the message was sent, and shows no receipt: receipts are 0.4. From 0.4 it shows the receipt phrase it drew, once (H35).
 
 ## No-script paths (H17)
 
@@ -1069,11 +1075,108 @@ The form contacts the same origins as before (H16). A `PUT` and a body of `appli
 
 **`ref` parts** stay deferred (spec/schema.md, Deferred): multi-part needs none.
 
+## Receipts: GET {addr}/receipts/{token} (H32)
+
+Specified for 0.4, not built yet. A sender who set a receipt (spec/sealing.md, S17) can ask the drop, with nothing but its ten words, whether the owner has its message, and fetch the owner's reply. A drop MAY offer receipts; one that does not answers every path of H32 and H33 with 404 `not-found`, as a 0.3 drop does (decision 68).
+
+**Filing a receipt.** When a drop that offers receipts commits a message (H6 step 11, H18, H26 step 10) whose header has a `receipt` of exactly 32 bytes, it files a receipt under that receipt id, create if absent, with the message's expiry (H11). A receipt id of any other length is ignored, as in 0.3, and never makes a message fail: H6 "What a drop MUST NOT check or do" still holds. A repeat of a message files nothing new. If a receipt is already filed under that id (a sender that reused a phrase, or a header copied with its receipt id into another message), the first stays and the later message has no receipt of its own (decision 68).
+
+**Asking.** `{token}` is the receipt token in the 52-character text form of H3. A drop:
+
+1. **Rate.** As H6 step 1: 429 `busy`.
+2. **Token.** Decodes `{token}` (exactly 52 characters of lowercase base32, 32 bytes), computes the receipt id `SHA-256("nightside v1 receipt id" || token)` (S17), and looks it up.
+3. If the token does not decode, or no unexpired receipt is filed under that id, 404 `not-found`. The answer is the same for a token that never existed, an expired receipt and a malformed token, so the drop says nothing about receipts to a caller without a token (decision 69).
+4. Otherwise 200, `Content-Type: application/cbor`, `Cache-Control: no-store`, with:
+
+```cddl
+receipt-state = {
+  1 => &(held: 1, acknowledged: 2),   ; status
+  ? 2 => reply,                       ; the owner's reply, if there is one (H33)
+}
+```
+
+| Status | Means | Who learns it |
+|---|---|---|
+| `held` (1) | The drop has committed the message and the owner has not acknowledged it | The holder of the token |
+| `acknowledged` (2) | The owner acknowledged it (H10): the owner has it. On a profile that does not archive, the drop has deleted the message itself | The holder of the token |
+| A `reply` present | The owner answered (H33) | The holder of the token, who alone can open it (S18) |
+| 404 | No such receipt: never filed, expired, or never sent | Anyone |
+
+The set is the smallest that answers the sender's two questions, "did it arrive" and "did they read it, and say anything" (decision 70). There is no "fetched" status, because it would tell the token's holder when the owner reads its inbox, and no "expired" status, because a drop keeps no record past expiry.
+
+**The token is a capability.** It is 32 bytes from HKDF, so it cannot be guessed. Only the phrase gives it; the header, which every carrier sees, carries only its hash. Whoever learns a token (from the sender, or from a log of request paths, which H14 forbids the drop to write) can see the status and fetch the sealed reply, but cannot open the reply or learn the phrase. A drop MAY limit the rate of these requests as H14 allows. A sender SHOULD ask through Tor when it sent through Tor (spec/carriers/onion.md, O4): the request ties whoever asks to the message.
+
+**No answer when sending** (decision 71). `POST {addr}/messages`, the no-script paths and the upload commit answer exactly as before: 204, or the fixed success page of H19, with no receipt in the body. The sender already has its phrase; anything else would break H6, "Duplicates and why they are not an oracle", and decision 42.
+
+**Lifetime** (decision 72). A receipt lasts until the message's expiry (H11, `hour + 3,600 + ttl`), whether or not the owner acknowledges it and whether or not the profile archives. From that second on it is 404, with its reply.
+
+## Replies: POST {addr}/replies/{receipt-id} (H33)
+
+Specified for 0.4, not built yet. The owner answers a message by posting one sealed reply, filed under the message's receipt id. `{receipt-id}` is the header's 32-byte `receipt` in the text form of H3. The path names the receipt, not the message, because the owner may reply after acknowledging, when the drop no longer holds the message or its envelope id (decision 73).
+
+The body, `Content-Type: application/cbor`:
+
+```cddl
+reply = [
+  envelope,                 ; the reply: a compact envelope (spec/sealing.md, S18)
+  owner-sig,                ; both owner signatures over reply-to-sign (S19)
+]
+```
+
+Owner authentication (H7) comes first, as for every owner endpoint. Then, in this order, with the first that fails answered:
+
+1. **Media type.** `application/cbor`, or 415 `media-type`.
+2. **Size.** The body is at most `C + 8,192` bytes, `C` the compact cap of H6 step 3, or 413 `too-large`. 8,192 bytes cover the two signatures (4,691 bytes) and their framing (decision 74).
+3. **Receipt.** An unexpired receipt is filed under `{receipt-id}` (H32), or 404 `not-found`.
+4. **Decode.** The body decodes strictly as `reply`, and its envelope as H6 step 4 says, or 400 `malformed`.
+5. **Shape.** The envelope's header has exactly one wrap, with `kid` `reply` (hex `7265706c79`), a `suite` the descriptor lists, and no `receipt`, `gate` or `sealed` field; its chunks follow the layout of H6 step 9. Otherwise 422 `recipient`, `suite` or `layout`, or 400 `malformed` for a field that must be absent.
+6. **Envelope size.** The envelope is at most `C` bytes, or 413 `too-large`. A reply is compact only in 0.4.
+7. **Signature.** `owner-sig` has exactly the descriptor's owner algorithms and each verifies over `reply-to-sign` built from `{receipt-id}` and SHA-256 of the envelope's bytes (S19), or 400 `malformed`. The drop checks it so a bug in the owner's client is caught at once; the sender checks it again.
+8. **Room.** 503 `full`, as H6 step 10.
+9. **Store.** One reply per receipt (decision 74): if none is filed, the drop files this one, create if absent, with the receipt's expiry; if the same bytes are filed, nothing changes; if other bytes are, 409 `conflict`.
+
+On success, 204 No Content. Sent again, the same reply gets the same answer.
+
+**What the drop learns.** That the owner answered a receipt, the reply's size, and (from the request) roughly when, which it does not store. The reply is sealed to a key only the phrase gives, so the drop cannot read it, and it learns nothing that ties the receipt to the sender beyond the receipt id it already filed. The sender's later `GET` is the only link between the reply and whoever asks for it (H32).
+
+## Storage and logs for receipts (H34)
+
+Specified for 0.4, not built yet. Receipts and replies use the five store operations of H13 with create-if-absent entries only, so no entry is ever rewritten (decision 76). One layout (informative), next to those of H13 and H29:
+
+| Key | Value | Expiry |
+|---|---|---|
+| `t/` and the receipt id | empty | the message's expiry |
+| `a/` and the receipt id | empty: the owner acknowledged | the same |
+| `p/` and the receipt id | the `reply` body as received | the same |
+
+- **Commit** writes `t/` before the index entry that makes the message visible, so a listed message always has its receipt.
+- **Ack** (H10), for each message with a 32-byte receipt id, reads the receipt id from the stored header and writes `a/` before it deletes the index entry, so an ack never loses its status.
+- A receipt's status is `acknowledged` when `a/` exists, else `held`; its reply is `p/`.
+
+**What a drop stores, and the change to H14.** H14 says a drop keeps no record of a message after its ack. A receipt is that record, kept on purpose and as little of it as works: for a message with a receipt, a drop that offers receipts keeps, after the ack and until the message's expiry, the receipt id, the fact of the ack, and the reply. It MUST NOT keep with them the envelope id, the commit hour, the header or anything else of the message, so once the message is deleted the store ties a receipt id to no message: someone who seizes it learns that some message with that receipt id was acknowledged, and can link it to a message only with that message's header in hand. A drop MUST NOT log a receipt token or a receipt id (both are in request paths, H14).
+
+## Receipts and replies in clients (H35)
+
+Specified for 0.4, not built yet.
+
+**Sender** (decision 77).
+
+- A sender's client draws a receipt phrase and sets the header's `receipt` and the manifest's `reply` (S17, S18) by default for the `tip` and `contact` profiles, and MUST NOT set them for a profile without replies (S18). The CLI's `--no-receipt` turns them off.
+- It shows the phrase once, after the drop's 2xx answer, with the drop address the sender will need to ask (a name address, key address or URL), and an instruction to write both down. It MUST NOT write the phrase to disk, browser storage or a log. The CLI prints it on standard output; `nightside seal`, which writes a file for the no-script paths (H17), prints it when it writes the file, since the receipt id is already in the header.
+- To check, the client takes the phrase and the address, resolves and verifies the descriptor (spec/discovery.md; H5), derives the token, and sends `GET {addr}/receipts/{token}` through the address O4 picks. If there is a reply, it verifies the signature (S19) against the verified descriptor's owner keys, then opens the reply with the reply key (S18), and shows it. A reply that does not verify is discarded unopened.
+- A sender with scripts off writes the phrase down from the CLI and checks with the CLI's `receipt` command; the no-script page (H20) SHOULD say so.
+
+**Browser form.** With scripts on, the form draws the phrase in the browser, shows it once on success with the instruction to write it down, and keeps nothing (H16). The same package offers a second element that takes a phrase and checks a receipt as above.
+
+**Owner.** The owner's client reads the receipt id from the message's header and the reply key from its manifest, seals a reply to it (S18: one wrap, kid `reply`, the message's profile, type `reply/v1`), signs it (S19), and posts it (H33) before the message expires. It MAY reply after acknowledging the message.
+
+**Interoperability with 0.3.** A 0.3 drop stores the `receipt` field and ignores it (H6), and answers H32 and H33 with 404, which a 0.4 sender reports as "no receipt at this drop: it may not keep receipts, or the receipt expired". A 0.3 sender sets no receipt, and a 0.4 drop files none. A 0.3 owner's client ignores the manifest's `reply`.
+
 ## Decisions
 
 The owner answers by number.
 
-The owner accepted decisions 1 to 34 as proposed for wire version 1. Decisions 35 to 50 are the defaults taken for 0.2, and decisions 51 to 67 the defaults taken for 0.3, under the owner's standing instruction; each can be overturned by number.
+The owner accepted decisions 1 to 34 as proposed for wire version 1. Decisions 35 to 50 are the defaults taken for 0.2, decisions 51 to 67 the defaults taken for 0.3, and decisions 68 to 77 the defaults taken for 0.4, under the owner's standing instruction; each can be overturned by number.
 
 | # | Decision | Draft proposes | Alternatives | Why |
 |---|---|---|---|---|
@@ -1144,8 +1247,20 @@ The owner accepted decisions 1 to 34 as proposed for wire version 1. Decisions 3
 | 65 | Room at open | Counts bytes actually stored; opening reserves nothing | Reserve the declared size at open | Otherwise anyone could hold a drop's room by sending headers alone |
 | 66 | New error codes | `conflict` (14) and `incomplete` (15), both 409 | Reuse `layout` (422) | Both are fixable by the sender in different ways: give up on that message, or send the missing chunks |
 | 67 | Upload state | `{have, expires}`: one bitmap per part, high bit first, and the expiry time | A list of missing chunk numbers; an offset per part | 128 bytes for a gigabyte; parallel sends leave holes an offset cannot describe |
+| 68 | Receipts on a drop | Optional; filed at commit for a 32-byte `receipt` only, create if absent, first one kept; never a reason to refuse a message | Required on every 0.4 drop; refuse other lengths | A 0.3 message and a 0.3 drop keep working; no new reject |
+| 69 | Asking for a receipt | `GET {addr}/receipts/{token}`, the token in the path; 404 for every miss | The receipt id in the path; a `POST` with the token in the body | Only the phrase gives the token, while the header gives everyone the id; a path keeps it a plain `GET` with no body |
+| 70 | Receipt status | `held` or `acknowledged`, plus the reply if any | Add `fetched` and `expired` | Answers "did it arrive, did they read it" without telling anyone when the owner reads its inbox, and without records past expiry |
+| 71 | Answer when sending | Unchanged: no receipt in any send response | A receipt status body on 2xx, as decision 9 left room for | The sender already holds its phrase; a body would break the duplicate rule and decision 42 |
+| 72 | Receipt lifetime | Until the message's expiry, ack or not | Until the ack; a fixed time | The sender needs the status and the reply after the owner reads it |
+| 73 | Reply path | `POST {addr}/replies/{receipt-id}` | `POST {addr}/messages/{id}/reply`, the overview's path | The owner may reply after an ack, when the drop no longer holds the message, and keeping its envelope id would break H14 |
+| 74 | Replies per message | One, compact only, body up to `C + 8,192` bytes | Several; uploads for replies | Smallest thing that answers a message; a source can send again with a new receipt to continue |
+| 75 | Reply signature on the drop | The drop verifies it before storing | Store it unchecked | Catches an owner client bug at once; costs one verification per reply |
+| 76 | Receipt storage | Create-if-absent entries for the receipt, its ack and its reply, with the message's expiry; nothing that links them to the envelope id | A status field rewritten in place | Fits the five store operations, which have no update; a seized store ties no receipt to a message |
+| 77 | Client defaults | A receipt and a reply key for `tip` and `contact` by default, `--no-receipt` to skip; the phrase shown once, never stored | Receipts only on request; save the phrase to a file | A source who did not ask for a receipt cannot get an answer; a stored phrase is a trace on the device |
 
 ## Deferred
+
+Specified for 0.4, and so no longer deferred: receipts and replies (H32 to H35, with the reply path renamed `POST {addr}/replies/{receipt-id}`, decision 73), and discovery by key address and DNS record ([spec/discovery.md](../discovery.md)).
 
 Specified for 0.3, and so no longer deferred: the multi-part upload API, `POST {addr}/uploads`, `PUT {addr}/uploads/{id}/{part}/{n}` and `POST {addr}/uploads/{id}/commit` (H23 to H27, the overview's `/seal` renamed `/commit`, decision 57), and part and chunk fetch with `GET {addr}/messages/{id}/head` and `GET {addr}/messages/{id}/{part}/{n}` (H28).
 
@@ -1157,8 +1272,8 @@ Specified for 0.2, and so no longer deferred: the no-JavaScript paths `POST {add
 | Tor embedded in a Nightside package (Arti or any other) | Not scheduled. Never in an existing package: if ever built, it is a separate transport package ([spec/carriers/onion.md, O1](onion.md#what-02-ships-o1)) |
 | Tor's onion service proof of work | Not protocol: a setting of the operator's tor (`HiddenServicePoWDefensesEnabled`), which needs nothing from the drop ([spec/carriers/onion.md, O8](onion.md#running-a-drop-as-an-onion-service-o8)) |
 | Splitting one message across several carriers (a manifest by one carrier, chunks by another) | Not in 0.3: every chunk of an upload goes to one drop |
-| `POST {addr}/messages/{id}/reply`, `GET {addr}/receipts/{id}`, receipts and replies, a receipt body on the `POST {addr}/messages` response, and a receipt on the success page of H19 | 0.4 |
-| Discovery beyond `/.well-known/nightside` (DNS record, key addresses) | 0.4 |
+| A receipt body on the `POST {addr}/messages` response, and a receipt on the success page of H19 | Not planned (decision 71) |
+| Several replies to a message, replies to a reply, and replies larger than the compact cap | After 0.4 (decision 74) |
 | DNS carrier | 0.5 |
 | Relay carrier, and archive retention on relays | 0.6 |
 | Proof of work algorithm, gate bytes and difficulty (decision 19), for messages from the browser, the CLI and a pasted block alike | A gate specification, before `contact` requires proof of work; not in 0.2 |
@@ -1166,7 +1281,7 @@ Specified for 0.2, and so no longer deferred: the no-JavaScript paths `POST {add
 | Signed app and agent keys (`report`, `agent`) and edge sealing (`hook`) on a drop | When those profiles ship; no roadmap step yet |
 | Several owners under one origin (decision 3) | When a host needs it |
 | A number for the random listing delay of H14 | Not in 0.1 |
-| Registration of the well-known name and the authentication scheme (decision 29) | Before 1.0 |
+| Registration of the well-known name, the authentication scheme and the underscored DNS name `_nightside` (decision 29; spec/discovery.md, D8) | Before 1.0 |
 
 ## Changes this implies for spec/schema.md
 

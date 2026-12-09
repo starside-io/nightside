@@ -323,9 +323,13 @@ The header inside the envelope is encoded exactly as it is hashed, so the envelo
 ]
 ```
 
-## Receipt (deferred)
+## Receipt
 
-Receipts ship at 0.4. This draft reserves only the header's `receipt` field (key 3), an opaque byte string set by the sender and used as the id in `GET /v1/receipts/{id}`. The passphrase, wordlist, how the receipt id and reply key are derived, and the receipt id's size are all deferred.
+Specified for 0.4, not built yet. The header's `receipt` (key 3) and the manifest's `reply` (key 4) are the fields wire version 1 already reserved for receipts and replies; 0.4 uses them as they are, and adds no field.
+
+- `receipt`, when a sender sets it, is the 32-byte receipt id derived from a ten-word receipt phrase ([spec/sealing.md, S17](sealing.md#receipt-phrase-receipt-token-and-receipt-id-s17), decisions 39 and 40). The decoder still takes any byte string, so every message valid in 0.3 stays valid; a drop files a receipt only for a 32-byte id and otherwise ignores the field, as it always has ([spec/carriers/http.md, H32](carriers/http.md#receipts-get-addrreceiptstoken-h32)).
+- `reply` is the one-time reply public key derived from the same phrase (S18), set only when `receipt` is set.
+- The reply is a sealed message of its own, carried with the owner's signature (S19) in a `reply` object ([spec/carriers/http.md, H33](carriers/http.md#replies-post-addrrepliesreceipt-id-h33), decision 41).
 
 ## Owner key, signature and fingerprint
 
@@ -385,13 +389,13 @@ Proposal, in the TLSA and SSHFP style: the owner fingerprint is SHA-256 over the
 _nightside.tips.example.com.  TXT  "v=ns1; k=abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst; d=https://drop.example.com/v1"
 ```
 
-The rest of the record grammar and the six words ship with discovery at 0.4.
+The record's name, its full grammar and the key address are specified for 0.4 in [spec/discovery.md, D2 and D3](discovery.md#key-address-d2). The six words stay out of 0.4 (spec/discovery.md, Design intent).
 
 ## Open decisions
 
 The owner answers by number.
 
-The owner accepted decisions 1 to 37 as proposed for wire version 1. Decision 38 is a default taken for 0.3 under the owner's standing instruction, with no change to the wire format; it can be overturned by number.
+The owner accepted decisions 1 to 37 as proposed for wire version 1. Decision 38 is a default taken for 0.3, and decisions 39 to 41 defaults taken for 0.4, under the owner's standing instruction, with no change to the wire format; each can be overturned by number.
 
 | # | Decision | Draft proposes | Alternatives | Why |
 |---|---|---|---|---|
@@ -433,10 +437,13 @@ The owner accepted decisions 1 to 37 as proposed for wire version 1. Decision 38
 | 36 | Read once | No field. `secret` is read once and every other profile is not, as the profile table says; the `file` profile's "Optional" is deferred | A descriptor profile rule (`? 3 => true` in `profile-rules`), set by the owner per drop; a header flag set by the sender per message | Read once is enforced by the carrier, so it cannot live in the sealed manifest. Who chooses it for `file` (owner or sender) is open. |
 | 37 | Archive outside `tip` | Invalid: only the `tip` entry of `profiles` may set `archive`; a decoder rejects any other, and a signer refuses to sign it | Ignore `archive` where the profile table does not allow it; leave the check to carriers | The profile table allows archive on `tip` only. A flag that is signed but ignored promises a retention no carrier keeps, and a check in the decoder reaches every client and drop at once. |
 | 38 | Which bytes `limits.message` counts | The length of the message's compact envelope (the deterministic CBOR of `[header, + part-chunks]`), whether it is sent as one request or as an upload | The sum of the sealed chunks; the sum of the padded plaintexts; the plaintext size | One number for both ways a message travels, the same number the inbox reports as `size`, computable by a sender before sending and by a drop from the header and part 0, with no wire change |
+| 39 | Receipt phrase | Ten words from the EFF large wordlist, about 129 bits, with the derivations of spec/sealing.md S17 | Six to eight words with a slow password hash; a random file; a 16-byte value shown as base32 | No password hash in the tree, so the phrase itself carries the entropy against an offline search by anyone holding the header; words survive being written on paper |
+| 40 | Receipt id | Exactly 32 bytes when set: SHA-256 of a context string and the receipt token; other lengths still decode and are ignored by drops | 16 bytes; the token itself | Large enough to be a lookup key with no collisions; the drop checks the token against it without the header ever carrying the token |
+| 41 | Reply object | `[envelope, owner-sig]`: the reply's compact envelope and the owner's signature over it (spec/sealing.md S19); no new field in the header or manifest | A signature part inside the sealed reply; no signature | The sender checks the owner before opening anything; the drop checks it too and refuses forgeries |
 
 ## Deferred
 
-Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE parameters and content key wrapping (S1, S2), and the padding scheme (S6, S11, S14) are resolved in [spec/sealing.md](sealing.md#decisions). The bytes the form hash covers are resolved in [spec/carriers/http.md, H16](carriers/http.md#browser-form-in-01-h16). The armor text block is specified for 0.2 in [spec/armor.md](armor.md), with no header lines (armor decision 2); it wraps the compact envelope's bytes and changes nothing in this document. The upload API's request and response bodies are specified for 0.3 in [spec/carriers/http.md, H23 to H28](carriers/http.md#multi-part-messages-h23): they carry the header, the chunks and part 0 exactly as this document defines them, and add no field to any object here. Which bytes `limits.message` counts is decision 38.
+Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE parameters and content key wrapping (S1, S2), and the padding scheme (S6, S11, S14) are resolved in [spec/sealing.md](sealing.md#decisions). The bytes the form hash covers are resolved in [spec/carriers/http.md, H16](carriers/http.md#browser-form-in-01-h16). The armor text block is specified for 0.2 in [spec/armor.md](armor.md), with no header lines (armor decision 2); it wraps the compact envelope's bytes and changes nothing in this document. The upload API's request and response bodies are specified for 0.3 in [spec/carriers/http.md, H23 to H28](carriers/http.md#multi-part-messages-h23): they carry the header, the chunks and part 0 exactly as this document defines them, and add no field to any object here. Which bytes `limits.message` counts is decision 38. Receipts, the reply key and replies are specified for 0.4 ([Receipt](#receipt); spec/sealing.md, S17 to S19), and the DNS record grammar and key addresses in [spec/discovery.md](discovery.md).
 
 | What | Needed by |
 |---|---|
@@ -445,10 +452,10 @@ Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE
 | Read once for the `file` profile, and who sets it (decision 36) | When the `file` profile ships |
 | Proof of work algorithm and gate bytes, and the descriptor's `abuse` field (difficulty). Not in 0.1 ([spec/carriers/http.md](carriers/http.md#sender-gate-in-01-h12), decision 19). If the gate specification fixes difficulty per profile, the `abuse` field is not needed at all | A gate specification, before `contact` requires proof of work |
 | Invite token format | Before the `secret` profile ships |
-| Owner request signatures for reply calls. Inbox, fetch and ack are resolved by [spec/carriers/http.md, H7](carriers/http.md#owner-request-authentication-h7), which reply reuses | 0.4 |
 | `ref` part target format | After 0.3: multi-part messages do not need it ([spec/carriers/http.md, H31](carriers/http.md#paths-without-scripts-and-the-browser-form-h31)) |
-| Receipt passphrase, wordlist, receipt id derivation and size, reply key derivation, reply format | 0.4 |
-| DNS TXT grammar beyond `k=`, key address grammar, six words | 0.4 |
+| Six words for checking the owner key by eye | Not in 0.4 (spec/discovery.md, Design intent) |
+| A slow password hash for a shorter receipt phrase | A primitive outside the tree; an owner decision (spec/sealing.md, S17) |
+| Replies to a reply, and replies larger than the compact cap | After 0.4 |
 | I2P, file, QR and folder carrier kinds | 0.5 |
 | Relay retention promises, erasure coding, witness logs, Nostr wrapping | 0.6 |
 | SLH-DSA for witness logs and release signatures | 0.6 and the release process |

@@ -221,7 +221,7 @@ nightside send --to http://exampleabcxyz.onion/v1 --fingerprint <52 characters> 
     --tor-proxy socks5h://127.0.0.1:9050 --message note.txt --file report.pdf
 ```
 
-Later (key addresses and receipts, 0.4), the sketch is:
+Later (key addresses and receipts, 0.4), the sketch is the one below. Key addresses and name addresses are specified in [spec/discovery.md, D1 to D3](discovery.md#addresses-a-person-shares-d1), and the receipt is ten words ([spec/sealing.md, S17](sealing.md#receipt-phrase-receipt-token-and-receipt-id-s17)), not the six of this sketch:
 
 ```
 nightside send ns1:4fqk…@exam…xyz.onion --file report.pdf --message note.txt --armor
