@@ -12,7 +12,8 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createDrop, memoryStore } from "@nightside/drop";
 import { fetchMessage, inbox, open } from "@nightside/js/open";
-import { readConfig, Sender } from "../dist/logic.js";
+import { getDescriptor, NightsideError, seal } from "@nightside/js/seal";
+import { classify, readConfig, Sender } from "../dist/logic.js";
 import { pinSenderWasm } from "../dist/wasm.js";
 
 const root = new URL("../../../", import.meta.url);
@@ -67,8 +68,9 @@ test("a message and a file sealed by the form arrive intact", async () => {
   const sender = new Sender(config, undefined, fetch);
 
   const message = "Meet at the north gate at nine.";
+  const from = "Ada, ada@example.com";
   const fileBytes = new TextEncoder().encode("a,b\n1,2\n");
-  await sender.submit({ message, files: [new File([fileBytes], "table.csv")] });
+  await sender.submit({ message, from, files: [new File([fileBytes], "table.csv")] });
   assert.deepEqual(seen, [`GET ${ORIGIN}/.well-known/nightside`, `POST ${TO}/messages`]);
   assert.equal(wasmFetches, 1);
 
@@ -78,6 +80,7 @@ test("a message and a file sealed by the form arrive intact", async () => {
   const envelope = await fetchMessage(d, owner, page.entries[0].idText, { fetch });
   const opened = await open(envelope, recipientKeys);
   assert.equal(opened.type, "contact/v1");
+  assert.equal(opened.from, from);
   assert.equal(opened.body, 1);
   assert.equal(opened.parts.length, 2);
   assert.equal(opened.parts[0].kind, "text");
@@ -85,6 +88,26 @@ test("a message and a file sealed by the form arrive intact", async () => {
   assert.equal(opened.parts[1].kind, "file");
   assert.equal(opened.parts[1].name, "table.csv");
   assert.deepEqual(opened.parts[1].bytes, fileBytes);
+});
+
+test("an untyped or blank from field seals a manifest with no from", async () => {
+  const drop = await createDrop({
+    descriptor: read("http/descriptors/drop.cbor"),
+    store: memoryStore(),
+  });
+  const fetch = routeTo(drop);
+  const sender = new Sender(readConfig({ to: TO, fingerprint: FP }), undefined, fetch);
+  await sender.submit({ message: "one", files: [] });
+  await sender.submit({ message: "two", from: "", files: [] });
+  await sender.submit({ message: "three", from: " \t ", files: [] });
+  const d = await sender.descriptor();
+  const page = await inbox(d, owner, { fetch });
+  assert.equal(page.entries.length, 3);
+  for (const entry of page.entries) {
+    const opened = await open(await fetchMessage(d, owner, entry.idText, { fetch }), recipientKeys);
+    assert.equal("from" in opened, false);
+    assert.equal(opened.from, undefined);
+  }
 });
 
 test("the real refusals: another fingerprint, a profile not offered, too large", async () => {
@@ -105,11 +128,33 @@ test("the real refusals: another fingerprint, a profile not offered, too large",
   };
 
   assert.equal(await reason({ fingerprint: "a".repeat(52) }), "fingerprint");
+  const cause = async (attributes, given = input) => {
+    try {
+      await new Sender(readConfig({ to: TO, ...attributes }), undefined, fetch).submit(given);
+    } catch (e) {
+      return e.cause;
+    }
+    return undefined;
+  };
+  // The fingerprint refusal comes from WebAssembly, with its code.
+  const pinRefusal = await cause({ fingerprint: "a".repeat(52) });
+  assert.ok(pinRefusal instanceof NightsideError);
+  assert.equal(pinRefusal.code, "fingerprint-mismatch");
   assert.equal(await reason({ profile: "secret", type: "secret/v1" }), "profile");
   assert.equal(await reason({ type: "report/v1" }), "type");
   // drop-max: its http carrier takes at most 1,024 bytes, and no sealed
   // envelope is that small. Nothing is posted.
   assert.equal(await reason({ fingerprint: FP }), "tooLarge");
+  // The exact check in send refused it, with its code.
+  const overCap = await cause({ fingerprint: FP });
+  assert.ok(overCap instanceof NightsideError);
+  assert.equal(overCap.code, "over-compact-cap");
+  // Plaintext of exactly the cap (1,024 bytes) passes the early check and
+  // reaches that exact check; one byte more never gets to sealing.
+  const capped = (size) => ({ message: "m".repeat(size - 4), files: [new Blob(["1234"])] });
+  assert.equal((await cause({ fingerprint: FP }, capped(1024)))?.code, "over-compact-cap");
+  assert.equal(await reason({ fingerprint: FP }, capped(1025)), "tooLarge");
+  assert.equal(await cause({ fingerprint: FP }, capped(1025)), undefined, "refused before sealing");
   assert.ok(
     seen.every((line) => line.startsWith("GET ")),
     seen.join(", "),
@@ -122,4 +167,24 @@ test("the real refusals: another fingerprint, a profile not offered, too large",
   });
   const onlyTip = new Sender(readConfig({ to: TO }), undefined, routeTo(tipOnly));
   await assert.rejects(onlyTip.submit(input), (e) => e.reason === "profile");
+});
+
+test("a seal that finds another fingerprint maps by its code", async () => {
+  const drop = await createDrop({
+    descriptor: read("http/descriptors/drop.cbor"),
+    store: memoryStore(),
+  });
+  const d = await getDescriptor(TO, { fetch: routeTo(drop) });
+  const e = await seal(d, {
+    message: "x",
+    type: "contact/v1",
+    profile: "contact",
+    fingerprint: "a".repeat(52),
+  }).then(
+    () => assert.fail("sealed"),
+    (error) => error,
+  );
+  assert.ok(e instanceof NightsideError);
+  assert.equal(e.code, "fingerprint-mismatch");
+  assert.equal(classify(e, "seal", false).reason, "fingerprint");
 });

@@ -9,6 +9,7 @@ import {
   type DescriptorOptions,
   type Drop,
   getDescriptor,
+  NightsideError,
   type Sealed,
   type SealOptions,
   type SendOptions,
@@ -135,7 +136,7 @@ export function messageFor(failure: FormFailure, strings: Strings): string {
 
 /**
  * Refuses a verified descriptor that does not fit the form: another owner
- * fingerprint than the pinned one, a profile it does not offer, a type it
+ * fingerprint than the form's, a profile it does not offer, a type it
  * does not accept. Nothing is sealed for such a drop.
  */
 export function checkDrop(drop: Drop, config: Config): FormFailure | undefined {
@@ -163,7 +164,59 @@ const realCalls: Calls = { getDescriptor, seal, send };
 /** What the sender typed. */
 export interface Input {
   message: string;
+  /** The sender details field; sealed as the manifest `from` only when not blank. */
+  from?: string;
   files: readonly Blob[];
+}
+
+/** UTF-8 length of `text`, without copying it (a lone surrogate counts as U+FFFD). */
+export function utf8Length(text: string): number {
+  let length = 0;
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    if (unit < 0x80) {
+      length += 1;
+    } else if (unit < 0x800) {
+      length += 2;
+    } else if (
+      unit >= 0xd800 &&
+      unit <= 0xdbff &&
+      i + 1 < text.length &&
+      (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00
+    ) {
+      length += 4;
+      i++;
+    } else {
+      length += 3;
+    }
+  }
+  return length;
+}
+
+/**
+ * The largest envelope the address `send` uses when given none (the
+ * descriptor's first `http` address) takes, by spec/schema.md, "Compact
+ * cap": the smaller of `limits.compact` and that carrier's `max`, when it
+ * has one.
+ */
+export function compactCap(drop: Drop): number {
+  const carrier = drop.carriers.find((c) => c.kind === "http");
+  const max = carrier?.max;
+  return max === undefined ? drop.limits.compact : Math.min(drop.limits.compact, max);
+}
+
+/**
+ * Refuses, before anything is sealed, input whose plaintext alone (the
+ * message's UTF-8 bytes and the files' sizes) is already over
+ * `compactCap`: the sealed envelope can only be larger. A cheap early check only;
+ * `send` still checks the exact envelope before it posts anything.
+ */
+export function checkSize(input: Input, drop: Drop): FormFailure | undefined {
+  let size = utf8Length(input.message);
+  for (const file of input.files) {
+    size += file.size;
+  }
+  return size > compactCap(drop) ? new FormFailure("tooLarge") : undefined;
 }
 
 /** The form tried to reach an origin H16 does not allow. Never expected. */
@@ -199,16 +252,17 @@ function guardedFetch(base: () => typeof fetch, allowed: ReadonlySet<string>) {
   return { fetch: guarded as typeof fetch, track };
 }
 
-function message(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+/** The stable code of an error @nightside/js threw from WebAssembly, if it is one. */
+function codeOf(e: unknown): string | undefined {
+  return e instanceof NightsideError ? e.code : undefined;
 }
 
 /**
  * Maps an error of the descriptor step (`stage` "descriptor"), the seal
- * step or the send step to a failure. The wasm build reports rule failures
- * as an Error whose text is all there is to tell them apart: "pinned" (a
- * descriptor whose fingerprint is not the pinned one) and "compact cap" (an
- * envelope `send` refused before sending, crates/nightside-wasm).
+ * step or the send step to a failure. Errors from WebAssembly are told
+ * apart by their stable code only (a NightsideError): `fingerprint-mismatch`
+ * (the descriptor's fingerprint is not the one the form expects) and
+ * `over-compact-cap` (an envelope `send` refused before sending).
  */
 export function classify(
   e: unknown,
@@ -239,16 +293,18 @@ export function classify(
     }
     return new FormFailure("refused", e.code ?? String(e.status), { cause: e });
   }
-  const text = message(e);
+  const code = codeOf(e);
   if (stage === "descriptor" && !(e instanceof OriginRefused)) {
-    return new FormFailure(/pinned/.test(text) ? "fingerprint" : "descriptor", undefined, {
-      cause: e,
-    });
+    return new FormFailure(
+      code === "fingerprint-mismatch" ? "fingerprint" : "descriptor",
+      undefined,
+      { cause: e },
+    );
   }
-  if (stage === "seal" && /expected fingerprint/.test(text)) {
+  if (stage === "seal" && code === "fingerprint-mismatch") {
     return new FormFailure("fingerprint", undefined, { cause: e });
   }
-  if (stage === "send" && /compact cap/.test(text)) {
+  if (stage === "send" && code === "over-compact-cap") {
     return new FormFailure("tooLarge", undefined, { cause: e });
   }
   return new FormFailure("failed", undefined, { cause: e });
@@ -272,7 +328,7 @@ export class Sender {
 
   /**
    * The drop's descriptor, fetched from the origin of `to` and verified
-   * (both owner signatures, and the pinned fingerprint when there is one),
+   * (both owner signatures, and the form's fingerprint when it has one),
    * then checked against the form's profile and type. Fetched once; a
    * failure is forgotten, so the next call fetches again.
    */
@@ -330,6 +386,10 @@ export class Sender {
   async #submit(input: Input): Promise<void> {
     const { config } = this;
     const drop = await this.descriptor();
+    const tooLarge = checkSize(input, drop);
+    if (tooLarge !== undefined) {
+      throw tooLarge;
+    }
     let sealed: Sealed;
     try {
       const options: SealOptions = {
@@ -340,6 +400,10 @@ export class Sender {
       };
       if (config.fingerprint !== undefined) {
         options.fingerprint = config.fingerprint;
+      }
+      // Sender details only if typed (spec/schema.md, manifest key 2).
+      if (input.from !== undefined && input.from.trim() !== "") {
+        options.from = input.from;
       }
       sealed = await this.#calls.seal(drop, options);
     } catch (e) {

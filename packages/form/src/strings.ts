@@ -4,6 +4,7 @@
 
 export const defaultStrings = {
   messageLabel: "Message",
+  fromLabel: "Your contact details (optional)",
   filesLabel: "Files (optional)",
   submit: "Seal and send",
   working: "Sealing and sending...",

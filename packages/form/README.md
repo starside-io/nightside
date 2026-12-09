@@ -47,14 +47,15 @@ The page's Content Security Policy, if it has one, must allow the script, `conne
 | `type`        | no       | The message type. Default `contact/v1`                                                                                                                                                                                                         |
 | `wasm`        | no       | One-file script only: another URL for the module, on the same origin as the script. Any other origin is refused. One page loads one module: the first element's URL is used                                                                    |
 
-The form refuses, with a visible message and before anything is sealed, when `to` is missing or not a drop URL, when `fingerprint` is malformed or differs from the descriptor's, when the descriptor does not offer the profile or does not accept the type, and when the sealed envelope is over the drop's compact cap (nothing is sent).
+The form refuses, with a visible message and before anything is sealed, when `to` is missing or not a drop URL, when `fingerprint` is malformed or differs from the descriptor's, when the descriptor does not offer the profile or does not accept the type, and when the message and files alone (the message's UTF-8 bytes plus the file sizes) are already larger than the drop takes: the smaller of the descriptor's `limits.compact` and the `max` of the carrier the form sends through. That is a cheap early check; the sealed envelope is checked against the same cap before it is sent, and one over it is refused too (nothing is sent).
 
 ## What it does
 
-- A message (required) and files (optional, any number). The message is part 1 and the body; each file is the next part, under its file name.
+- A message (required), the sender's contact details (optional, one line of free text) and files (optional, any number). The message is part 1 and the body; each file is the next part, under its file name. The contact details are sealed as the manifest `from`, for the owner only, and only when the sender typed something other than spaces; left empty, the manifest has no `from`. The protocol sets no length limit on them, and the form adds none.
 - The descriptor is fetched once, when the sender first moves into the form, and kept until something fails. Each submit seals and sends one compact envelope to the descriptor's first `http` address.
-- States: idle, working (the controls are disabled), sent, failed. On success the form says the message was sent and clears the fields. On failure it shows one short message for the cause and keeps what the sender typed.
-- It sends requests only to the origin of `to`, the origins of the addresses in the verified descriptor, and the origin the script was loaded from (the module). No cookies, no `localStorage`, `sessionStorage`, IndexedDB or Cache API. No fonts, images, external styles or analytics. Every request is sent with no credentials and no referrer.
+- States: idle, working (the controls are disabled), sent, failed. On success the form says the message was sent and clears every field (message, contact details, files). On failure it shows one short message for the cause and keeps what the sender typed.
+- It sends requests only to the origin of `to`, the origins of the addresses in the verified descriptor, and the origin the script was loaded from (the module). No cookies, no `localStorage`, `sessionStorage`, IndexedDB or Cache API.
+- No form history: the form, the message and the contact details field carry `autocomplete="off"`, so the browser is asked not to keep what was typed in them. No fonts, images, external styles or analytics. Every request is sent with no credentials and no referrer.
 
 ## Styling
 
@@ -74,7 +75,7 @@ The element renders in a shadow root with plain, neutral styles that inherit the
 | `--nightside-form-focus-color`       | `currentColor`      |
 | `--nightside-form-error-color`       | `#b00020`           |
 
-Or style the parts with `::part()`: `form`, `fieldset`, `label`, `message` (the textarea), `files` (the file input), `submit`, `status`.
+Or style the parts with `::part()`: `form`, `fieldset`, `label`, `message` (the textarea), `from` (the contact details input), `files` (the file input), `submit`, `status`.
 
 ```css
 nightside-form::part(submit) {
@@ -91,7 +92,7 @@ Every visible string is in one table, `defaultStrings`. Replace any of them thro
 document.querySelector("nightside-form").strings = { submit: "Send", sent: "Thank you." };
 ```
 
-The `refused` string may contain `{code}`, which becomes the drop's error code (such as `suite`).
+The label of the contact details field is `fromLabel` (default "Your contact details (optional)"). The `refused` string may contain `{code}`, which becomes the drop's error code (such as `suite`).
 
 ## With a bundler
 
@@ -122,7 +123,6 @@ The script carries the SHA-256 of `nightside-form.wasm`, so the one hash covers 
 - No receipt and no envelope id shown: receipts are 0.4.
 - No no-script paste page: 0.2.
 - No key addresses such as `tips@example.com` as `to`: they arrive with discovery at 0.4.
-- No sender details field: the manifest `from` cannot be set by `@nightside/js` yet.
 - No drop serving the form script: the website serves it (0.2 for a drop).
 
 ## Building

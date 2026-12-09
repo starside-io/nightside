@@ -27,7 +27,7 @@ The script prints the page URL and the exact `nightside inbox` command for this 
 
 ## In the browser
 
-Open `http://localhost:8788/`. You see a heading, a short paragraph and the form: a message field, a file picker and a send button. Type a message and send it. The form says the message was sent and clears the fields. The terminal running `run.mjs` shows the drop's log line for the post, for example `2026-12-08T10:00:00Z messages 204`.
+Open `http://localhost:8788/`. You see a heading, a short paragraph and the form: a message field, an optional contact details field, a file picker and a send button. Type a message, and your contact details if you want the owner to see them, and send it. The form says the message was sent and clears the fields. The terminal running `run.mjs` shows the drop's log line for the post, for example `2026-12-08T10:00:00Z messages 204`.
 
 If something is wrong, the form shows one short message and keeps what you typed. The browser's developer tools show the requests: the descriptor fetch and the preflight `OPTIONS` and `POST` to `http://127.0.0.1:8787`.
 
@@ -42,7 +42,7 @@ target/release/nightside inbox --at https://127.0.0.1:8787/v1 \
   --insecure-plain-http-loopback
 ```
 
-It prints the manifest of each message and writes the message text to `.demo/<time>/inbox/<envelope id>/part-1` (attached files as `part-2` and on). The message is then acknowledged, which deletes it from the drop.
+It prints the manifest of each message, with a `from` line (`/ from / 2: "..."`) when contact details were typed, and writes the message text to `.demo/<time>/inbox/<envelope id>/part-1` (attached files as `part-2` and on). The message is then acknowledged, which deletes it from the drop.
 
 ## The demo-only bridge (no TLS here)
 

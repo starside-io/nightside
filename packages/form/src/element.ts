@@ -63,6 +63,8 @@ interface Parts {
   fieldset: HTMLFieldSetElement;
   messageLabel: HTMLLabelElement;
   message: HTMLTextAreaElement;
+  fromLabel: HTMLLabelElement;
+  from: HTMLInputElement;
   filesLabel: HTMLLabelElement;
   files: HTMLInputElement;
   submit: HTMLButtonElement;
@@ -130,17 +132,29 @@ export class NightsideForm extends Base {
     const root = this.attachShadow({ mode: "open" });
     const style = document.createElement("style");
     style.textContent = STYLE;
-    const form = make("form", "form");
+    // No form history: browsers keep typed values of text fields otherwise.
+    const form = make("form", "form", { autocomplete: "off" });
     const fieldset = make("fieldset", "fieldset");
     const messageLabel = make("label", "label", { for: "message" });
-    const message = make("textarea", "message", { id: "message", name: "message" });
+    const message = make("textarea", "message", {
+      id: "message",
+      name: "message",
+      autocomplete: "off",
+    });
     message.required = true;
+    const fromLabel = make("label", "label", { for: "from" });
+    const from = make("input", "from", {
+      id: "from",
+      name: "from",
+      type: "text",
+      autocomplete: "off",
+    });
     const filesLabel = make("label", "label", { for: "files" });
     const files = make("input", "files", { id: "files", name: "files", type: "file" });
     files.multiple = true;
     const submit = make("button", "submit", { type: "submit" });
     const status = make("p", "status", { role: "status", "aria-live": "polite" });
-    fieldset.append(messageLabel, message, filesLabel, files, submit);
+    fieldset.append(messageLabel, message, fromLabel, from, filesLabel, files, submit);
     form.append(fieldset, status);
     root.append(style, form);
     form.addEventListener("submit", (event) => {
@@ -151,7 +165,18 @@ export class NightsideForm extends Base {
     // The descriptor is fetched when the sender first moves into the form,
     // not on page load: a visitor who never touches it contacts no drop.
     form.addEventListener("focusin", () => this.#prefetch());
-    return { form, fieldset, messageLabel, message, filesLabel, files, submit, status };
+    return {
+      form,
+      fieldset,
+      messageLabel,
+      message,
+      fromLabel,
+      from,
+      filesLabel,
+      files,
+      submit,
+      status,
+    };
   }
 
   /** Reads the attributes again; a change starts over with a new descriptor. */
@@ -242,9 +267,11 @@ export class NightsideForm extends Base {
     try {
       await sender.submit({
         message: parts.message.value,
+        from: parts.from.value,
         files: Array.from(parts.files.files ?? []),
       });
-      // Clears the message and the file list. Nothing typed is kept.
+      // Clears the message, the sender details and the file list. Nothing
+      // typed is kept.
       parts.form.reset();
       this.#state = "sent";
     } catch (e) {
@@ -266,6 +293,7 @@ export class NightsideForm extends Base {
     const s = this.#strings;
     const working = this.#state === "working";
     parts.messageLabel.textContent = s.messageLabel;
+    parts.fromLabel.textContent = s.fromLabel;
     parts.filesLabel.textContent = s.filesLabel;
     parts.submit.textContent = s.submit;
     parts.fieldset.disabled = working || this.#refused;

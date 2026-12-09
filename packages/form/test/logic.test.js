@@ -4,10 +4,12 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CarrierError } from "@nightside/js/seal";
+import { CarrierError, NightsideError } from "@nightside/js/seal";
 import {
   checkDrop,
+  checkSize,
   classify,
+  compactCap,
   DEFAULT_PROFILE,
   DEFAULT_TYPE,
   FormFailure,
@@ -15,6 +17,7 @@ import {
   next,
   readConfig,
   Sender,
+  utf8Length,
 } from "../dist/logic.js";
 import { defaultStrings } from "../dist/strings.js";
 import { IntegrityError } from "../dist/wasm.js";
@@ -34,6 +37,11 @@ function fakeDrop(overrides = {}) {
     accepts: ["contact/v1", "tip/v1"],
     profiles: ["tip", "contact"],
     addresses: [TO, "http://exampleabcxyz.onion/v1"],
+    carriers: [
+      { address: TO, kind: "http" },
+      { address: "http://exampleabcxyz.onion/v1", kind: "onion" },
+    ],
+    limits: { compact: 262_144, message: 2_147_483_648 },
     bytes: new Uint8Array([1]),
     ...overrides,
   };
@@ -206,7 +214,7 @@ test("the pinned fingerprint goes to getDescriptor and seal, and its refusal map
   assert.equal(log.seal[0].options.type, "contact/v1");
   const refusing = fakeCalls({
     getDescriptor: () => {
-      throw new Error("the descriptor's owner fingerprint is not the pinned fingerprint");
+      throw new NightsideError("any text", "fingerprint-mismatch");
     },
   });
   const e = await failure(
@@ -228,9 +236,7 @@ test("an envelope over the compact cap is refused before it is sent", async () =
   let fetched = 0;
   const { calls } = fakeCalls({
     send: () => {
-      throw new Error(
-        "the envelope is 2048 bytes, over the drop's compact cap of 1024 bytes; nothing sent",
-      );
+      throw new NightsideError("any text", "over-compact-cap");
     },
   });
   const sender = new Sender(readConfig(attrs()), calls, async () => {
@@ -385,4 +391,120 @@ test("the sealed envelope is wiped once sent, and on failure too", async () => {
 test("classify keeps a FormFailure as it is", () => {
   const f = new FormFailure("profile");
   assert.equal(classify(f, "descriptor", true), f);
+});
+
+test("classify branches on codes, never on message text", () => {
+  const text = "the descriptor's owner fingerprint is not the pinned fingerprint; compact cap";
+  // The old texts without a code: nothing special.
+  assert.equal(classify(new Error(text), "descriptor", false).reason, "descriptor");
+  assert.equal(classify(new Error(text), "seal", false).reason, "failed");
+  assert.equal(classify(new Error(text), "send", false).reason, "failed");
+  // The codes, whatever the text.
+  const mismatch = new NightsideError("x", "fingerprint-mismatch");
+  assert.equal(classify(mismatch, "descriptor", false).reason, "fingerprint");
+  assert.equal(classify(mismatch, "seal", false).reason, "fingerprint");
+  assert.equal(classify(mismatch, "descriptor", false).cause, mismatch);
+  const overCap = new NightsideError("x", "over-compact-cap");
+  assert.equal(classify(overCap, "send", false).reason, "tooLarge");
+  // Other codes: the generic causes.
+  assert.equal(
+    classify(new NightsideError("x", "descriptor-invalid"), "descriptor", false).reason,
+    "descriptor",
+  );
+  assert.equal(classify(new NightsideError("x", "internal"), "seal", false).reason, "failed");
+  assert.equal(
+    classify(new NightsideError("x", "address-refused"), "send", false).reason,
+    "failed",
+  );
+});
+
+test("utf8Length counts UTF-8 bytes without encoding", () => {
+  for (const text of [
+    "",
+    "a",
+    "caf\u00e9",
+    "\u2713",
+    "\u{1f319}",
+    "a\u{1f319}b\u00e9",
+    "\ud800",
+    "x\udc00y",
+  ]) {
+    assert.equal(utf8Length(text), new TextEncoder().encode(text).length, JSON.stringify(text));
+  }
+});
+
+test("compactCap is the smaller of limits.compact and the first http carrier's max", () => {
+  assert.equal(compactCap(fakeDrop()), 262_144);
+  const withMax = (max, compact = 262_144) =>
+    fakeDrop({
+      carriers: [
+        { address: "http://exampleabcxyz.onion/v1", kind: "onion", max: 10 },
+        { address: TO, kind: "http", max },
+      ],
+      limits: { compact, message: 1 },
+    });
+  assert.equal(compactCap(withMax(1024)), 1024, "the onion max is not the one send uses");
+  assert.equal(compactCap(withMax(1_000_000)), 262_144);
+  assert.equal(compactCap(withMax(500, 400)), 400);
+});
+
+test("checkSize counts the message bytes and the file sizes", () => {
+  const drop = fakeDrop({ limits: { compact: 10, message: 1 } });
+  assert.equal(checkSize({ message: "x".repeat(10), files: [] }, drop), undefined);
+  assert.equal(checkSize({ message: "x".repeat(11), files: [] }, drop).reason, "tooLarge");
+  // Five two-byte characters is ten bytes; one more is over.
+  assert.equal(checkSize({ message: "\u00e9".repeat(5), files: [] }, drop), undefined);
+  assert.equal(
+    checkSize({ message: `${"\u00e9".repeat(5)}x`, files: [] }, drop).reason,
+    "tooLarge",
+  );
+  const file = new Blob([new Uint8Array(6)]);
+  assert.equal(checkSize({ message: "1234", files: [file] }, drop), undefined);
+  assert.equal(checkSize({ message: "12345", files: [file] }, drop).reason, "tooLarge");
+});
+
+test("input over the cap is refused before anything is sealed", async () => {
+  const cap = { carriers: [{ address: TO, kind: "http", max: 100 }] };
+  for (const [what, input] of [
+    ["message only", { message: "m".repeat(101), files: [] }],
+    ["message and files", { message: "m".repeat(50), files: [new Blob([new Uint8Array(51)])] }],
+  ]) {
+    const { calls, log } = fakeCalls({ drop: cap });
+    const e = await failure(new Sender(readConfig(attrs()), calls).submit(input));
+    assert.equal(e.reason, "tooLarge", what);
+    assert.equal(e.cause, undefined, what);
+    assert.equal(log.getDescriptor.length, 1, what);
+    assert.equal(log.seal.length, 0, what);
+    assert.equal(log.send.length, 0, what);
+  }
+  // Just under: sealed and handed to send, whose exact check decides.
+  const { calls, log } = fakeCalls({
+    drop: cap,
+    send: () => {
+      throw new NightsideError("x", "over-compact-cap");
+    },
+  });
+  const input = { message: "m".repeat(50), files: [new Blob([new Uint8Array(50)])] };
+  const e = await failure(new Sender(readConfig(attrs()), calls).submit(input));
+  assert.equal(e.reason, "tooLarge");
+  assert.equal(e.cause.code, "over-compact-cap");
+  assert.equal(log.seal.length, 1);
+  assert.equal(log.send.length, 1);
+});
+
+test("from goes to seal only when typed", async () => {
+  for (const [from, expected] of [
+    ["Ada, ada@example.com", "Ada, ada@example.com"],
+    ["  Ada  ", "  Ada  "],
+    ["", undefined],
+    [" \t ", undefined],
+    [undefined, undefined],
+  ]) {
+    const { calls, log } = fakeCalls();
+    const input =
+      from === undefined ? { message: "m", files: [] } : { message: "m", from, files: [] };
+    await new Sender(readConfig(attrs()), calls).submit(input);
+    assert.equal(log.seal[0].options.from, expected, JSON.stringify(from));
+    assert.equal("from" in log.seal[0].options, expected !== undefined);
+  }
 });

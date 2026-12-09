@@ -58,6 +58,19 @@ test("the json holds the SHA-256 of the script and of the module", () => {
   assert.ok(script.toString("utf8").includes(`"${wasmHash}"`));
 });
 
+test("the script turns off form history on the form, the message and the contact details", () => {
+  // No DOM here: the built script must set the attribute on exactly those three nodes.
+  const script = readFileSync(new URL("nightside-form.js", dist), "utf8");
+  assert.equal(script.match(/autocomplete:"off"/g)?.length, 3);
+  for (const part of [
+    '"form","form",{autocomplete:"off"}',
+    'name:"message",autocomplete:"off"',
+    'name:"from",type:"text",autocomplete:"off"',
+  ]) {
+    assert.ok(script.includes(part), part);
+  }
+});
+
 test("the script is one file: no import of another module, no storage, no other origin", () => {
   const text = readFileSync(new URL("nightside-form.js", dist), "utf8");
   const code = text.replace(/^\/\/.*$/gm, "");

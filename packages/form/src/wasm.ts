@@ -66,7 +66,7 @@ export async function fetchVerified(
 
 /**
  * The module URL for an element: its `wasm` attribute resolved against
- * `base` (the document's base URL) when present, else the pinned URL. The
+ * `base` (the document's base URL) when present, else the URL of `pin`. The
  * attribute must stay on the origin the form script was loaded from (H16:
  * no other origin is contacted); `undefined` when it does not.
  */
@@ -83,16 +83,16 @@ export function wasmUrl(attribute: string | null, base: string, pin: WasmPin): U
   return url.origin === pin.url.origin ? url : undefined;
 }
 
-let pinned = false;
+let sourceSet = false;
 
 /**
  * Makes @nightside/js load the sender module from `url`, checked against
  * `sha256`. The first call wins: one page has one sender module.
  */
 export function pinSenderWasm(url: URL, sha256: string, fetchImpl?: typeof fetch): void {
-  if (pinned) {
+  if (sourceSet) {
     return;
   }
-  pinned = true;
+  sourceSet = true;
   setSenderWasm(() => fetchVerified({ url, sha256 }, fetchImpl));
 }
