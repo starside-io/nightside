@@ -10,15 +10,21 @@ import {
   checkDrop,
   checkSize,
   classify,
+  classifyUpload,
   compactCap,
   DEFAULT_PROFILE,
   DEFAULT_TYPE,
   FormFailure,
   isOnion,
+  messageCap,
   messageFor,
   next,
+  percent,
+  plaintextSize,
+  progressText,
   readConfig,
   Sender,
+  takesUploads,
   utf8Length,
 } from "../dist/logic.js";
 import { defaultStrings } from "../dist/strings.js";
@@ -141,6 +147,10 @@ test("the states move only as the table says", () => {
   assert.equal(next("sent", "submit"), "working");
   assert.equal(next("idle", "done"), undefined);
   assert.equal(next("idle", "fail"), "failed");
+  assert.equal(next("failed", "resume"), "working", "continue an interrupted upload");
+  assert.equal(next("idle", "resume"), undefined);
+  assert.equal(next("working", "resume"), undefined);
+  assert.equal(next("sent", "resume"), undefined);
 });
 
 test("every cause has a message, and refused names the drop's code", () => {
@@ -157,6 +167,10 @@ test("every cause has a message, and refused names the drop's code", () => {
     "type",
     "onionMissing",
     "tooLarge",
+    "overMessageCap",
+    "interrupted",
+    "cancelled",
+    "conflict",
     "refused",
     "busy",
     "full",
@@ -237,7 +251,9 @@ test("an empty message is refused before anything is fetched", async () => {
 
 test("an envelope over the compact cap is refused before it is sent", async () => {
   let fetched = 0;
+  // A drop that takes no uploads: its message cap is its compact cap (H23).
   const { calls } = fakeCalls({
+    drop: { limits: { compact: 262_144, message: 262_144 } },
     send: () => {
       throw new NightsideError("any text", "over-compact-cap");
     },
@@ -638,4 +654,329 @@ test("with an onion to, requests go only to the allowed origins", async () => {
     "http://exampleabcxyz.onion/.well-known/nightside",
     "http://exampleabcxyz.onion/v1/messages",
   ]);
+});
+
+// Large messages (spec/carriers/http.md H23, H31), with a fake upload client.
+
+/** A fake upload client: records what it gets; `send` runs `steps.send` if given. */
+function fakeUploads(steps = {}) {
+  const log = { loads: 0, streams: [], creates: [], sends: [], closes: 0, streamCloses: 0 };
+  const client = {
+    async sealStream(drop, options) {
+      log.streams.push({ drop, options });
+      return {
+        size: 400_000,
+        close() {
+          log.streamCloses++;
+        },
+      };
+    },
+    async createUpload(drop, message, options) {
+      log.creates.push({ drop, message, options });
+      if (steps.create) {
+        return steps.create(drop, message, options);
+      }
+      return {
+        async send(callOptions) {
+          log.sends.push(callOptions);
+          if (steps.send) {
+            return steps.send(callOptions, options, log.sends.length);
+          }
+          callOptions.onProgress({ sentBytes: 400_000, totalBytes: 400_000 });
+          return { id: new Uint8Array(32), idText: "x".repeat(52) };
+        },
+        close() {
+          log.closes++;
+        },
+      };
+    },
+  };
+  return {
+    log,
+    loadUpload: async () => {
+      log.loads++;
+      return client;
+    },
+  };
+}
+
+const big = () => ({ message: "m", files: [new Blob([new Uint8Array(300_000)])] });
+
+test("messageCap and takesUploads: M against C, at the address send uses", () => {
+  assert.equal(messageCap(fakeDrop()), 2_147_483_648);
+  assert.equal(takesUploads(fakeDrop()), true);
+  assert.equal(takesUploads(fakeDrop({ limits: { compact: 100, message: 100 } })), false);
+  const capped = fakeDrop({
+    carriers: [
+      { address: TO, kind: "http", max: 500 },
+      { address: ONION, kind: "onion" },
+    ],
+  });
+  assert.equal(messageCap(capped), 500);
+  assert.equal(takesUploads(capped), false, "a carrier max at or under C leaves no room");
+  assert.equal(messageCap(capped, "onion"), 2_147_483_648);
+  assert.equal(takesUploads(capped, "onion"), true);
+  assert.equal(plaintextSize({ message: "\u00e9", files: [new Blob(["abc"])] }), 5);
+});
+
+test("checkSize: over C is too large without uploads, over M with them", () => {
+  const uploads = fakeDrop({ limits: { compact: 10, message: 20 } });
+  const none = fakeDrop({ limits: { compact: 10, message: 10 } });
+  const at = (n) => ({ message: "x".repeat(n), files: [] });
+  assert.equal(checkSize(at(10), uploads), undefined);
+  assert.equal(checkSize(at(11), uploads), undefined, "over C goes as an upload");
+  assert.equal(checkSize(at(20), uploads), undefined);
+  assert.equal(checkSize(at(21), uploads).reason, "overMessageCap");
+  assert.equal(checkSize(at(11), none).reason, "tooLarge");
+  assert.equal(checkSize(at(10), none), undefined);
+});
+
+test("a small message never loads the upload client", async () => {
+  const uploads = fakeUploads();
+  const { calls, log } = fakeCalls();
+  await new Sender(readConfig(attrs()), { ...calls, loadUpload: uploads.loadUpload }).submit(input);
+  assert.equal(uploads.log.loads, 0);
+  assert.equal(log.send.length, 1);
+});
+
+test("over C by the plaintext: sealed by streaming and uploaded, with progress", async () => {
+  const uploads = fakeUploads();
+  const { calls, log } = fakeCalls();
+  const sender = new Sender(
+    readConfig(attrs({ fingerprint: FP })),
+    { ...calls, loadUpload: uploads.loadUpload },
+    undefined,
+    { retries: 2 },
+  );
+  const events = [];
+  await sender.submit(
+    { ...big(), from: "Ada" },
+    { onUpload: () => events.push("upload"), onProgress: (p) => events.push(p) },
+  );
+  assert.deepEqual(events, ["upload", { sent: 400_000, total: 400_000 }]);
+  assert.equal(log.seal.length, 0, "seal never holds a large file");
+  assert.equal(log.send.length, 0);
+  const { options } = uploads.log.streams[0];
+  assert.equal(options.fingerprint, FP);
+  assert.equal(options.from, "Ada");
+  assert.equal(options.profile, "contact");
+  assert.equal(options.files.length, 1);
+  const create = uploads.log.creates[0];
+  assert.equal(create.options.to, TO, "the address is picked from to, as send picks it");
+  assert.equal(create.options.retries, 2);
+  assert.equal(typeof create.options.fetch, "function");
+  assert.equal(uploads.log.closes, 1, "released once sent");
+  assert.equal(sender.resumable, false);
+});
+
+test("just over C by the envelope: that envelope is uploaded, then wiped", async () => {
+  const uploads = fakeUploads();
+  const { calls, log } = fakeCalls({
+    send: () => {
+      throw new NightsideError("x", "over-compact-cap");
+    },
+  });
+  await new Sender(readConfig(attrs()), { ...calls, loadUpload: uploads.loadUpload }).submit(input);
+  assert.equal(uploads.log.streams.length, 0, "nothing sealed again");
+  assert.equal(uploads.log.creates[0].message, log.envelopes[0]);
+  assert.deepEqual([...log.envelopes[0]], [0, 0, 0]);
+  assert.equal(uploads.log.closes, 1);
+});
+
+test("an interrupted upload is held, resumed, then released", async () => {
+  let down = true;
+  const uploads = fakeUploads({
+    send: async (_callOptions, options) => {
+      if (down) {
+        await assert.rejects(options.fetch("https://tracker.example.net/pixel"));
+        await options.fetch(`${TO}/uploads`);
+      }
+      return { id: new Uint8Array(32), idText: "" };
+    },
+  });
+  const { calls, log } = fakeCalls({
+    send: () => {
+      throw new NightsideError("x", "over-compact-cap");
+    },
+  });
+  const sender = new Sender(
+    readConfig(attrs()),
+    { ...calls, loadUpload: uploads.loadUpload },
+    async () => {
+      throw new TypeError("fetch failed");
+    },
+  );
+  const e = await failure(sender.submit(input));
+  assert.equal(e.reason, "interrupted");
+  assert.equal(sender.resumable, true);
+  assert.equal(uploads.log.closes, 0, "kept for a resume");
+  assert.deepEqual([...log.envelopes[0]], [7, 7, 7], "the envelope is still there to resume");
+  down = false;
+  await sender.resume();
+  assert.equal(uploads.log.sends.length, 2);
+  assert.equal(uploads.log.creates.length, 1, "the same upload");
+  assert.equal(uploads.log.closes, 1);
+  assert.deepEqual([...log.envelopes[0]], [0, 0, 0]);
+  assert.equal(sender.resumable, false);
+  await assert.rejects(sender.resume(), (f) => f.reason === "failed");
+});
+
+test("a fatal upload error releases at once; release() stops and releases a running one", async () => {
+  const conflict = fakeUploads({
+    send: () => {
+      throw new CarrierError("x", 409, "conflict");
+    },
+  });
+  const sender = new Sender(readConfig(attrs()), {
+    ...fakeCalls().calls,
+    loadUpload: conflict.loadUpload,
+  });
+  const e = await failure(sender.submit(big()));
+  assert.deepEqual([e.reason, e.code], ["conflict", "conflict"]);
+  assert.equal(sender.resumable, false);
+  assert.equal(conflict.log.closes, 1);
+
+  // The element leaves the page mid-upload.
+  let started;
+  const running = fakeUploads({
+    send: (callOptions) =>
+      new Promise((_resolve, reject) => {
+        started();
+        callOptions.signal.addEventListener("abort", () => reject(callOptions.signal.reason));
+      }),
+  });
+  const leaving = new Sender(readConfig(attrs()), {
+    ...fakeCalls().calls,
+    loadUpload: running.loadUpload,
+  });
+  const ready = new Promise((resolve) => {
+    started = resolve;
+  });
+  const pending = failure(leaving.submit(big()));
+  await ready;
+  leaving.release();
+  assert.equal((await pending).reason, "cancelled");
+  assert.equal(running.log.closes, 1, "released");
+  assert.equal(leaving.resumable, false);
+
+  // A cancel by the sender keeps it for a resume; a new submit releases it.
+  const controller = new AbortController();
+  const paused = fakeUploads({
+    send: (callOptions) =>
+      new Promise((_resolve, reject) => {
+        if (callOptions.signal.aborted) {
+          reject(callOptions.signal.reason);
+          return;
+        }
+        callOptions.signal.addEventListener("abort", () => reject(callOptions.signal.reason));
+        controller.abort();
+      }),
+  });
+  const pausing = new Sender(readConfig(attrs()), {
+    ...fakeCalls().calls,
+    loadUpload: paused.loadUpload,
+  });
+  const f = await failure(pausing.submit(big(), { signal: controller.signal }));
+  assert.equal(f.reason, "cancelled");
+  assert.equal(pausing.resumable, true);
+  assert.equal(paused.log.closes, 0);
+  await failure(pausing.submit(big(), { signal: controller.signal }));
+  assert.equal(paused.log.closes, 1, "the old upload is released by a new submit");
+});
+
+test("createUpload refusing the exact length is over the message cap, and closes the stream", async () => {
+  const uploads = fakeUploads({
+    create: () => {
+      throw new NightsideError("x", "over-message-cap");
+    },
+  });
+  const e = await failure(
+    new Sender(readConfig(attrs()), {
+      ...fakeCalls().calls,
+      loadUpload: uploads.loadUpload,
+    }).submit(big()),
+  );
+  assert.equal(e.reason, "overMessageCap");
+  assert.equal(uploads.log.streamCloses, 1);
+});
+
+test("classifyUpload: what can go on and what cannot", () => {
+  const cases = [
+    [new Error("aborted"), false, true, "cancelled", true],
+    [new TypeError("fetch failed"), true, false, "interrupted", true],
+    [new CarrierError("x", 429, "busy"), false, false, "busy", true],
+    [new CarrierError("x", 503, "full"), false, false, "full", true],
+    [new CarrierError("x", 500), false, false, "interrupted", true],
+    [new CarrierError("x", 409, "conflict"), false, false, "conflict", false],
+    [new CarrierError("x", 409, "incomplete"), false, false, "conflict", false],
+    [new CarrierError("x", 413, "too-large"), false, false, "overMessageCap", false],
+    [new CarrierError("x", 404, "not-found"), false, false, "tooLarge", false],
+    [new CarrierError("x", 422, "layout"), false, false, "refused", false],
+    [new NightsideError("x", "part-size"), false, false, "conflict", false],
+    [new NightsideError("x", "over-message-cap"), false, false, "overMessageCap", false],
+    [new NightsideError("x", "handle-invalid"), false, false, "failed", false],
+    [new IntegrityError(), false, false, "failed", false],
+  ];
+  for (const [error, network, cancelled, reason, resumable] of cases) {
+    const out = classifyUpload(error, network, cancelled);
+    assert.deepEqual([out.failure.reason, out.resumable], [reason, resumable], error.message);
+  }
+  assert.equal(
+    classify(new NightsideError("x", "over-message-cap"), "send", false).reason,
+    "overMessageCap",
+  );
+});
+
+test("needsUpload says when the notice is shown, and seals nothing", async () => {
+  const { calls, log } = fakeCalls({ drop: { limits: { compact: 10, message: 100 } } });
+  const sender = new Sender(readConfig(attrs()), calls);
+  assert.equal(await sender.needsUpload({ message: "x".repeat(10), files: [] }), false);
+  assert.equal(await sender.needsUpload({ message: "x".repeat(11), files: [] }), true);
+  const none = new Sender(
+    readConfig(attrs()),
+    fakeCalls({ drop: { limits: { compact: 10, message: 10 } } }).calls,
+  );
+  assert.equal(await none.needsUpload({ message: "x".repeat(11), files: [] }), false);
+  const down = new Sender(
+    readConfig(attrs()),
+    fakeCalls({
+      getDescriptor: () => {
+        throw new Error("down");
+      },
+    }).calls,
+  );
+  assert.equal(await down.needsUpload({ message: "x".repeat(11), files: [] }), false);
+  assert.equal(log.seal.length, 0);
+});
+
+test("progress text: whole percent, 100 only when everything is sent", () => {
+  assert.equal(percent({ sent: 0, total: 0 }), 0);
+  assert.equal(percent({ sent: 0, total: 1000 }), 0);
+  assert.equal(percent({ sent: 999, total: 1000 }), 99);
+  assert.equal(percent({ sent: 1000, total: 1000 }), 100);
+  assert.equal(percent({ sent: 1, total: 3 }), 33);
+  assert.equal(
+    progressText({ sent: 1, total: 2 }, defaultStrings),
+    "Uploading: 50% sent. Keep this page open until it finishes.",
+  );
+  assert.equal(
+    progressText({ sent: 1, total: 4 }, { ...defaultStrings, uploading: "{percent} %" }),
+    "25 %",
+  );
+  // What the sender reads before a large send starts says the upload is lost with the page.
+  assert.match(defaultStrings.largeNotice, /close or reload/);
+  for (const key of ["interrupted", "cancelled"]) {
+    assert.match(defaultStrings[key], /as long as this page stays open/, key);
+  }
+});
+
+test("a sent message hands back nothing: no receipt, no envelope id", async () => {
+  for (const loadUpload of [undefined, fakeUploads().loadUpload]) {
+    const { calls } = fakeCalls();
+    const sender = new Sender(readConfig(attrs()), { ...calls, ...(loadUpload && { loadUpload }) });
+    const result = await sender.submit(loadUpload ? big() : input);
+    assert.equal(result, undefined);
+    assert.doesNotMatch(JSON.stringify(sender), /x{52}/);
+  }
+  assert.doesNotMatch(defaultStrings.sent, /\{/);
 });

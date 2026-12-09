@@ -1,16 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // <nightside-form>: the DOM around the logic in logic.ts. The shadow root
 // replaces the element's own children (the fallback shown with scripts
-// off). Every node is built with createElement and textContent.
+// off). Every node is built with createElement and textContent. A message
+// over the compact cap goes as an upload, with a native <progress>, a
+// cancel button and a continue button (spec/carriers/http.md H31).
 
 import {
   type Config,
   FormFailure,
+  type Input,
   messageFor,
   next,
+  type Progress,
+  percent,
+  progressText,
   readConfig,
   Sender,
   type State,
+  type SubmitOptions,
 } from "./logic.js";
 import { mergeStrings, type Strings } from "./strings.js";
 import { pinSenderWasm, type WasmPin, wasmUrl } from "./wasm.js";
@@ -40,6 +47,8 @@ button {
   color: var(--nightside-form-button-color, #111);
 }
 button:disabled { cursor: default; opacity: 0.6; }
+[hidden] { display: none !important; }
+progress { width: 100%; accent-color: var(--nightside-form-progress-color, auto); }
 :focus-visible { outline: 2px solid var(--nightside-form-focus-color, currentColor); outline-offset: 2px; }
 p { margin: 0; }
 form[data-state="failed"] p { color: var(--nightside-form-error-color, #b00020); }
@@ -68,6 +77,11 @@ interface Parts {
   filesLabel: HTMLLabelElement;
   files: HTMLInputElement;
   submit: HTMLButtonElement;
+  notice: HTMLParagraphElement;
+  progressLabel: HTMLLabelElement;
+  progress: HTMLProgressElement;
+  cancel: HTMLButtonElement;
+  resume: HTMLButtonElement;
   status: HTMLParagraphElement;
 }
 
@@ -99,6 +113,13 @@ export class NightsideForm extends Base {
   /** Set when the attributes are refused: the form stays disabled. */
   #refused = false;
   #sender: Sender | undefined;
+  /** Aborts the running send, if any. */
+  #controller: AbortController | undefined;
+  /** Set while the message goes, or went, as an upload. */
+  #uploading = false;
+  #progress: Progress = { sent: 0, total: 0 };
+  /** Set when the chosen input will go as an upload: the notice is shown. */
+  #large = false;
 
   /** Every visible string. Assign an object with some keys to replace those. */
   get strings(): Strings {
@@ -120,6 +141,16 @@ export class NightsideForm extends Base {
       this.#parts = this.#build();
     }
     this.#configure();
+  }
+
+  /**
+   * Leaving the page stops a running upload and releases what it holds: the
+   * sealer, any buffered chunk and a whole envelope (H31: nothing outlives
+   * the page, and nothing is kept elsewhere).
+   */
+  disconnectedCallback(): void {
+    this.#controller?.abort();
+    this.#sender?.release();
   }
 
   attributeChangedCallback(): void {
@@ -153,15 +184,29 @@ export class NightsideForm extends Base {
     const files = make("input", "files", { id: "files", name: "files", type: "file" });
     files.multiple = true;
     const submit = make("button", "submit", { type: "submit" });
+    const notice = make("p", "notice", { id: "notice" });
+    notice.hidden = true;
+    const progressLabel = make("label", "label", { for: "progress" });
+    progressLabel.hidden = true;
+    const progress = make("progress", "progress", { id: "progress" });
+    progress.hidden = true;
+    // Outside the fieldset, which is disabled while the message is sent.
+    const cancel = make("button", "cancel", { type: "button" });
+    cancel.hidden = true;
+    const resume = make("button", "resume", { type: "button" });
+    resume.hidden = true;
     const status = make("p", "status", { role: "status", "aria-live": "polite" });
     fieldset.append(messageLabel, message, fromLabel, from, filesLabel, files, submit);
-    form.append(fieldset, status);
+    form.append(fieldset, notice, progressLabel, progress, cancel, resume, status);
     root.append(style, form);
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       void this.#submit();
     });
     form.addEventListener("input", () => this.#edit());
+    files.addEventListener("change", () => this.#checkLarge());
+    cancel.addEventListener("click", () => this.#controller?.abort());
+    resume.addEventListener("click", () => void this.#resume());
     // The descriptor is fetched when the sender first moves into the form,
     // not on page load: a visitor who never touches it contacts no drop.
     form.addEventListener("focusin", () => this.#prefetch());
@@ -175,6 +220,11 @@ export class NightsideForm extends Base {
       filesLabel,
       files,
       submit,
+      notice,
+      progressLabel,
+      progress,
+      cancel,
+      resume,
       status,
     };
   }
@@ -187,7 +237,10 @@ export class NightsideForm extends Base {
       profile: this.getAttribute("profile"),
       type: this.getAttribute("type"),
     });
+    this.#controller?.abort();
+    this.#sender?.release();
     this.#sender = undefined;
+    this.#large = false;
     if (config instanceof FormFailure) {
       this.#refuse(config);
       return;
@@ -240,10 +293,40 @@ export class NightsideForm extends Base {
     }
   }
 
+  /** What the sender typed and chose, read from the fields. */
+  #input(parts: Parts): Input {
+    return {
+      message: parts.message.value,
+      from: parts.from.value,
+      files: Array.from(parts.files.files ?? []),
+    };
+  }
+
+  /**
+   * Shows the notice before a large send starts: the files chosen will go
+   * as an upload, and closing the page loses it. Reads sizes only.
+   */
+  #checkLarge(): void {
+    const parts = this.#parts;
+    const sender = this.#sender;
+    if (parts === undefined || sender === undefined || this.#refused) {
+      return;
+    }
+    void sender.needsUpload(this.#input(parts)).then((large) => {
+      if (sender === this.#sender && this.#large !== large) {
+        this.#large = large;
+        this.#render();
+      }
+    });
+  }
+
   #edit(): void {
     if (this.#refused || this.#state === "working") {
       return;
     }
+    // What was typed changed: an interrupted upload of the old input is dropped.
+    this.#sender?.release();
+    this.#uploading = false;
     const to = next(this.#state, "edit");
     if (to !== undefined) {
       this.#state = to;
@@ -259,29 +342,83 @@ export class NightsideForm extends Base {
     if (parts === undefined || sender === undefined || this.#refused || to === undefined) {
       return;
     }
-    // Disabling the fieldset drops focus; it comes back to the button after.
+    this.#uploading = false;
+    this.#progress = { sent: 0, total: 0 };
+    await this.#run(to, (options) => sender.submit(this.#input(parts), options));
+  }
+
+  /** Continues an interrupted upload: same envelope id, nothing sealed again. */
+  async #resume(): Promise<void> {
+    const sender = this.#sender;
+    const to = next(this.#state, "resume");
+    if (sender === undefined || !sender.resumable || this.#refused || to === undefined) {
+      return;
+    }
+    await this.#run(to, (options) => sender.resume(options));
+  }
+
+  async #run(to: State, send: (options: SubmitOptions) => Promise<void>): Promise<void> {
+    const parts = this.#parts;
+    if (parts === undefined) {
+      return;
+    }
+    // Disabling the fieldset drops focus; it comes back to a button after.
     const focused = this.shadowRoot?.activeElement !== null;
+    const controller = new AbortController();
+    this.#controller = controller;
     this.#state = to;
     this.#failure = undefined;
     this.#render();
     try {
-      await sender.submit({
-        message: parts.message.value,
-        from: parts.from.value,
-        files: Array.from(parts.files.files ?? []),
+      await send({
+        signal: controller.signal,
+        onUpload: () => {
+          this.#uploading = true;
+          this.#render();
+        },
+        onProgress: (progress) => {
+          this.#progress = progress;
+          this.#renderProgress();
+        },
       });
       // Clears the message, the sender details and the file list. Nothing
-      // typed is kept.
+      // typed is kept, and no receipt or envelope id is shown.
       parts.form.reset();
       this.#state = "sent";
+      this.#uploading = false;
+      this.#large = false;
     } catch (e) {
       this.#state = "failed";
       this.#failure =
         e instanceof FormFailure ? e : new FormFailure("failed", undefined, { cause: e });
+      if (!(this.#sender?.resumable ?? false)) {
+        this.#uploading = false;
+      }
+    } finally {
+      if (this.#controller === controller) {
+        this.#controller = undefined;
+      }
     }
     this.#render();
     if (focused) {
-      parts.submit.focus();
+      const resumable = this.#state === "failed" && (this.#sender?.resumable ?? false);
+      (resumable ? parts.resume : parts.submit).focus();
+    }
+  }
+
+  /** The progress bar and its text, after every change of an upload's progress. */
+  #renderProgress(): void {
+    const parts = this.#parts;
+    if (parts === undefined) {
+      return;
+    }
+    const text = progressText(this.#progress, this.#strings);
+    parts.progress.max = Math.max(1, this.#progress.total);
+    parts.progress.value = Math.min(this.#progress.sent, parts.progress.max);
+    parts.progress.setAttribute("aria-valuetext", `${percent(this.#progress)}%`);
+    parts.progress.textContent = `${percent(this.#progress)}%`;
+    if (this.#state === "working" && this.#uploading) {
+      parts.status.textContent = text;
     }
   }
 
@@ -296,18 +433,33 @@ export class NightsideForm extends Base {
     parts.fromLabel.textContent = s.fromLabel;
     parts.filesLabel.textContent = s.filesLabel;
     parts.submit.textContent = s.submit;
+    parts.notice.textContent = s.largeNotice;
+    parts.progressLabel.textContent = s.progressLabel;
+    parts.cancel.textContent = s.cancel;
+    parts.resume.textContent = s.resume;
     parts.fieldset.disabled = working || this.#refused;
     parts.form.dataset.state = this.#state;
     parts.form.setAttribute("aria-busy", working ? "true" : "false");
+    const resumable =
+      this.#state === "failed" && !this.#refused && (this.#sender?.resumable ?? false);
+    const showProgress = this.#uploading && (working || resumable);
+    parts.notice.hidden = !(this.#large || showProgress);
+    parts.progressLabel.hidden = !showProgress;
+    parts.progress.hidden = !showProgress;
+    parts.cancel.hidden = !(working && this.#uploading);
+    parts.resume.hidden = !resumable;
     let status = "";
     if (working) {
-      status = s.working;
+      status = this.#uploading ? progressText(this.#progress, s) : s.working;
     } else if (this.#state === "sent") {
       status = s.sent;
     } else if (this.#state === "failed" && this.#failure !== undefined) {
       status = messageFor(this.#failure, s);
     }
     parts.status.textContent = status;
+    if (showProgress) {
+      this.#renderProgress();
+    }
   }
 }
 

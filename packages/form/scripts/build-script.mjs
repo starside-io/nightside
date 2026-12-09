@@ -2,12 +2,22 @@
 // Builds the one-file form script (spec/carriers/http.md H16):
 //
 //   dist/nightside-form.js    one ES module: the form, its @starside-io/nightside code
-//                             and the wasm-bindgen glue, registering
-//                             <nightside-form> when it runs
+//                             (the upload client of @starside-io/nightside/upload
+//                             included, evaluated only on the first message over
+//                             the compact cap) and the wasm-bindgen glue,
+//                             registering <nightside-form> when it runs
 //   dist/nightside-form.wasm  a copy of the @starside-io/nightside sender module, whose
 //                             SHA-256 the script carries and checks
 //   dist/nightside-form.json  the SHA-256 of both, in hex, and the script's
 //                             Subresource Integrity value
+//
+// The upload client is inlined, not a second file loaded on demand: the
+// descriptor pins this one script (H16, descriptor field 9), so a second
+// file would need its own SHA-256 checked before it runs, which for a
+// script means importing it from a blob: URL that a page's Content
+// Security Policy has to allow. Inlined it costs about 3.7 KB gzip on top
+// of a script that loads a 212 KB gzip module anyway (packages/form
+// README, "Large files (from 0.3)"; size/README.md).
 //
 // Run after `tsc` (it bundles dist/index.js). Deterministic: the same tree
 // gives the same bytes, wherever it is checked out. `--out DIR` writes the

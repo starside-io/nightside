@@ -28,6 +28,8 @@ const formFiles = {
   wasm: join(formDist, "nightside-form.wasm"),
   json: join(formDist, "nightside-form.json"),
 };
+/** The demo drop's message cap: files up to about 64 MiB go as an upload. */
+const MESSAGE_CAP = 64 * 1024 * 1024;
 const BUILD_COMMANDS = [
   ["cargo", ["build", "--release", "-p", "nightside-cli", "-p", "nightside-drop"]],
   ["pnpm", ["--filter", "@starside-io/nightside-form", "build"]],
@@ -342,8 +344,11 @@ async function main() {
     `http=${address}`,
     "--limit-compact",
     "262144",
+    // From 0.3 the form uploads a message over the compact cap, up to
+    // this message cap (spec/carriers/http.md H23, H31); the drop takes
+    // uploads unless started with --no-uploads.
     "--limit-message",
-    "1000000",
+    String(MESSAGE_CAP),
     "--accept",
     "contact/v1",
     "--profile",
@@ -444,6 +449,7 @@ async function main() {
   Fingerprint     ${fingerprint}
   Drop            ${plainOrigin} (named ${address} in the descriptor)
   Scripts off     ${pastePage ? `link to ${plainAddress}/paste` : "the CLI note (the drop offers no /paste page)"}
+  Large files     over 262144 bytes go as an upload, up to ${MESSAGE_CAP} bytes
 
 Open the form:
 

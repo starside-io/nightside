@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-// The one-file script: deterministic, self-contained, its hashes right, and
-// free of browser storage and other origins. And the library entry
-// registers nothing on import.
+// The one-file script: deterministic, self-contained (the upload client
+// included), its hashes right, and free of browser storage and other
+// origins. And the library entry registers nothing on import, and loads the
+// upload client only on demand.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -94,6 +95,29 @@ test("the script is one file: no import of another module, no storage, no other 
     assert.ok(!code.includes(forbidden), forbidden);
   }
   assert.doesNotMatch(code, /(?:https?|wss?):\/\//, "an absolute URL");
+});
+
+test("the upload client is inside the one pinned script, not a second file", () => {
+  // The upload client of @starside-io/nightside/upload is inlined, so the
+  // SHA-256 the descriptor pins (H16, descriptor field 9) covers it: there
+  // is no third file to fetch, check or tamper with.
+  const script = readFileSync(new URL("nightside-form.js", dist), "utf8");
+  assert.ok(script.includes("Upload.send() was called again"), "the upload client");
+  assert.ok(script.includes("over-message-cap"), "its message cap check");
+  const files = readdirSync(dist).filter((n) => n.startsWith("nightside-form"));
+  assert.deepEqual(files.sort(), NAMES);
+  const info = JSON.parse(readFileSync(new URL("nightside-form.json", dist), "utf8"));
+  assert.deepEqual(Object.keys(info).sort(), [
+    "integrity",
+    "script",
+    "sha256",
+    "wasm",
+    "wasmSha256",
+  ]);
+  // The library entry for bundlers loads it with a dynamic import instead.
+  const logic = readFileSync(new URL("logic.js", dist), "utf8");
+  assert.match(logic, /import\("@starside-io\/nightside\/upload"\)/);
+  assert.doesNotMatch(logic, /from "@starside-io\/nightside\/upload"/);
 });
 
 // A fresh process with a stand-in for the two DOM globals the module uses

@@ -31,6 +31,12 @@ Open `http://localhost:8788/`. You see a heading, a short paragraph and the form
 
 If something is wrong, the form shows one short message and keeps what you typed. The browser's developer tools show the requests: the descriptor fetch and the preflight `OPTIONS` and `POST` to `http://127.0.0.1:8787`.
 
+## A large file (from 0.3)
+
+The demo descriptor has a compact cap of 262,144 bytes and a message cap of 64 MiB, and the drop takes uploads. Pick a file larger than about 256 KB: a note under the button says it goes in pieces and that the page must stay open. On send, a progress bar and a "Cancel upload" button appear. Cancel, then "Continue upload", goes on with the same upload, with nothing sealed again; so does "Continue upload" after a network failure (try the browser's offline mode in its developer tools, then go back online). The developer tools show `POST /v1/uploads`, one `PUT /v1/uploads/<id>/<part>/<n>` per chunk of 1 MiB (each with its preflight `OPTIONS`) and `POST /v1/uploads/<id>/commit`. The demo-only bridge passes every method through, `PUT` included. Closing or reloading the page mid-upload loses it, and you send again. A file over 64 MiB is refused before anything is sealed.
+
+`nightside inbox` reads the uploaded message the same way as a small one.
+
 ## Read the message
 
 Run the `nightside inbox` command `run.mjs` printed. It looks like this:
@@ -57,5 +63,5 @@ The wrapper and the switch exist only because this demo has no TLS. A real site 
 ## What the demo does not show
 
 - No TLS, as above.
-- No receipt and no envelope id in the browser: receipts arrive at 0.4.
+- No receipt and no envelope id in the browser, for a small message or an upload: receipts arrive at 0.4.
 - No no-script paste page of its own. With scripts off the browser shows the fallback inside `<nightside-form>`. From 0.2, `run.mjs` asks the drop for `GET {addr}/paste` when it starts: where the drop offers the no-script page, the fallback is a link to it (`rel="noreferrer"`, no query string, spec/carriers/http.md H22); where it does not (404), the fallback is the note to seal and send with the CLI. `run.mjs` prints which one the page carries.

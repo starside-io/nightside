@@ -50,15 +50,15 @@ The page's Content Security Policy, if it has one, must allow the script, `conne
 | `type`        | no       | The message type. Default `contact/v1`                                                                                                                                                                                                         |
 | `wasm`        | no       | One-file script only: another URL for the module, on the same origin as the script. Any other origin is refused. One page loads one module: the first element's URL is used                                                                    |
 
-The form refuses, with a visible message and before anything is sealed, when `to` is missing or not a drop URL, when `fingerprint` is malformed or differs from the descriptor's, when the descriptor does not offer the profile or does not accept the type, when `to` is an onion address and the descriptor lists no onion address (from 0.2), and when the message and files alone (the message's UTF-8 bytes plus the file sizes) are already larger than the drop takes: the smaller of the descriptor's `limits.compact` and the `max` of the carrier the form sends through. That is a cheap early check; the sealed envelope is checked against the same cap before it is sent, and one over it is refused too (nothing is sent).
+The form refuses, with a visible message and before anything is sealed, when `to` is missing or not a drop URL, when `fingerprint` is malformed or differs from the descriptor's, when the descriptor does not offer the profile or does not accept the type, when `to` is an onion address and the descriptor lists no onion address (from 0.2), and when the message and files alone (the message's UTF-8 bytes plus the file sizes) are already larger than the drop takes: the compact cap `C` (the smaller of the descriptor's `limits.compact` and the `max` of the carrier the form sends through) for a drop that takes no uploads, the message cap `M` (the smaller of `limits.message` and the same `max`) for one that does (from 0.3, see [Large files](#large-files-from-03)). That is a cheap early check; the sealed message's exact length is checked against the same cap before anything is sent, and one over it is refused too (nothing is sent).
 
 ## What it does
 
 - A message (required), the sender's contact details (optional, one line of free text) and files (optional, any number). The message is part 1 and the body; each file is the next part, under its file name. The contact details are sealed as the manifest `from`, for the owner only, and only when the sender typed something other than spaces; left empty, the manifest has no `from`. The protocol sets no length limit on them, and the form adds none.
-- The descriptor is fetched once, when the sender first moves into the form, and kept until something fails. Each submit seals and sends one compact envelope to the descriptor's first `http` address.
+- The descriptor is fetched once, when the sender first moves into the form, and kept until something fails. Each submit seals and sends one compact envelope to the descriptor's first `http` address, or, from 0.3, uploads a message larger than the compact cap there ([Large files](#large-files-from-03)).
 - From 0.2, when `to` is an onion address (its host ends in `.onion`), the form sends to the first address of the descriptor's first `onion` carrier instead ([spec/carriers/onion.md, O4](https://github.com/starside-io/nightside/blob/main/spec/carriers/onion.md#choosing-an-address-o4)). If the descriptor lists no onion address, the form fails with a visible message (`onionMissing`) and seals and sends nothing: it never falls back to an `http` address. Outside Tor Browser an onion `to` cannot be reached, so the descriptor fetch fails and nothing is sent. The form takes addresses only from the verified descriptor and ignores any `Onion-Location` header field (O7).
 - States: idle, working (the controls are disabled), sent, failed. On success the form says the message was sent and clears every field (message, contact details, files). On failure it shows one short message for the cause and keeps what the sender typed.
-- It sends requests only to the origin of `to`, the origins of the addresses in the verified descriptor, and the origin the script was loaded from (the module). No cookies, no `localStorage`, `sessionStorage`, IndexedDB or Cache API.
+- It sends requests only to the origin of `to`, the origins of the addresses in the verified descriptor, and the origin the script was loaded from (the module): `GET`, `POST` and, for uploads, `PUT`. No cookies, no `localStorage`, `sessionStorage`, IndexedDB or Cache API.
 - No form history: the form, the message and the contact details field carry `autocomplete="off"`, so the browser is asked not to keep what was typed in them. No fonts, images, external styles or analytics. Every request is sent with no credentials and no referrer.
 
 ## Styling
@@ -78,8 +78,9 @@ The element renders in a shadow root with plain, neutral styles that inherit the
 | `--nightside-form-button-color`      | `#111`              |
 | `--nightside-form-focus-color`       | `currentColor`      |
 | `--nightside-form-error-color`       | `#b00020`           |
+| `--nightside-form-progress-color`    | `auto`              |
 
-Or style the parts with `::part()`: `form`, `fieldset`, `label`, `message` (the textarea), `from` (the contact details input), `files` (the file input), `submit`, `status`.
+Or style the parts with `::part()`: `form`, `fieldset`, `label`, `message` (the textarea), `from` (the contact details input), `files` (the file input), `submit`, `status`, and for large files `notice`, `progress`, `cancel` and `resume`.
 
 ```css
 nightside-form::part(submit) {
@@ -96,7 +97,7 @@ Every visible string is in one table, `defaultStrings`. Replace any of them thro
 document.querySelector("nightside-form").strings = { submit: "Send", sent: "Thank you." };
 ```
 
-The label of the contact details field is `fromLabel` (default "Your contact details (optional)"). The `refused` string may contain `{code}`, which becomes the drop's error code (such as `suite`).
+The label of the contact details field is `fromLabel` (default "Your contact details (optional)"). The `refused` string may contain `{code}`, which becomes the drop's error code (such as `suite`). The `uploading` string may contain `{percent}`, which becomes how much of an upload is sent, in whole percent.
 
 ## With a bundler
 
@@ -141,6 +142,37 @@ Where the drop does not offer the page (every 0.1 drop), the fallback stays a no
 </nightside-form>
 ```
 
+## Large files (from 0.3)
+
+A message whose sealed form is larger than the drop's compact cap `C` goes as an upload ([spec/carriers/http.md, H23 to H27 and H31](https://github.com/starside-io/nightside/blob/main/spec/carriers/http.md#paths-without-scripts-and-the-browser-form-h31)): the form opens it with the message header, sends the sealed chunks of 1 MiB one `PUT` each, at most 4 at a time, and commits it.
+
+**Limits.**
+
+| Message and files               | What the form does                                                                                                                                                                        |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sealed, at most `C`             | Sends it compactly, as before. The upload client is not loaded                                                                                                                            |
+| Over `C`, at most `M`           | Uploads it. A file is read by slices of one chunk and sealed as it goes; at most a few chunks are held in memory, never a whole file                                                      |
+| Over `M`                        | Refuses before anything is sealed: `overMessageCap`                                                                                                                                       |
+| Over `C`, drop takes no uploads | Refuses before anything is sealed: `tooLarge`. A drop that takes none sets `limits.message` equal to `limits.compact`; one that answers its upload paths 404 anyway gets the same message |
+
+`C` is the smaller of `limits.compact` and the carrier's `max`, `M` the smaller of `limits.message` and that `max`, for the address the form sends to (its onion address when `to` is one: an upload never touches the clearnet for an onion `to`).
+
+**What the sender sees.**
+
+- Before a large send starts: when the files chosen take the message over `C`, a note under the button (`largeNotice`) says the files go in pieces, that the page has to stay open, and that closing or reloading it loses the upload.
+- While uploading: a native `<progress>` element labelled `progressLabel`, whose value is the bytes the drop holds out of the total, with the percent as its text alternative, and the status line `uploading` ("Uploading: 42% sent. ..."). A `cancel` button stops it.
+- After a cancel (`cancelled`), a network failure that outlasted the retries (`interrupted`), or a busy or full drop (`busy`, `full`), a `resume` button ("Continue upload") goes on with the same upload: a fresh open, then only the chunks the drop does not hold. The envelope id stays the same and nothing is sealed again. Editing the form drops the interrupted upload; the next send seals again.
+- A chunk the drop already holds with other bytes, or one it lost that the form no longer holds, means the upload can never complete (`conflict`): the sender sends again, which seals a new message.
+- On success the same `sent` message as for a small one, no receipt and no envelope id, and every field cleared.
+
+**Closing the page loses the upload.** Progress, the keys and the sealer live in the page's memory only: nothing is written to cookies, `localStorage`, `sessionStorage`, IndexedDB or the Cache API, and no service worker or other background mechanism carries on. A page closed or reloaded mid-upload abandons it; it expires on the drop after 24 to 25 hours, and the sender starts again. When the element is removed from the page, a running upload stops and everything it holds is released.
+
+**What to host.** Nothing new. The upload client of `@starside-io/nightside/upload` is inside `nightside-form.js`, evaluated only on the first message over `C`, so the one `integrity` value and the descriptor's `form` hash cover it. Serve the same two files with the same attributes as above (`type="module"`, `integrity` from `dist/nightside-form.json`, and `crossorigin="anonymous"` when the script is on another origin). The page's Content Security Policy needs nothing more than before: `PUT` requests go to the drop's origin, already in `connect-src`. The browser sends a CORS preflight for them, which the drop answers.
+
+Why one file: measured with esbuild on this tree, the script is 47,046 bytes (14,583 gzip) with the upload client inside. Kept as a second file loaded on demand, the script would be about 36,000 bytes (10,850 gzip) and the upload client file 10,368 bytes (4,035 gzip). The second file would save a small-message page about 3.7 KB gzip, under 2% of what that page loads with the 212 KB gzip module, and it would need its own SHA-256 in the pinned script, checked before it runs, which for a script means importing it from a `blob:` URL that the page's Content Security Policy would have to allow.
+
+With a bundler, `@starside-io/nightside/upload` is a dynamic `import()` in `dist/logic.js`, so your bundler can split it into a chunk loaded on demand.
+
 ## The form hash in the descriptor
 
 The descriptor's `form` field is the SHA-256 of the exact `nightside-form.js` file you serve, the same digest as its `integrity` value. Take the hex value (key `sha256` in `dist/nightside-form.json`) and sign it into the descriptor:
@@ -153,7 +185,8 @@ The script carries the SHA-256 of `nightside-form.wasm`, so the one hash covers 
 
 ## Not built
 
-- No receipt and no envelope id shown: receipts are 0.4.
+- No receipt and no envelope id shown, for a compact message or an upload: receipts are 0.4.
+- No resume after the page is closed or reloaded (H31: nothing is kept in browser storage).
 - No key addresses such as `tips@example.com` as `to`: they arrive with discovery at 0.4.
 
 The no-script paste page and a drop serving the form script are built in 0.2, in the drop packages (`nightside-drop`, `@starside-io/nightside-drop`), not in this one.

@@ -9,6 +9,13 @@ export const defaultStrings = {
   submit: "Seal and send",
   working: "Sealing and sending...",
   sent: "Your message was sent.",
+  // Large messages, sent as an upload (from 0.3).
+  largeNotice:
+    "Large files are sent in pieces. Keep this page open until the upload finishes: if you close or reload it, the upload is lost and you have to send again.",
+  progressLabel: "Upload progress",
+  uploading: "Uploading: {percent}% sent. Keep this page open until it finishes.",
+  cancel: "Cancel upload",
+  resume: "Continue upload",
   // Refusals before anything is fetched or sealed.
   messageMissing: "Write a message first.",
   toMissing: "This form has no drop address (the to attribute is missing).",
@@ -24,6 +31,13 @@ export const defaultStrings = {
   onionMissing:
     "This form's drop address is an onion address, but the drop lists none. Nothing was sent.",
   tooLarge: "The message and files are too large for this drop. Nothing was sent.",
+  overMessageCap:
+    "The message and files are larger than the most this drop takes, even in pieces. Nothing was sent.",
+  interrupted:
+    "The upload was interrupted. Check your connection, then choose Continue upload: it goes on from where it stopped, as long as this page stays open.",
+  cancelled:
+    "The upload is paused. Choose Continue upload to go on from where it stopped, as long as this page stays open.",
+  conflict: "This upload cannot be completed. Send the message again to start a new one.",
   refused: "The drop refused the message ({code}). Nothing was stored.",
   busy: "The drop is busy. Try again in a few minutes.",
   full: "The drop is full. Try again later.",

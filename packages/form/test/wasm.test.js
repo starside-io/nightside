@@ -101,6 +101,26 @@ test("a module that fails the hash check is never instantiated and no drop is co
       return true;
     });
     await assert.rejects(sender.descriptor(), (e) => e.reason === "integrity");
+    // A file over the compact cap: no upload client loaded, nothing sent.
+    let loads = 0;
+    const large = new Sender(
+      readConfig({ to: "https://drop.example.com/v1" }),
+      {
+        loadUpload: async () => {
+          loads++;
+          throw new Error("not expected");
+        },
+      },
+      async () => {
+        dropContacted++;
+        return new Response(null, { status: 500 });
+      },
+    );
+    await assert.rejects(
+      large.submit({ message: "hello", files: [new Blob([new Uint8Array(3 * 1024 * 1024)])] }),
+      (e) => e.reason === "integrity",
+    );
+    assert.equal(loads, 0);
     assert.equal(instantiated, 0);
     assert.equal(dropContacted, 0);
   } finally {

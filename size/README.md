@@ -98,3 +98,15 @@ What grew:
 
 The `nightside-wasm/drop` module is byte for byte the same with and without this change: the two new error codes are compiled into the sender and owner builds only.
 
+On 2026-12-10 the budgets of `@starside-io/nightside-form` and `@starside-io/nightside-form/nightside-form` were reset by the rule above for the form's 0.3 uploads (a message over the compact cap sent as an upload, with progress, cancel and continue). Bytes, before and after, gzip (raw in parentheses):
+
+| id | before | after | budget |
+|---|---:|---:|---:|
+| `@starside-io/nightside-form` | 22210 (78959) | 36244 (128900) | 22528 to 38912 |
+| `@starside-io/nightside-form/nightside-form` | 9208 (30023) | 14583 (47046) | 11264 to 17408 |
+
+What grew:
+
+- The library entry now reaches `@starside-io/nightside/upload` through a dynamic `import()` in `dist/logic.js`, and `measure.mjs` counts dynamic imports: the upload client, the streaming seal and their helpers (9,810 bytes gzip of unminified files beyond what `/seal` already brought) are loaded only on the first message over the compact cap, and a bundler can split them into their own chunk. The form's own files grew from 9,704 to 13,928 bytes gzip (unminified, doc comments counted) with the upload flow, the progress, cancel and continue controls and their strings.
+- The one-file script inlines the same upload client, minified, and evaluates it only on the first message over the compact cap. Measured both ways with esbuild: inlined, 47,046 raw and 14,583 gzip; kept as a second file loaded on demand, the script would be about 36,000 raw and 10,850 gzip and the upload client file 10,368 raw and 4,035 gzip. The second file would save a small-message page about 3.7 KB gzip next to the 212 KB gzip module it loads anyway, and would need its own SHA-256 in the pinned script, checked before it runs (a `blob:` import the page's Content Security Policy would have to allow), so it is inlined and the descriptor's one `form` hash covers it.
+
