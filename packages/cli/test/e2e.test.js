@@ -21,7 +21,7 @@ const ROOT = join(import.meta.dirname, "../../..");
 const WINDOWS = process.platform === "win32";
 const host = findPlatform(process.platform, process.arch);
 const binary = join(ROOT, "target/release", WINDOWS ? "nightside.exe" : "nightside");
-const VERSION = "0.1.0";
+const VERSION = "0.2.0-rc.1";
 
 let base;
 let app;

@@ -1,6 +1,6 @@
 {
   "name": "@starside-io/nightside",
-  "version": "0.1.0",
+  "version": "0.2.0-rc.1",
   "description": "Seal, open and carrier entry points for Nightside: seal and send to a drop, then list, fetch, open and acknowledge what was sent.",
   "license": "Apache-2.0 OR MIT",
   "repository": {
