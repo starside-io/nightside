@@ -27,11 +27,14 @@ Copy `dist/nightside-form.js` and `dist/nightside-form.wasm` from the package to
                 fingerprint="rr6gbckj44s6mx7eo5bwzfzaeykj4q43q2xi5fsqnzlib3wadfhq">
   <p>
     This form seals your message in your browser and needs JavaScript.
-    Without it, seal and send your message with the <code>nightside</code> command line tool:
-    <code>nightside send --to https://drop.example.com/v1 --fingerprint rr6gbckj44s6mx7eo5bwzfzaeykj4q43q2xi5fsqnzlib3wadfhq --profile contact --type contact/v1 --message message.txt</code>
+    Without it, use the drop's
+    <a href="https://drop.example.com/v1/paste" rel="noreferrer">page for sealed messages</a>,
+    which needs no JavaScript.
   </p>
 </nightside-form>
 ```
+
+The fallback above is for a drop that offers the no-script page (from 0.2). For a drop that does not, see [Fallback content](#fallback-content).
 
 The `integrity` value is in `dist/nightside-form.json` (key `integrity`), and the build prints it. The script loads `nightside-form.wasm` from next to itself and checks its SHA-256 against the value built into the script before it instantiates anything. A module that does not match is never run, and the form shows a failure.
 
@@ -47,12 +50,13 @@ The page's Content Security Policy, if it has one, must allow the script, `conne
 | `type`        | no       | The message type. Default `contact/v1`                                                                                                                                                                                                         |
 | `wasm`        | no       | One-file script only: another URL for the module, on the same origin as the script. Any other origin is refused. One page loads one module: the first element's URL is used                                                                    |
 
-The form refuses, with a visible message and before anything is sealed, when `to` is missing or not a drop URL, when `fingerprint` is malformed or differs from the descriptor's, when the descriptor does not offer the profile or does not accept the type, and when the message and files alone (the message's UTF-8 bytes plus the file sizes) are already larger than the drop takes: the smaller of the descriptor's `limits.compact` and the `max` of the carrier the form sends through. That is a cheap early check; the sealed envelope is checked against the same cap before it is sent, and one over it is refused too (nothing is sent).
+The form refuses, with a visible message and before anything is sealed, when `to` is missing or not a drop URL, when `fingerprint` is malformed or differs from the descriptor's, when the descriptor does not offer the profile or does not accept the type, when `to` is an onion address and the descriptor lists no onion address (from 0.2), and when the message and files alone (the message's UTF-8 bytes plus the file sizes) are already larger than the drop takes: the smaller of the descriptor's `limits.compact` and the `max` of the carrier the form sends through. That is a cheap early check; the sealed envelope is checked against the same cap before it is sent, and one over it is refused too (nothing is sent).
 
 ## What it does
 
 - A message (required), the sender's contact details (optional, one line of free text) and files (optional, any number). The message is part 1 and the body; each file is the next part, under its file name. The contact details are sealed as the manifest `from`, for the owner only, and only when the sender typed something other than spaces; left empty, the manifest has no `from`. The protocol sets no length limit on them, and the form adds none.
 - The descriptor is fetched once, when the sender first moves into the form, and kept until something fails. Each submit seals and sends one compact envelope to the descriptor's first `http` address.
+- From 0.2, when `to` is an onion address (its host ends in `.onion`), the form sends to the first address of the descriptor's first `onion` carrier instead ([spec/carriers/onion.md, O4](https://github.com/starside-io/nightside/blob/main/spec/carriers/onion.md#choosing-an-address-o4)). If the descriptor lists no onion address, the form fails with a visible message (`onionMissing`) and seals and sends nothing: it never falls back to an `http` address. Outside Tor Browser an onion `to` cannot be reached, so the descriptor fetch fails and nothing is sent. The form takes addresses only from the verified descriptor and ignores any `Onion-Location` header field (O7).
 - States: idle, working (the controls are disabled), sent, failed. On success the form says the message was sent and clears every field (message, contact details, files). On failure it shows one short message for the cause and keeps what the sender typed.
 - It sends requests only to the origin of `to`, the origins of the addresses in the verified descriptor, and the origin the script was loaded from (the module). No cookies, no `localStorage`, `sessionStorage`, IndexedDB or Cache API.
 - No form history: the form, the message and the contact details field carry `autocomplete="off"`, so the browser is asked not to keep what was typed in them. No fonts, images, external styles or analytics. Every request is sent with no credentials and no referrer.
@@ -106,7 +110,36 @@ define();
 
 ## Fallback content
 
-The element's own children are what a browser shows with scripts off. Once the script runs, the shadow root replaces them. Put a short note there telling the sender to seal with the `nightside` CLI, as in the snippet above. A no-script paste page arrives with `/v1/paste` and the armor block at 0.2.
+The element's own children are what a browser shows with scripts off (Tor Browser at its Safest level, for one). Once the script runs, the shadow root replaces them. With scripts off nothing in the element runs, so the fallback is whatever you write there ([spec/carriers/http.md, H22](https://github.com/starside-io/nightside/blob/main/spec/carriers/http.md#browser-form-with-scripts-off-from-02-h22)).
+
+From 0.2, where the drop offers the no-script page, link to it: `{addr}/paste`, for the address the sender should use (the onion address on an onion page), with a sentence saying that page needs no JavaScript. To find out whether a drop offers it, request `GET {addr}/paste`: a drop that does not answers 404.
+
+```html
+<nightside-form to="http://exampleabcxyz.onion/v1">
+  <p>
+    This form seals your message in your browser and needs JavaScript.
+    Without it, use the drop's
+    <a href="http://exampleabcxyz.onion/v1/paste" rel="noreferrer">page for sealed messages</a>,
+    which needs no JavaScript.
+  </p>
+</nightside-form>
+```
+
+- The link is the address followed by `/paste` and nothing else: no query string, no fragment, nothing the sender typed or anything about the sender.
+- `rel="noreferrer"` keeps the browser from telling the drop which page the sender came from.
+
+Where the drop does not offer the page (every 0.1 drop), the fallback stays a note to seal and send with the `nightside` CLI:
+
+```html
+<nightside-form to="https://drop.example.com/v1"
+                fingerprint="rr6gbckj44s6mx7eo5bwzfzaeykj4q43q2xi5fsqnzlib3wadfhq">
+  <p>
+    This form seals your message in your browser and needs JavaScript.
+    Without it, seal and send your message with the <code>nightside</code> command line tool:
+    <code>nightside send --to https://drop.example.com/v1 --fingerprint rr6gbckj44s6mx7eo5bwzfzaeykj4q43q2xi5fsqnzlib3wadfhq --profile contact --type contact/v1 --message message.txt</code>
+  </p>
+</nightside-form>
+```
 
 ## The form hash in the descriptor
 

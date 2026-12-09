@@ -8,11 +8,13 @@ import { CarrierError, NightsideError } from "@starside-io/nightside/seal";
 import {
   checkDrop,
   checkSize,
+  chooseAddress,
   classify,
   compactCap,
   DEFAULT_PROFILE,
   DEFAULT_TYPE,
   FormFailure,
+  isOnion,
   messageFor,
   next,
   readConfig,
@@ -153,6 +155,7 @@ test("every cause has a message, and refused names the drop's code", () => {
     "fingerprint",
     "profile",
     "type",
+    "onionMissing",
     "tooLarge",
     "refused",
     "busy",
@@ -507,4 +510,123 @@ test("from goes to seal only when typed", async () => {
     assert.equal(log.seal[0].options.from, expected, JSON.stringify(from));
     assert.equal("from" in log.seal[0].options, expected !== undefined);
   }
+});
+
+// spec/carriers/onion.md, O4, "In a browser".
+const ONION = "http://exampleabcxyz.onion/v1";
+const SECOND_ONION = "http://secondonionxyz.onion/v1";
+
+test("isOnion is true only for a host that ends in .onion", () => {
+  assert.equal(isOnion(ONION), true);
+  assert.equal(isOnion("https://exampleabcxyz.onion/v1"), true);
+  assert.equal(isOnion(TO), false);
+  assert.equal(isOnion("https://onion.example.com/v1"), false);
+  assert.equal(isOnion("https://drop.example.com/x.onion"), false);
+  assert.equal(isOnion("not a url"), false);
+});
+
+test("chooseAddress: the first address of the first onion carrier for an onion to", () => {
+  const onionConfig = readConfig(attrs({ to: ONION }));
+  assert.equal(chooseAddress(fakeDrop(), onionConfig), ONION);
+  const two = fakeDrop({
+    carriers: [
+      { address: TO, kind: "http" },
+      { address: SECOND_ONION, kind: "onion" },
+      { address: ONION, kind: "onion" },
+    ],
+  });
+  assert.equal(chooseAddress(two, onionConfig), SECOND_ONION);
+  const none = fakeDrop({ addresses: [TO], carriers: [{ address: TO, kind: "http" }] });
+  assert.equal(chooseAddress(none, onionConfig).reason, "onionMissing");
+  // Not an onion to: nothing chosen, send takes the first http address as in 0.1.
+  assert.equal(chooseAddress(fakeDrop(), readConfig(attrs())), undefined);
+  assert.equal(chooseAddress(none, readConfig(attrs())), undefined);
+});
+
+test("an onion to sends to the onion address and checks its carrier's cap", async () => {
+  const { calls, log } = fakeCalls();
+  await new Sender(readConfig(attrs({ to: ONION })), calls).submit(input);
+  assert.equal(log.send.length, 1);
+  assert.equal(log.send[0].options.address, ONION);
+  assert.equal(compactCap(fakeDrop(), ONION), 262_144);
+  const capped = fakeDrop({
+    carriers: [
+      { address: TO, kind: "http", max: 1_000 },
+      { address: ONION, kind: "onion", max: 10 },
+    ],
+  });
+  assert.equal(compactCap(capped, ONION), 10);
+  assert.equal(compactCap(capped), 1_000);
+  const small = fakeCalls({ drop: { carriers: capped.carriers } });
+  const e = await failure(
+    new Sender(readConfig(attrs({ to: ONION })), small.calls).submit({
+      message: "x".repeat(11),
+      files: [],
+    }),
+  );
+  assert.equal(e.reason, "tooLarge");
+  assert.equal(small.log.seal.length, 0);
+});
+
+test("an onion to with no onion carrier fails and seals and sends nothing", async () => {
+  const seen = [];
+  const { calls, log } = fakeCalls({
+    drop: { addresses: [TO], carriers: [{ address: TO, kind: "http" }] },
+  });
+  const sender = new Sender(readConfig(attrs({ to: ONION })), calls, async (url) => {
+    seen.push(String(url));
+    return new Response(null, { status: 204 });
+  });
+  await assert.rejects(sender.descriptor(), (e) => e.reason === "onionMissing");
+  const e = await failure(sender.submit(input));
+  assert.equal(e.reason, "onionMissing");
+  assert.equal(
+    messageFor(e, defaultStrings),
+    "This form's drop address is an onion address, but the drop lists none. Nothing was sent.",
+  );
+  assert.equal(log.seal.length, 0);
+  assert.equal(log.send.length, 0);
+  assert.deepEqual(seen, []);
+});
+
+test("a non-onion to passes no address to send, as in 0.1", async () => {
+  for (const drop of [
+    undefined,
+    {
+      carriers: [
+        { address: ONION, kind: "onion" },
+        { address: TO, kind: "http" },
+      ],
+    },
+  ]) {
+    const { calls, log } = fakeCalls({ drop });
+    await new Sender(readConfig(attrs()), calls).submit(input);
+    assert.equal("address" in log.send[0].options, false);
+  }
+});
+
+test("with an onion to, requests go only to the allowed origins", async () => {
+  const seen = [];
+  const base = async (url) => {
+    seen.push(String(url));
+    return new Response(null, { status: 204 });
+  };
+  const { calls } = fakeCalls({
+    getDescriptor: async (where, options) => {
+      await options.fetch(`${new URL(where).origin}/.well-known/nightside`);
+      await assert.rejects(options.fetch("https://drop.example.com/.well-known/nightside"));
+      return fakeDrop();
+    },
+    send: async (_drop, sealed, options) => {
+      await options.fetch(`${options.address}/messages`);
+      await assert.rejects(options.fetch("https://tracker.example.net/pixel"));
+      await assert.rejects(options.fetch("http://otheronionxyz.onion/v1/messages"));
+      return { id: sealed.id, idText: "" };
+    },
+  });
+  await new Sender(readConfig(attrs({ to: ONION })), calls, base).submit(input);
+  assert.deepEqual(seen, [
+    "http://exampleabcxyz.onion/.well-known/nightside",
+    "http://exampleabcxyz.onion/v1/messages",
+  ]);
 });

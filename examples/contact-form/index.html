@@ -80,12 +80,31 @@
                 fingerprint="{{FINGERPRINT}}"
                 profile="contact"
                 type="contact/v1">
+  <!--
+    The fallback shown with scripts off (spec/carriers/http.md, H22).
+    run.mjs asks the drop for GET {addr}/paste and keeps one of the two
+    blocks below: the link where the drop offers the no-script page, the
+    CLI note where it does not. On a real site, write the one that fits
+    your drop; the link is {addr}/paste, with no query string.
+  -->
+  <!-- paste-page -->
+  <p>
+    This form seals your message in your browser and needs JavaScript.
+    Without it, use the drop's
+    <a href="{{DROP_PLAIN_ADDRESS}}/paste" rel="noreferrer">page for sealed messages</a>,
+    which needs no JavaScript.
+    (This demo links to {{DROP_PLAIN_ADDRESS}}/paste because its drop has no TLS;
+    a real page links to {{DROP_ADDRESS}}/paste.)
+  </p>
+  <!-- /paste-page -->
+  <!-- cli-note -->
   <p>
     This form seals your message in your browser and needs JavaScript.
     Without it, seal and send your message with the <code>nightside</code> command line tool:
     <code>nightside send --to {{DROP_ADDRESS}} --fingerprint {{FINGERPRINT}} --profile contact --type contact/v1 --message message.txt --insecure-plain-http-loopback</code>
     (the last flag is only for this demo, whose drop has no TLS).
   </p>
+  <!-- /cli-note -->
 </nightside-form>
 </body>
 </html>

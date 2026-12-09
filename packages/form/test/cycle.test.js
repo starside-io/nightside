@@ -191,3 +191,95 @@ test("a seal that finds another fingerprint maps by its code", async () => {
   assert.equal(e.code, "fingerprint-mismatch");
   assert.equal(classify(e, "seal", false).reason, "fingerprint");
 });
+
+// spec/carriers/onion.md, O4 "In a browser" and O7.
+const ONION_ORIGIN = "http://exampleabcxyz.onion";
+const ONION_TO = `${ONION_ORIGIN}/v1`;
+
+/** As routeTo, for the clearnet and the onion origin of drop.cbor, with extra response fields. */
+function routeBoth(drop, seen, extra = {}) {
+  return async (url, init) => {
+    const text = String(url);
+    assert.ok(
+      text.startsWith(`${ORIGIN}/`) || text.startsWith(`${ONION_ORIGIN}/`),
+      `unexpected host in ${text}`,
+    );
+    seen.push(`${init?.method ?? "GET"} ${text}`);
+    const response = await drop.fetch(new Request(text, init));
+    const headers = new Headers(response.headers);
+    for (const [name, value] of Object.entries(extra)) {
+      headers.set(name, value);
+    }
+    return new Response(response.body, { status: response.status, headers });
+  };
+}
+
+test("an onion to sends to the descriptor's onion address", async () => {
+  const drop = await createDrop({
+    descriptor: read("http/descriptors/drop.cbor"),
+    store: memoryStore(),
+  });
+  const seen = [];
+  const sender = new Sender(
+    readConfig({ to: ONION_TO, fingerprint: FP }),
+    undefined,
+    routeBoth(drop, seen),
+  );
+  await sender.submit({ message: "over tor", files: [] });
+  assert.deepEqual(seen, [
+    `GET ${ONION_ORIGIN}/.well-known/nightside`,
+    `POST ${ONION_TO}/messages`,
+  ]);
+  const page = await inbox(await sender.descriptor(), owner, { fetch: routeTo(drop) });
+  assert.equal(page.entries.length, 1);
+});
+
+test("an onion to whose descriptor lists no onion address posts nothing", async () => {
+  const drop = await createDrop({
+    descriptor: read("signed/minimal.cbor"),
+    store: memoryStore(),
+  });
+  const seen = [];
+  const sender = new Sender(
+    readConfig({ to: ONION_TO, profile: "tip", type: "tip/v1" }),
+    undefined,
+    routeBoth(drop, seen),
+  );
+  await assert.rejects(sender.submit({ message: "x", files: [] }), (e) => {
+    assert.equal(e.reason, "onionMissing");
+    return true;
+  });
+  assert.deepEqual(seen, [`GET ${ONION_ORIGIN}/.well-known/nightside`]);
+  // The same drop through its https address sends as in 0.1.
+  const clear = new Sender(
+    readConfig({ to: TO, profile: "tip", type: "tip/v1" }),
+    undefined,
+    routeBoth(drop, seen),
+  );
+  await clear.submit({ message: "x", files: [] });
+  assert.equal(seen.at(-1), `POST ${TO}/messages`);
+});
+
+test("an onion to fails closed when the descriptor fetch fails", async () => {
+  const sender = new Sender(readConfig({ to: ONION_TO }), undefined, async () => {
+    throw new TypeError("fetch failed");
+  });
+  await assert.rejects(sender.submit({ message: "x", files: [] }), (e) => {
+    assert.equal(e.reason, "unreachable");
+    return true;
+  });
+});
+
+test("Onion-Location on a response is ignored", async () => {
+  const drop = await createDrop({
+    descriptor: read("http/descriptors/drop.cbor"),
+    store: memoryStore(),
+  });
+  const seen = [];
+  const fetch = routeBoth(drop, seen, { "Onion-Location": `${ONION_TO}/messages` });
+  await new Sender(readConfig({ to: TO, fingerprint: FP }), undefined, fetch).submit({
+    message: "clearnet",
+    files: [],
+  });
+  assert.deepEqual(seen, [`GET ${ORIGIN}/.well-known/nightside`, `POST ${TO}/messages`]);
+});

@@ -45,6 +45,7 @@ export type Cause =
   | "fingerprint"
   | "profile"
   | "type"
+  | "onionMissing"
   | "tooLarge"
   | "refused"
   | "busy"
@@ -134,10 +135,35 @@ export function messageFor(failure: FormFailure, strings: Strings): string {
   return strings[failure.reason].replace("{code}", failure.code ?? "");
 }
 
+/** Whether `to` is an onion address: its host ends in `.onion` (spec/carriers/onion.md). */
+export function isOnion(to: string): boolean {
+  try {
+    return new URL(to).hostname.endsWith(".onion");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The address the form sends to (spec/carriers/onion.md, O4, "In a
+ * browser"). For an onion `to`: the first address of the descriptor's
+ * first `onion` carrier, or a failure when it lists none; never an `http`
+ * address. Otherwise `undefined`: `send` takes the first `http` address,
+ * as in 0.1.
+ */
+export function chooseAddress(drop: Drop, config: Config): string | undefined | FormFailure {
+  if (!isOnion(config.to)) {
+    return undefined;
+  }
+  const onion = drop.carriers.find((c) => c.kind === "onion");
+  return onion === undefined ? new FormFailure("onionMissing") : onion.address;
+}
+
 /**
  * Refuses a verified descriptor that does not fit the form: another owner
  * fingerprint than the form's, a profile it does not offer, a type it
- * does not accept. Nothing is sealed for such a drop.
+ * does not accept, no onion address for an onion `to`. Nothing is sealed
+ * for such a drop.
  */
 export function checkDrop(drop: Drop, config: Config): FormFailure | undefined {
   if (config.fingerprint !== undefined && drop.fingerprint !== config.fingerprint) {
@@ -149,7 +175,8 @@ export function checkDrop(drop: Drop, config: Config): FormFailure | undefined {
   if (!drop.accepts.includes(config.type)) {
     return new FormFailure("type");
   }
-  return undefined;
+  const address = chooseAddress(drop, config);
+  return address instanceof FormFailure ? address : undefined;
 }
 
 /** The calls the form makes, as in @starside-io/nightside/seal. Tests pass fakes. */
@@ -194,13 +221,17 @@ export function utf8Length(text: string): number {
 }
 
 /**
- * The largest envelope the address `send` uses when given none (the
- * descriptor's first `http` address) takes, by spec/schema.md, "Compact
- * cap": the smaller of `limits.compact` and that carrier's `max`, when it
- * has one.
+ * The largest envelope the address the form sends to takes, by
+ * spec/schema.md, "Compact cap": the smaller of `limits.compact` and that
+ * carrier's `max`, when it has one. The address is `address` when given,
+ * else the one `send` uses when given none (the descriptor's first `http`
+ * address).
  */
-export function compactCap(drop: Drop): number {
-  const carrier = drop.carriers.find((c) => c.kind === "http");
+export function compactCap(drop: Drop, address?: string): number {
+  const carrier =
+    address === undefined
+      ? drop.carriers.find((c) => c.kind === "http")
+      : drop.carriers.find((c) => c.address === address);
   const max = carrier?.max;
   return max === undefined ? drop.limits.compact : Math.min(drop.limits.compact, max);
 }
@@ -211,12 +242,12 @@ export function compactCap(drop: Drop): number {
  * `compactCap`: the sealed envelope can only be larger. A cheap early check only;
  * `send` still checks the exact envelope before it posts anything.
  */
-export function checkSize(input: Input, drop: Drop): FormFailure | undefined {
+export function checkSize(input: Input, drop: Drop, address?: string): FormFailure | undefined {
   let size = utf8Length(input.message);
   for (const file of input.files) {
     size += file.size;
   }
-  return size > compactCap(drop) ? new FormFailure("tooLarge") : undefined;
+  return size > compactCap(drop, address) ? new FormFailure("tooLarge") : undefined;
 }
 
 /** The form tried to reach an origin H16 does not allow. Never expected. */
@@ -386,7 +417,11 @@ export class Sender {
   async #submit(input: Input): Promise<void> {
     const { config } = this;
     const drop = await this.descriptor();
-    const tooLarge = checkSize(input, drop);
+    const address = chooseAddress(drop, config);
+    if (address instanceof FormFailure) {
+      throw address;
+    }
+    const tooLarge = checkSize(input, drop, address);
     if (tooLarge !== undefined) {
       throw tooLarge;
     }
@@ -411,8 +446,11 @@ export class Sender {
     }
     const allowed = new Set([config.to, ...drop.addresses].map((a) => originOf(a) ?? ""));
     const { fetch, track } = guardedFetch(this.#fetch, allowed);
+    // An onion `to` sends to the onion address only (O4); otherwise `send`
+    // picks the first `http` address, as in 0.1.
+    const options: SendOptions = address === undefined ? { fetch } : { fetch, address };
     try {
-      await this.#calls.send(drop, sealed, { fetch });
+      await this.#calls.send(drop, sealed, options);
     } catch (e) {
       throw classify(e, "send", track.threw);
     } finally {

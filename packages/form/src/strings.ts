@@ -21,6 +21,8 @@ export const defaultStrings = {
   fingerprint: "The drop's owner fingerprint is not the one this form expects. Nothing was sent.",
   profile: "The drop does not offer the profile this form uses. Nothing was sent.",
   type: "The drop does not accept the message type this form uses. Nothing was sent.",
+  onionMissing:
+    "This form's drop address is an onion address, but the drop lists none. Nothing was sent.",
   tooLarge: "The message and files are too large for this drop. Nothing was sent.",
   refused: "The drop refused the message ({code}). Nothing was stored.",
   busy: "The drop is busy. Try again in a few minutes.",

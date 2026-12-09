@@ -58,4 +58,4 @@ The wrapper and the switch exist only because this demo has no TLS. A real site 
 
 - No TLS, as above.
 - No receipt and no envelope id in the browser: receipts arrive at 0.4.
-- No no-script paste page: the fallback text inside `<nightside-form>` points to the CLI, and the paste page arrives at 0.2.
+- No no-script paste page of its own. With scripts off the browser shows the fallback inside `<nightside-form>`. From 0.2, `run.mjs` asks the drop for `GET {addr}/paste` when it starts: where the drop offers the no-script page, the fallback is a link to it (`rel="noreferrer"`, no query string, spec/carriers/http.md H22); where it does not (404), the fallback is the note to seal and send with the CLI. `run.mjs` prints which one the page carries.

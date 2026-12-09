@@ -174,8 +174,39 @@ function readFormBuild() {
   };
 }
 
-function renderPage(values) {
-  let page = readFileSync(join(here, "index.html"), "utf8");
+/** The fallback blocks of index.html: one is kept, the other removed with its markers. */
+const FALLBACKS = ["paste-page", "cli-note"];
+
+/** Keeps the fallback block named `keep` (without its markers) and removes the others. */
+function selectFallback(page, keep) {
+  let out = page;
+  for (const name of FALLBACKS) {
+    const block = new RegExp(`[ \\t]*<!-- ${name} -->\\n([\\s\\S]*?)[ \\t]*<!-- /${name} -->\\n`);
+    const match = out.match(block);
+    if (match === null) {
+      fail(`index.html has no ${name} block`);
+    }
+    out = out.replace(block, () => (name === keep ? match[1] : ""));
+  }
+  return out;
+}
+
+/**
+ * Whether the drop offers the no-script page: GET {addr}/paste answers 200
+ * (spec/carriers/http.md, H17). A drop that does not answers 404.
+ */
+async function offersPastePage(address) {
+  try {
+    const response = await fetch(`${address}/paste`, { redirect: "manual" });
+    await response.body?.cancel();
+    return response.status === 200;
+  } catch {
+    return false;
+  }
+}
+
+function renderPage(values, fallback) {
+  let page = selectFallback(readFileSync(join(here, "index.html"), "utf8"), fallback);
   for (const [name, value] of Object.entries(values)) {
     page = page.replaceAll(`{{${name}}}`, value);
   }
@@ -325,22 +356,6 @@ async function main() {
     fail(`nightside fingerprint printed something unexpected: ${fingerprint}`);
   }
 
-  const page = renderPage({
-    DROP_ADDRESS: address,
-    DROP_HTTPS_ORIGIN: httpsOrigin,
-    DROP_PLAIN_ORIGIN: plainOrigin,
-    FINGERPRINT: fingerprint,
-    INTEGRITY: form.integrity,
-  });
-  const html = { type: "text/html; charset=utf-8", body: page };
-  const routes = new Map([
-    ["/", html],
-    ["/index.html", html],
-    ["/nightside/nightside-form.js", { type: "text/javascript", body: form.js }],
-    ["/nightside/nightside-form.wasm", { type: "application/wasm", body: form.wasm }],
-    ["/nightside/nightside-form.json", { type: "application/json", body: form.json }],
-  ]);
-
   const drop = await startDrop([
     "--descriptor",
     descriptor,
@@ -381,6 +396,30 @@ async function main() {
     }
   });
 
+  // The fallback shown with scripts off (H22): a link to the no-script
+  // page where the drop offers it, else the CLI note.
+  const plainAddress = `${plainOrigin}${new URL(address).pathname}`;
+  const pastePage = await offersPastePage(plainAddress);
+  const page = renderPage(
+    {
+      DROP_ADDRESS: address,
+      DROP_PLAIN_ADDRESS: plainAddress,
+      DROP_HTTPS_ORIGIN: httpsOrigin,
+      DROP_PLAIN_ORIGIN: plainOrigin,
+      FINGERPRINT: fingerprint,
+      INTEGRITY: form.integrity,
+    },
+    pastePage ? "paste-page" : "cli-note",
+  );
+  const html = { type: "text/html; charset=utf-8", body: page };
+  const routes = new Map([
+    ["/", html],
+    ["/index.html", html],
+    ["/nightside/nightside-form.js", { type: "text/javascript", body: form.js }],
+    ["/nightside/nightside-form.wasm", { type: "application/wasm", body: form.wasm }],
+    ["/nightside/nightside-form.json", { type: "application/json", body: form.json }],
+  ]);
+
   try {
     server = await startPage(options.pagePort, routes);
   } catch (e) {
@@ -404,6 +443,7 @@ async function main() {
   Working folder  ${work}
   Fingerprint     ${fingerprint}
   Drop            ${plainOrigin} (named ${address} in the descriptor)
+  Scripts off     ${pastePage ? `link to ${plainAddress}/paste` : "the CLI note (the drop offers no /paste page)"}
 
 Open the form:
 
