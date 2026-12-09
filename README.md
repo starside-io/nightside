@@ -2,7 +2,26 @@
 
 A protocol for sealed drops: a sender encrypts a message to an owner's keys before it leaves the device, any carrier moves the sealed bytes (HTTP, onion services, DNS, relays, a file, a QR code), and only the owner opens it.
 
-Status: specification draft 2, December 2026. The 0.1 pieces are built in this repository but unreleased: nothing is on npm, crates.io or Homebrew yet, and nothing has been audited.
+Status: version 0.1.0 released on 9 December 2026, built on specification draft 2. Nothing has been audited: do not rely on it to protect sources yet ([SECURITY.md](SECURITY.md)).
+
+## Install
+
+```
+brew install starside-io/tap/nightside
+npm install -g @starside-io/nightside-cli
+cargo install nightside-cli        # needs Rust 1.94 or newer
+```
+
+These installs were tested on an Apple Silicon Mac only. Every channel, what each one checks, and the GitHub release archives: [docs/install.md](docs/install.md).
+
+Libraries on npm, version 0.1.0:
+
+- `@starside-io/nightside`: seal, send, list, fetch, open and acknowledge from a browser or Node, through WebAssembly.
+- `@starside-io/nightside-carrier-http`: the HTTP carrier on its own (`getDescriptor`, `send`, `inbox`, `fetchMessage`, `ack`).
+- `@starside-io/nightside-drop`: a drop as one web-standard request handler over a store you choose.
+- `@starside-io/nightside-form`: a web component that seals in the sender's browser and posts to a drop.
+
+Rust crates on crates.io: `nightside-protocol` (the public crate), `nightside-core`, `nightside-carriers`, `nightside-drop` and `nightside-cli`.
 
 ## What works today
 

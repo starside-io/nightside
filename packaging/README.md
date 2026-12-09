@@ -100,7 +100,7 @@ GitHub build attestations, npm provenance, crates.io checksums, the sha256 pinne
 
 Already done: the repositories `starside-io/nightside` and `starside-io/homebrew-tap` exist, the environment `release` exists limited to `main`, and its secret `HOMEBREW_TAP_DEPLOY_KEY` is set.
 
-Still to do, once, by an owner:
+Also done once by an owner, before 0.1.0 was published (kept here for a new token or a new environment):
 
 1. **Let tags deploy to `release`.** The workflow runs on the tag, not on `main`, so a `release` environment limited to `main` rejects every publishing job. In the environment's deployment branches and tags, add the tag rule `v*.*.*` (and drop `main` if nothing else uses the environment). Add a required reviewer there if a second person should approve each release.
 

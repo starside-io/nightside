@@ -2,7 +2,7 @@
 
 `budgets.json` lists one gzip size budget, in bytes, for each JavaScript entry point and each WebAssembly build:
 
-- `@starside-io/nightside`, `@starside-io/nightside/seal`, `@starside-io/nightside/open`, `@starside-io/nightside/carrier`, `@starside-io/nightside/discovery`, `@starside-io/nightside/armor`
+- `@starside-io/nightside`, `@starside-io/nightside/seal`, `@starside-io/nightside/open`, `@starside-io/nightside/carrier`
 - `@starside-io/nightside-carrier-http`, `@starside-io/nightside-drop`, `@starside-io/nightside-drop/file-store`
 - `@starside-io/nightside-form` (the library entry, for bundlers) and `@starside-io/nightside-form/nightside-form` (the one-file form script, `dist/nightside-form.js`)
 - `nightside-wasm/sender` (sealing and sending, no opening or signing), `nightside-wasm/owner` (also opens and signs owner requests), `nightside-wasm/drop` (the drop's request handler: verification only) and `nightside-wasm/form` (the copy of the sender module that the one-file form script loads, `packages/form/dist/nightside-form.wasm`)
@@ -14,29 +14,27 @@ What is measured:
 - A WebAssembly build: its module after `wasm-opt -Oz`, in `packages/js/dist/wasm/<build>/` (sender, owner), `packages/drop/dist/wasm/drop/` or `packages/form/dist/` (form).
 - A JavaScript entry point: its file in its package's `dist/` plus every module it imports, statically or dynamically, other Nightside packages under the `@starside-io` scope and the generated wasm-bindgen glue included (not the `.wasm`, not `node:` built-ins). `gzip` is the sum of each file gzipped at level 9 on its own.
 
-How a budget is checked: `measure.mjs` compares each entry's gzip size with its `gzipBytes`. When one or more entries are over, it prints each of them (`size: over budget:` then the id, the measured gzip size and the budget) and exits with code 1. A budget of `null` means not budgeted: the entry is measured and printed, never checked. `@starside-io/nightside/discovery` and `@starside-io/nightside/armor` are empty stubs for now and stay `null`.
+How a budget is checked: `measure.mjs` compares each entry's gzip size with its `gzipBytes`. When one or more entries are over, it prints each of them (`size: over budget:` then the id, the measured gzip size and the budget) and exits with code 1. A budget of `null` means not budgeted: the entry is measured and printed, never checked.
 
-How a budget is set: the measured gzip size, rounded up to the next 1,024 bytes, plus 2,048 bytes of margin. Set on 2026-12-09 from the measurement below.
+How a budget is set: the measured gzip size, rounded up to the next 1,024 bytes, plus 2,048 bytes of margin. Set on 2026-12-09 from a measurement taken before the toolchain moved to Rust 1.94; every entry is still under its budget.
 
-Measured on 2026-12-09, after the size work of phase 8 (wasm-opt `-Oz --converge`, producers and target_features sections dropped, source paths remapped), with the budget set from it (bytes; the one-file form script is minified, the other JavaScript is not):
+Measured at 0.1.0 with Rust 1.94, after the size work of phase 8 (wasm-opt `-Oz --converge`, producers and target_features sections dropped, source paths remapped), next to each budget (bytes; the one-file form script is minified, the other JavaScript is not):
 
 | id | raw | gzip | budget |
 |---|---:|---:|---:|
-| `@starside-io/nightside` | 65693 | 17907 | 20480 |
-| `@starside-io/nightside/seal` | 35005 | 10989 | 13312 |
-| `@starside-io/nightside/open` | 41100 | 10820 | 13312 |
-| `@starside-io/nightside/carrier` | 60504 | 15771 | 18432 |
-| `@starside-io/nightside/discovery` | 94 | 114 | `null` |
-| `@starside-io/nightside/armor` | 90 | 110 | `null` |
-| `@starside-io/nightside-carrier-http` | 60995 | 16079 | 18432 |
-| `@starside-io/nightside-drop` | 31312 | 9275 | 12288 |
-| `@starside-io/nightside-drop/file-store` | 12461 | 3735 | 6144 |
-| `@starside-io/nightside-form` | 62236 | 20249 | 22528 |
-| `@starside-io/nightside-form/nightside-form` | 24199 | 8477 | 11264 |
-| `nightside-wasm/sender` | 678446 | 201375 | 203776 |
-| `nightside-wasm/owner` | 944257 | 273177 | 275456 |
-| `nightside-wasm/drop` | 359779 | 113027 | 115712 |
-| `nightside-wasm/form` | 678446 | 201375 | 203776 |
+| `@starside-io/nightside` | 65467 | 17675 | 20480 |
+| `@starside-io/nightside/seal` | 35014 | 10992 | 13312 |
+| `@starside-io/nightside/open` | 41109 | 10822 | 13312 |
+| `@starside-io/nightside/carrier` | 60543 | 15773 | 18432 |
+| `@starside-io/nightside-carrier-http` | 61100 | 16087 | 18432 |
+| `@starside-io/nightside-drop` | 31333 | 9286 | 12288 |
+| `@starside-io/nightside-drop/file-store` | 12473 | 3742 | 6144 |
+| `@starside-io/nightside-form` | 62293 | 20264 | 22528 |
+| `@starside-io/nightside-form/nightside-form` | 24211 | 8481 | 11264 |
+| `nightside-wasm/sender` | 653685 | 197978 | 203776 |
+| `nightside-wasm/owner` | 901257 | 267484 | 275456 |
+| `nightside-wasm/drop` | 347305 | 109929 | 115712 |
+| `nightside-wasm/form` | 653685 | 197978 | 203776 |
 
 Most of each WebAssembly build is post-quantum code: ML-DSA-87 verification (descriptor signatures), ML-KEM encapsulation and SHA-3. The HPKE provider (hpke-rs-libcrux) also links P-256, AES-GCM and ML-KEM-512, which the launch suites never use: it selects algorithms at run time and its dependencies enable them unconditionally, so no Cargo feature removes them.
 
@@ -48,8 +46,6 @@ Measured on 2026-12-07, after the HTTP carrier (`send`, `inbox`, `fetchMessage`,
 | `@starside-io/nightside/seal` | 31737 | 9698 |
 | `@starside-io/nightside/open` | 39157 | 10029 |
 | `@starside-io/nightside/carrier` | 57146 | 14446 |
-| `@starside-io/nightside/discovery` | 94 | 114 |
-| `@starside-io/nightside/armor` | 90 | 110 |
 | `@starside-io/nightside-carrier-http` | 57637 | 14754 |
 | `@starside-io/nightside-drop` | 31173 | 9238 |
 | `@starside-io/nightside-drop/file-store` | 12461 | 3735 |

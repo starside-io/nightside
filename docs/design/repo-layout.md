@@ -39,13 +39,13 @@ Every package is split by job, and every job is opt-in. A contact form that only
 
 | Where | How it stays small |
 |---|---|
-| **JavaScript entry points** | `@starside-io/nightside/seal`, `/open`, `/discovery`, `/armor` as separate exports. ESM only, `"sideEffects": false`, so bundlers drop what isn't imported. The bare `@starside-io/nightside` import is a convenience that re-exports them. |
+| **JavaScript entry points** | `@starside-io/nightside/seal`, `/open` and `/carrier` as separate exports. `/discovery` and `/armor` are planned and are added when those features are built. ESM only, `"sideEffects": false`, so bundlers drop what isn't imported. The bare `@starside-io/nightside` import is a convenience that re-exports them. |
 | **WebAssembly** | Two builds: a sender build with sealing only, and an owner build that also opens. Each is loaded lazily on the first call, compiled with size settings (`opt-level = "z"`, LTO, one codegen unit, `panic = "abort"`, stripped) and shrunk again with `wasm-opt -Oz`. |
 | **JS dependencies** | None at runtime. The glue code is generated, the rest is ours, minified in the published build with source maps alongside. |
 | **Carriers** | Their own packages: `@starside-io/nightside-carrier-http`, `-dns`, `-relay`. HTTP is the default inside `send`; the others are installed only by apps that need them. |
 | **Rust features** | `nightside-core` builds with `default-features = false` to the bare envelope. Features add `seal`, `open`, `archive-suites` and `std`. Tor (Arti), the HTTP server and DNS live in other crates, so a library user never compiles them by accident. |
 | **Suites** | Both launch suites are built in. Reserved suites like FrodoKEM become features and separate lazy WASM modules, fetched only when a descriptor asks for them. |
-| **Size budgets** | Each entry point and WASM build has a gzip budget checked on every pull request. Going over fails CI and needs a written reason. The sender WebAssembly module is about 201 KB gzipped (201,375 bytes), most of it post-quantum signature verification and key encapsulation. The budgets live in `size/budgets.json`. |
+| **Size budgets** | Each entry point and WASM build has a gzip budget checked on every pull request. Going over fails CI and needs a written reason. Gzip sizes measured at 0.1.0 with Rust 1.94: sender WebAssembly module 198 KB (197,978 bytes), owner module 267 KB (267,484 bytes), drop module 110 KB (109,929 bytes), and the one-file form script 8 KB (8,481 bytes), which loads the sender module. Most of each module is post-quantum signature verification and key encapsulation. The budgets live in `size/budgets.json`. |
 | **Dependency review** | `cargo deny` and a lockfile diff on every change. A new dependency in the core needs two approvals. |
 
 ### Simple to use
@@ -66,13 +66,13 @@ In 0.1 the form's `to` is a drop URL, and the no-script paste page arrives at 0.
 | Item | Decision |
 |---|---|
 | Home | `github.com/starside-io/nightside`, Homebrew tap in `starside-io/homebrew-tap` (both free, checked 2 December 2026) |
-| Rust crates | `nightside-protocol` plus `nightside-core`, `-cli`, `-wasm` and the rest (free). The plain `nightside` name is held by an abandoned 2022 placeholder whose owner offers to hand it over; if it transfers, it becomes an alias. |
-| npm | `@starside-io` scope (the owner's existing scope), package names prefixed `nightside-` (`@starside-io/nightside`, `@starside-io/nightside-cli`, ...) |
+| Rust crates | `nightside-protocol` plus `nightside-core`, `-cli`, `-wasm` and the rest (free). Published at 0.1.0: `nightside-core`, `nightside-protocol`, `nightside-carriers`, `nightside-drop` and `nightside-cli`. Rust 1.94 or newer. The plain `nightside` name is held by an abandoned 2022 placeholder whose owner offers to hand it over; if it transfers, it becomes an alias. |
+| npm | `@starside-io` scope (the owner's existing scope), package names prefixed `nightside-` (`@starside-io/nightside`, `@starside-io/nightside-cli`, ...). Published at 0.1.0: the CLI and the four libraries `@starside-io/nightside`, `-carrier-http`, `-drop` and `-form` |
 | PyPI | `nightside` (free) |
 | License | Code under Apache-2.0 OR MIT, the Rust convention, so GPLv2 projects can use it too. Spec under CC BY 4.0. |
 | Encoding | Deterministic CBOR on the wire, readable text through `nightside inspect` |
 | Crypto | libcrux and hpke-rs, suites `mlkem1024-p384` and `xwing` |
-| Signing | One offline minisign key plus Sigstore at launch, two of three maintainers later |
+| Signing | Sigstore only: GitHub build attestations and npm provenance, plus `SHA256SUMS` on the release. No offline signing key |
 
 ### The tree
 
@@ -80,52 +80,59 @@ In 0.1 the form's `to` is a drop URL, and the no-script paste page arrives at 0.
 nightside/
 ├── spec/                      the protocol, in plain prose
 │   ├── nightside.md           objects, sealing, profiles
+│   ├── schema.md              wire schema for version 1
+│   ├── sealing.md             how a message is sealed and opened
 │   ├── suites.md              suite ids and their status
 │   ├── armor.md               text block and .nightside file
 │   ├── discovery.md           key address, DNS, well-known
-│   ├── carriers/              http, onion, dns, relay, file, folder
+│   ├── carriers/              http and onion today; dns, relay, file, folder planned
 │   ├── archive.md             relays, erasure coding, witness logs
 │   └── LICENSE                spec: CC BY 4.0
 ├── test-vectors/              CBOR vectors every implementation must match byte for byte
 ├── crates/
 │   ├── nightside-protocol/    the public Rust crate, features pick the parts
 │   ├── nightside-core/        seal, open, chunks, descriptor. No I/O
-│   ├── nightside-armor/       text block and file format
-│   ├── nightside-discovery/   DNS TXT, well-known, key addresses
-│   ├── nightside-carriers/    http, onion via Arti, dns, relay, folder
-│   ├── nightside-drop/        the drop server and its stores
+│   ├── nightside-armor/       text block and file format (planned: empty, not published)
+│   ├── nightside-discovery/   DNS TXT, well-known, key addresses (planned: empty, not published)
+│   ├── nightside-carriers/    http today; onion via Arti, dns, relay, folder planned
+│   ├── nightside-drop/        the drop server and its folder store
 │   ├── nightside-cli/         the nightside binary
-│   ├── nightside-wasm/        sender and owner WebAssembly builds
-│   └── nightside-ffi/         UniFFI for Swift and Kotlin, C ABI
+│   ├── nightside-wasm/        sender, owner and drop WebAssembly builds
+│   └── nightside-ffi/         UniFFI for Swift and Kotlin, C ABI (planned: empty, not published)
 ├── packages/                  pnpm workspace, ESM, no runtime dependencies
-│   ├── js/                    @starside-io/nightside: seal, open, discovery, armor entry points
+│   ├── js/                    @starside-io/nightside: seal, open, carrier entry points
 │   ├── carrier-http/          @starside-io/nightside-carrier-http
-│   ├── carrier-dns/           @starside-io/nightside-carrier-dns
-│   ├── carrier-relay/         @starside-io/nightside-carrier-relay
-│   ├── form/                  @starside-io/nightside-form: web component + no-script paste page
-│   ├── drop/                  @starside-io/nightside-drop: serverless handler and store adapters
-│   ├── owner-web/             @starside-io/nightside-owner-web: owner in a browser tab
+│   ├── carrier-dns/           @starside-io/nightside-carrier-dns (planned: private stub)
+│   ├── carrier-relay/         @starside-io/nightside-carrier-relay (planned: private stub)
+│   ├── form/                  @starside-io/nightside-form: web component (paste page planned)
+│   ├── drop/                  @starside-io/nightside-drop: web-standard handler and stores
+│   ├── owner-web/             @starside-io/nightside-owner-web: owner in a browser tab (planned: private stub)
 │   ├── cli/                   @starside-io/nightside-cli: npm wrapper for the native binary
-│   └── mcp/                   @starside-io/nightside-mcp: tools for Emissary and agents
-├── bindings/
+│   └── mcp/                   @starside-io/nightside-mcp: tools for Emissary and agents (planned: private stub)
+├── bindings/                  planned, not in the repository yet
 │   └── python/                PyO3 wheel
-├── packaging/                 cargo-dist config, Homebrew formula template, mirror sync
-├── deploy/
+├── packaging/                 build and release scripts, Homebrew formula template, npm platform packages
+├── deploy/                    planned, not in the repository yet
 │   ├── docker/                drop + Arti + SQLite, one image
 │   ├── workers/               Cloudflare Worker + R2
 │   ├── lambda/                AWS Lambda + S3
 │   └── static/                a paste-only page any static host can serve
 ├── conformance/               runs every binding against the vectors
 ├── size/                      size budgets per entry point and WASM build
-├── fuzz/                      cargo-fuzz targets for every parser
-├── examples/                  tip line, secret request, webhook inbox, file transfer
-├── docs/                      guides for owners, senders and relay operators
+├── fuzz/                      cargo-fuzz targets for every parser (planned, not in the repository yet)
+├── examples/                  contact-form today; tip line, secret request, webhook inbox, file transfer planned
+├── docs/                      install.md and design/; guides for owners, senders and relay operators planned
+├── research/                  benches behind the crypto and encoding picks
+├── scripts/
+│   └── publish.sh             fallback publish of the four JavaScript libraries
 ├── THREAT_MODEL.md
 ├── SECURITY.md                disclosure policy and advisory process
 ├── RELEASING.md
 ├── LICENSE-APACHE             code: Apache-2.0 OR MIT
 ├── LICENSE-MIT
-├── Cargo.toml                 Rust workspace, release profile tuned for size
+├── Cargo.toml                 Rust workspace, rust-version 1.94, release profile tuned for size
+├── rust-toolchain.toml        pinned toolchain, 1.94.0
+├── dist-workspace.toml        dist (cargo-dist) config: the six CLI targets
 ├── pnpm-workspace.yaml
 └── .github/workflows/         ci, size, conformance, release, reproduce
 ```

@@ -15,6 +15,8 @@ Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design
 | **0.7** | Plugin points, plugin-seed module, MCP tools, Emissary on top | Fellowship and Reverie context sorts real messages |
 | **1.0** | Written spec, test vectors, conformance suite, an outside audit | Others build compatible carriers and clients |
 
+0.1 shipped on 9 December 2026, as version 0.1.0.
+
 ### Open questions
 
 - Is the receipt a passphrase of words, and how many, for sources who can't keep files?

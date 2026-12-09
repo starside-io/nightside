@@ -10,6 +10,8 @@ Nightside has to run in browsers, phones, servers, serverless functions and a CL
 
 ### What gets built
 
+0.1 ships part of this table, with no Arti anywhere: the CLI binaries (six targets); the browser and Node through the WebAssembly npm packages (`@starside-io/nightside`, `@starside-io/nightside-carrier-http`, `@starside-io/nightside-drop`, `@starside-io/nightside-form`); and the drop as the `nightside-drop` binary (no SQLite, no Docker image) and the `@starside-io/nightside-drop` request handler. The rest of the table (napi-rs, UniFFI, PyO3 and the C ABI, the Docker image, embedded Arti) is planned.
+
 | Target | Built with | Ships as | Who uses it |
 |---|---|---|---|
 | **CLI** | Rust, with Arti (Tor in Rust) embedded | Static binaries for macOS, Linux and Windows, x64 and arm64 | Sources with scripts off, owners, scripts and servers |
@@ -31,24 +33,24 @@ New suites are added without a wire change. Deprecated ones stay readable but ca
 
 #### Packages
 
-Semantic versions, all built from one tag so every target ships the same core.
+Semantic versions, all built from one tag so every target ships the same core. The tag must match the version of `nightside-cli` and of the four JavaScript libraries, or the release stops before it builds.
 
 ### Steps for one release
 
 | Step | What happens | Stops the release if |
 |---|---|---|
-| **1. Freeze** | Changelog, spec diff and new test vectors reviewed together. | A wire change without a version bump |
-| **2. Checks** | Tests, fuzzing of every parser, `cargo deny` and `cargo audit`, no `unsafe` in the core, dependency review. | Any finding not triaged |
-| **3. Build** | CI builds every target from the tag in pinned containers. | A target fails |
-| **4. Conformance** | Every binding seals and opens every vector, and opens what every other binding sealed. | One byte differs |
+| **1. Freeze** | Changelog, spec diff and new test vectors reviewed together, then a `vX.Y.Z` tag on `main`. In 0.1 the review is by hand; the release workflow only checks that the tag matches every version. | A wire change without a version bump; a tag that does not match the versions |
+| **2. Checks** | Tests, fuzzing of every parser, `cargo deny` and `cargo audit`, no `unsafe` in the core, dependency review. In 0.1 these run in the `ci` workflow on every pull request and push (tests, Clippy, `cargo deny` with the RustSec advisories, the `forbid(unsafe_code)` check, a lockfile diff), not in the release workflow; the release job tests the four JavaScript libraries and checks their sizes before publishing them. Fuzzing is not in 0.1. | Any finding not triaged |
+| **3. Build** | CI builds every target from the tag in pinned containers. In 0.1 the release workflow builds six CLI archives with dist on GitHub-hosted runners, with the toolchain pinned in `rust-toolchain.toml` and `cargo fetch --locked`; pinned containers are not in 0.1. | A target fails |
+| **4. Conformance** | Every binding seals and opens every vector, and opens what every other binding sealed. In 0.1 it runs in the `conformance` workflow on every pull request and push, not in the release workflow. | One byte differs |
 | **5. Reproduce** | Optional, after publishing: a maintainer rebuilds on separate hardware and compares hashes with the release's `SHA256SUMS`. | Nothing: it runs after the release |
-| **6. Sign** | Sigstore adds npm provenance and build attestations. SBOM published with it. | A build attestation that does not verify |
-| **7. Publish** | GitHub release, npm, crates.io, the Homebrew tap and the onion mirror. Other channels come later; the Install tab lists them. | The mirror and the clearnet hashes differ |
+| **6. Sign** | Sigstore adds npm provenance and build attestations. SBOM published with it. In 0.1: `SHA256SUMS` is written, the archives and `SHA256SUMS` get GitHub build attestations, and an integrity gate rebuilds `SHA256SUMS` and runs `gh attestation verify` on every file before anything publishes. The SBOM is not in 0.1. | A build attestation that does not verify; `SHA256SUMS` that does not match the archives |
+| **7. Publish** | GitHub release, npm, crates.io, the Homebrew tap and the onion mirror. Other channels come later; the Install tab lists them. In 0.1 every publishing job runs in the `release` GitHub environment, waits for its approval when a reviewer is required, and publishes with its token secrets: the GitHub release, npm with provenance, crates.io and the Homebrew formula. The onion mirror is not in 0.1. | The mirror and the clearnet hashes differ (not in 0.1: no mirror) |
 | **8. Announce** | Release notes, plus a security advisory when a suite or default changes. |  |
 
 #### The CLI download is part of the threat model
 
-A source with scripts off needs the CLI first. It has to be downloadable over the onion mirror, verifiable against the release's `SHA256SUMS` and its GitHub build attestation (`gh attestation verify`), and small enough to carry on a USB stick. A source should never need the clearnet to get it.
+A source with scripts off needs the CLI first. It has to be downloadable over the onion mirror (not in 0.1), verifiable against the release's `SHA256SUMS` and its GitHub build attestation (`gh attestation verify`), and small enough to carry on a USB stick. A source should never need the clearnet to get it.
 
 #### Audits
 

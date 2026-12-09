@@ -1060,7 +1060,7 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
       <thead><tr><th>Target</th><th>Built with</th><th>Ships as</th><th>Who uses it</th></tr></thead>
       <tbody>
         <tr><td><b>CLI</b></td><td>Rust, with Arti (Tor in Rust) embedded</td><td>Static binaries for macOS, Linux and Windows, x64 and arm64</td><td>Sources with scripts off, owners, scripts and servers</td></tr>
-        <tr><td><b>Browser</b></td><td>WebAssembly</td><td><code>@nightside/js</code> and the drop form, with a pinned hash</td><td>Senders with scripts on, the browser-only owner</td></tr>
+        <tr><td><b>Browser</b></td><td>WebAssembly</td><td><code>@starside-io/nightside</code> and the drop form, with a pinned hash</td><td>Senders with scripts on, the browser-only owner</td></tr>
         <tr><td><b>Node and serverless</b></td><td>napi-rs, or the WASM build where native code can't load</td><td>npm packages</td><td>Drops on Workers, Lambda, Vercel, Deno</td></tr>
         <tr><td><b>Apple and Android</b></td><td>UniFFI</td><td>Swift package, Kotlin library</td><td>Mobile apps, the Emissary desktop app</td></tr>
         <tr><td><b>Python, Go and C</b></td><td>PyO3, a C ABI</td><td>PyPI wheels, a C header for Go and anything else</td><td>Newsroom tooling, scripts, other servers</td></tr>
@@ -1086,7 +1086,7 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
         <tr><td><b>3. Build</b></td><td>CI builds every target from the tag in pinned containers.</td><td>A target fails</td></tr>
         <tr><td><b>4. Conformance</b></td><td>Every binding seals and opens every vector, and opens what every other binding sealed.</td><td>One byte differs</td></tr>
         <tr><td><b>5. Reproduce</b></td><td>A maintainer rebuilds on separate hardware and compares hashes.</td><td>Hashes differ</td></tr>
-        <tr><td><b>6. Sign</b></td><td>The offline minisign key signs <code>SHA256SUMS</code>. Sigstore adds npm provenance and build attestations. SBOM published with it. Once there are three maintainers, two of three must sign.</td><td>A missing or invalid signature</td></tr>
+        <tr><td><b>6. Sign</b></td><td>Sigstore adds npm provenance and GitHub build attestations for the archives and <code>SHA256SUMS</code>. No offline signing key. SBOM published with it (not in 0.1).</td><td>A build attestation that does not verify</td></tr>
         <tr><td><b>7. Publish</b></td><td>GitHub release, npm, crates.io, the Homebrew tap and the onion mirror. Other channels come later; the Install tab lists them.</td><td>The mirror and the clearnet hashes differ</td></tr>
         <tr><td><b>8. Announce</b></td><td>Release notes, plus a security advisory when a suite or default changes.</td><td></td></tr>
       </tbody>
@@ -1094,7 +1094,7 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
   </div>
 
   <div class="grid2">
-    <div class="card"><h4>The CLI download is part of the threat model</h4><p>A source with scripts off needs the CLI first. It has to be downloadable over the onion mirror, verifiable with <code>nightside verify</code> or a published fingerprint, and small enough to carry on a USB stick. A source should never need the clearnet to get it.</p></div>
+    <div class="card"><h4>The CLI download is part of the threat model</h4><p>A source with scripts off needs the CLI first. It has to be downloadable over the onion mirror, verifiable against the release's <code>SHA256SUMS</code> and its GitHub build attestation (<code>gh attestation verify</code>), and small enough to carry on a USB stick. A source should never need the clearnet to get it.</p></div>
     <div class="card"><h4>Audits</h4><p>An outside audit before 1.0, and again whenever the core cryptography or a default suite changes. Reports are published in full.</p></div>
   </div>
 </section>
@@ -1108,23 +1108,23 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
 brew install starside-io/tap/nightside
 
 <span class="c"># anywhere Node is installed, no Rust needed</span>
-npm install -g @nightside/cli
-npx @nightside/cli send tips@example.com --armor
+npm install -g @starside-io/nightside-cli
+npx @starside-io/nightside-cli send tips@example.com --armor
 
 <span class="c"># Rust users</span>
-cargo install nightside-cli        <span class="c"># builds from source</span>
-cargo binstall nightside-cli       <span class="c"># downloads the prebuilt binary</span></code></pre>
+cargo install nightside-cli        <span class="c"># builds from source, needs Rust 1.94 or newer</span>
+cargo binstall nightside-cli       <span class="c"># downloads the prebuilt binary (untested)</span></code></pre>
 
   <h3>Launch channels</h3>
   <div class="tablebox">
     <table>
       <thead><tr><th>Channel</th><th>Command</th><th>How it is published</th><th>Trust</th></tr></thead>
       <tbody>
-        <tr><td><b>GitHub release</b></td><td>a <code>.tar.gz</code> or <code>.zip</code></td><td>Static binaries for macOS, Linux and Windows on x64 and arm64, with <code>SHA256SUMS</code>. The Linux one runs on Tails and from a USB stick. Every other channel points here.</td><td><code>SHA256SUMS</code> signed with minisign, plus a GitHub build attestation</td></tr>
-        <tr><td><b>npm</b></td><td><code>npm i -g @nightside/cli</code></td><td>A tiny wrapper package plus one package per platform (<code>@nightside/cli-darwin-arm64</code>, <code>-linux-x64</code> and so on) as optional dependencies. npm installs only the one that matches. No install script, works with <code>--ignore-scripts</code>.</td><td>npm provenance, added automatically when published from GitHub Actions</td></tr>
-        <tr><td><b>Cargo</b></td><td><code>cargo install nightside-cli</code></td><td>Published to crates.io with trusted publishing, so CI holds no long-lived token. <code>cargo binstall</code> fetches the prebuilt binary from the GitHub release.</td><td>crates.io checksums, the release signature for binstall</td></tr>
+        <tr><td><b>GitHub release</b></td><td>a <code>.tar.gz</code> or <code>.zip</code></td><td>Static binaries for macOS, Linux and Windows on x64 and arm64, with <code>SHA256SUMS</code>. The Linux one runs on Tails and from a USB stick. Every other channel points here.</td><td><code>SHA256SUMS</code>, plus a GitHub build attestation</td></tr>
+        <tr><td><b>npm</b></td><td><code>npm i -g @starside-io/nightside-cli</code></td><td>A tiny wrapper package plus one package per platform (<code>@starside-io/nightside-cli-darwin-arm64</code>, <code>-linux-x64</code> and so on) as optional dependencies. npm installs only the one that matches. No install script, works with <code>--ignore-scripts</code>.</td><td>npm provenance, added automatically when published from GitHub Actions</td></tr>
+        <tr><td><b>Cargo</b></td><td><code>cargo install nightside-cli</code></td><td>Published to crates.io from CI with a token stored as an environment secret for now; trusted publishing is the later option. <code>cargo binstall</code> fetches the prebuilt binary from the GitHub release.</td><td>crates.io checksums; for binstall, the release's <code>SHA256SUMS</code> and build attestation</td></tr>
         <tr><td><b>Homebrew</b></td><td><code>brew install starside-io/tap/nightside</code></td><td>A formula in our own tap repository. The release job commits the new version and checksums to it.</td><td>The formula pins each binary's sha256</td></tr>
-        <tr><td><b>Onion mirror</b></td><td>the release files over Tor</td><td>A copy of the GitHub release files, synced after each release. For sources who should never touch the clearnet to get the tool.</td><td>Same files, same signature, same checksums</td></tr>
+        <tr><td><b>Onion mirror</b></td><td>the release files over Tor</td><td>A copy of the GitHub release files, synced after each release. For sources who should never touch the clearnet to get the tool.</td><td>Same files, same checksums</td></tr>
       </tbody>
     </table>
   </div>
@@ -1149,9 +1149,9 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
   </figure>
   <p class="muted">cargo-dist generates most of this from one config: the build matrix, per-platform archives, checksums, the Homebrew formula push, the npm wrapper and the GitHub attestations. crates.io is one <code>cargo publish</code> step, and the mirror sync is one more. After publishing, a job installs from every channel on a clean machine and checks that <code>nightside --version</code> and the binary hash match.</p>
 
-  <h3>Signing, two pieces</h3>
+  <h3>Signing</h3>
   <div class="grid2">
-    <div class="card"><h4>minisign</h4><p>One Ed25519 key, kept on an offline machine or an encrypted USB stick, signs <code>SHA256SUMS</code> on each release. This is what sources check. <code>nightside verify</code> carries the public key, and the fingerprint is also published on the website and the onion mirror. It accepts a list of keys from day one, so moving to two of three maintainers later breaks nothing.</p></div>
+    <div class="card"><h4>SHA256SUMS</h4><p>Each release carries <code>SHA256SUMS</code>, and the archives and <code>SHA256SUMS</code> each have a GitHub build attestation. This is what sources check, with <code>gh attestation verify</code>. There is no offline minisign key: it was dropped before 0.1.0.</p></div>
     <div class="card"><h4>Sigstore</h4><p>Keyless and free inside GitHub Actions. It gives npm provenance and GitHub build attestations, which tie each package to the exact workflow run and commit that built it. No key to manage.</p></div>
   </div>
 
@@ -1159,7 +1159,7 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
   <div class="grid3">
     <div class="card"><h4>Developers</h4><p>npm or Cargo, whichever the project already uses.</p></div>
     <div class="card"><h4>Owners and newsrooms</h4><p>Homebrew on a Mac or Linux machine.</p></div>
-    <div class="card"><h4>Sources</h4><p>The static download from the onion mirror, checked with <code>nightside verify</code> or the published fingerprint, run from Tails or a USB stick. Package managers log installs and tie them to a machine.</p></div>
+    <div class="card"><h4>Sources</h4><p>The static download from the onion mirror, checked against the release's <code>SHA256SUMS</code> and its GitHub build attestation (<code>gh attestation verify</code>), run from Tails or a USB stick. Package managers log installs and tie them to a machine.</p></div>
   </div>
 
   <h3>Later</h3>
@@ -1192,7 +1192,7 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
       <rect x="270" y="70" width="200" height="44" rx="8" class="d-sunk"></rect><text x="284" y="97" class="d-t">Native Node module</text>
       <rect x="270" y="126" width="200" height="44" rx="8" class="d-sunk"></rect><text x="284" y="153" class="d-t">Linked directly</text>
       <rect x="270" y="182" width="200" height="44" rx="8" class="d-sunk"></rect><text x="284" y="209" class="d-t">Generated bindings</text>
-      <rect x="540" y="14" width="200" height="44" rx="8" class="d-box"></rect><text x="554" y="34" class="d-t">Browser, Workers, Deno</text><text x="554" y="50" class="d-m">@nightside/js</text>
+      <rect x="540" y="14" width="200" height="44" rx="8" class="d-box"></rect><text x="554" y="34" class="d-t">Browser, Workers, Deno</text><text x="554" y="50" class="d-m">@starside-io/nightside</text>
       <rect x="540" y="70" width="200" height="44" rx="8" class="d-box"></rect><text x="554" y="90" class="d-t">Node servers</text><text x="554" y="106" class="d-m">@nightside/js, faster path</text>
       <rect x="540" y="126" width="200" height="44" rx="8" class="d-box"></rect><text x="554" y="146" class="d-t">CLI, drop, Tauri apps</text><text x="554" y="162" class="d-m">the crate itself</text>
       <rect x="540" y="182" width="200" height="44" rx="8" class="d-box"></rect><text x="554" y="202" class="d-t">Swift, Kotlin, Python</text><text x="554" y="218" class="d-m">UniFFI, PyO3</text>
@@ -1208,7 +1208,7 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
   </figure>
 
 <pre><code><span class="c">// A UI in any framework. No Rust toolchain, no build config.</span>
-<span class="k">import</span> { resolve, seal, send } <span class="k">from</span> <span class="s">"@nightside/js"</span>;
+<span class="k">import</span> { resolve, seal, send } <span class="k">from</span> <span class="s">"@starside-io/nightside"</span>;
 
 <span class="k">const</span> drop = <span class="k">await</span> resolve(<span class="s">"tips@example.com"</span>);
 <span class="k">const</span> sealed = <span class="k">await</span> seal(drop, { message: text, files: [file] });
@@ -1226,13 +1226,13 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
     <table>
       <thead><tr><th>Where</th><th>How it stays small</th></tr></thead>
       <tbody>
-        <tr><td><b>JavaScript entry points</b></td><td><code>@nightside/js/seal</code>, <code>/open</code>, <code>/discovery</code>, <code>/armor</code> as separate exports. ESM only, <code>"sideEffects": false</code>, so bundlers drop what isn't imported. The bare <code>@nightside/js</code> import is a convenience that re-exports them.</td></tr>
+        <tr><td><b>JavaScript entry points</b></td><td><code>@starside-io/nightside/seal</code>, <code>/open</code> and <code>/carrier</code> as separate exports. <code>/discovery</code> and <code>/armor</code> are planned and are added when those features are built. ESM only, <code>"sideEffects": false</code>, so bundlers drop what isn't imported. The bare <code>@starside-io/nightside</code> import is a convenience that re-exports them.</td></tr>
         <tr><td><b>WebAssembly</b></td><td>Two builds: a sender build with sealing only, and an owner build that also opens. Each is loaded lazily on the first call, compiled with size settings (<code>opt-level = "z"</code>, LTO, one codegen unit, <code>panic = "abort"</code>, stripped) and shrunk again with <code>wasm-opt -Oz</code>.</td></tr>
         <tr><td><b>JS dependencies</b></td><td>None at runtime. The glue code is generated, the rest is ours, minified in the published build with source maps alongside.</td></tr>
-        <tr><td><b>Carriers</b></td><td>Their own packages: <code>@nightside/carrier-http</code>, <code>-dns</code>, <code>-relay</code>. HTTP is the default inside <code>send</code>; the others are installed only by apps that need them.</td></tr>
+        <tr><td><b>Carriers</b></td><td>Their own packages: <code>@starside-io/nightside-carrier-http</code>, <code>-dns</code>, <code>-relay</code>. HTTP is the default inside <code>send</code>; the others are installed only by apps that need them.</td></tr>
         <tr><td><b>Rust features</b></td><td><code>nightside-core</code> builds with <code>default-features = false</code> to the bare envelope. Features add <code>seal</code>, <code>open</code>, <code>archive-suites</code> and <code>std</code>. Tor (Arti), the HTTP server and DNS live in other crates, so a library user never compiles them by accident.</td></tr>
         <tr><td><b>Suites</b></td><td>Both launch suites are built in. Reserved suites like FrodoKEM become features and separate lazy WASM modules, fetched only when a descriptor asks for them.</td></tr>
-        <tr><td><b>Size budgets</b></td><td>Each entry point and WASM build has a gzip budget checked on every pull request. Going over fails CI and needs a written reason. A first measurement: the sealing code is about 15 KB gzipped. Final budgets are set at 0.1.</td></tr>
+        <tr><td><b>Size budgets</b></td><td>Each entry point and WASM build has a gzip budget checked on every pull request. Going over fails CI and needs a written reason. Gzip sizes measured at 0.1.0 with Rust 1.94: sender WebAssembly module 198 KB (197,978 bytes), owner module 267 KB (267,484 bytes), drop module 110 KB (109,929 bytes), and the one-file form script 8 KB (8,481 bytes), which loads the sender module. The budgets are set in <code>size/budgets.json</code> and enforced by the <code>size</code> workflow.</td></tr>
         <tr><td><b>Dependency review</b></td><td><code>cargo deny</code> and a lockfile diff on every change. A new dependency in the core needs two approvals.</td></tr>
       </tbody>
     </table>
@@ -1243,10 +1243,10 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
     <table>
       <thead><tr><th>You are building</th><th>You install</th><th>You write</th></tr></thead>
       <tbody>
-        <tr><td>A form on a website</td><td><code>@nightside/form</code></td><td><code>&lt;nightside-form to="tips@example.com"&gt;</code>, a web component that works in any framework, with the no-script paste page built in</td></tr>
-        <tr><td>Your own sending UI</td><td><code>@nightside/js</code></td><td><code>resolve</code>, <code>seal</code>, <code>send</code></td></tr>
-        <tr><td>An owner inbox in JS</td><td><code>@nightside/js</code></td><td><code>inbox</code>, <code>open</code>, <code>ack</code>, <code>reply</code></td></tr>
-        <tr><td>A drop on serverless</td><td><code>@nightside/drop</code></td><td>One handler and a store adapter, such as R2 or S3</td></tr>
+        <tr><td>A form on a website</td><td><code>@starside-io/nightside-form</code></td><td><code>&lt;nightside-form to="tips@example.com"&gt;</code>, a web component that works in any framework, with the no-script paste page built in</td></tr>
+        <tr><td>Your own sending UI</td><td><code>@starside-io/nightside</code></td><td><code>resolve</code>, <code>seal</code>, <code>send</code></td></tr>
+        <tr><td>An owner inbox in JS</td><td><code>@starside-io/nightside</code></td><td><code>inbox</code>, <code>open</code>, <code>ack</code>, <code>reply</code></td></tr>
+        <tr><td>A drop on serverless</td><td><code>@starside-io/nightside-drop</code></td><td>One handler and a store adapter, such as R2 or S3</td></tr>
         <tr><td>A Rust or Tauri app</td><td><code>nightside-protocol</code> crate</td><td><code>nightside::seal(&amp;drop, msg)</code>, imported under the short name</td></tr>
         <tr><td>Scripts or a terminal</td><td>The CLI</td><td><code>nightside send</code>, <code>nightside inbox</code></td></tr>
       </tbody>
@@ -1261,12 +1261,12 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
       <tbody>
         <tr><td>Home</td><td><code>github.com/starside-io/nightside</code>, Homebrew tap in <code>starside-io/homebrew-tap</code> (both free, checked 2 December 2026)</td></tr>
         <tr><td>Rust crates</td><td><code>nightside-protocol</code> plus <code>nightside-core</code>, <code>-cli</code>, <code>-wasm</code> and the rest (free). The plain <code>nightside</code> name is held by an abandoned 2022 placeholder whose owner offers to hand it over; if it transfers, it becomes an alias.</td></tr>
-        <tr><td>npm</td><td><code>@nightside</code> scope (no packages or user found; confirmed only once the org is created)</td></tr>
+        <tr><td>npm</td><td><code>@starside-io</code> scope (the owner's existing scope), package names prefixed <code>nightside-</code> (<code>@starside-io/nightside</code>, <code>@starside-io/nightside-cli</code>, ...)</td></tr>
         <tr><td>PyPI</td><td><code>nightside</code> (free)</td></tr>
         <tr><td>License</td><td>Code under Apache-2.0 OR MIT, the Rust convention, so GPLv2 projects can use it too. Spec under CC BY 4.0.</td></tr>
         <tr><td>Encoding</td><td>Deterministic CBOR on the wire, readable text through <code>nightside inspect</code></td></tr>
         <tr><td>Crypto</td><td>libcrux and hpke-rs, suites <code>mlkem1024-p384</code> and <code>xwing</code></td></tr>
-        <tr><td>Signing</td><td>One offline minisign key plus Sigstore at launch, two of three maintainers later</td></tr>
+        <tr><td>Signing</td><td>Sigstore only: GitHub build attestations and npm provenance</td></tr>
       </tbody>
     </table>
   </div>
@@ -1293,15 +1293,15 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
 │   ├── nightside-wasm/        <span class="c">sender and owner WebAssembly builds</span>
 │   └── nightside-ffi/         <span class="c">UniFFI for Swift and Kotlin, C ABI</span>
 ├── packages/                  <span class="c">pnpm workspace, ESM, no runtime dependencies</span>
-│   ├── js/                    <span class="c">@nightside/js: seal, open, discovery, armor entry points</span>
-│   ├── carrier-http/          <span class="c">@nightside/carrier-http</span>
-│   ├── carrier-dns/           <span class="c">@nightside/carrier-dns</span>
-│   ├── carrier-relay/         <span class="c">@nightside/carrier-relay</span>
-│   ├── form/                  <span class="c">@nightside/form: web component + no-script paste page</span>
-│   ├── drop/                  <span class="c">@nightside/drop: serverless handler and store adapters</span>
-│   ├── owner-web/             <span class="c">@nightside/owner-web: owner in a browser tab</span>
-│   ├── cli/                   <span class="c">@nightside/cli: npm wrapper for the native binary</span>
-│   └── mcp/                   <span class="c">@nightside/mcp: tools for Emissary and agents</span>
+│   ├── js/                    <span class="c">@starside-io/nightside: seal, open, discovery, armor entry points</span>
+│   ├── carrier-http/          <span class="c">@starside-io/nightside-carrier-http</span>
+│   ├── carrier-dns/           <span class="c">@starside-io/nightside-carrier-dns</span>
+│   ├── carrier-relay/         <span class="c">@starside-io/nightside-carrier-relay</span>
+│   ├── form/                  <span class="c">@starside-io/nightside-form: web component + no-script paste page</span>
+│   ├── drop/                  <span class="c">@starside-io/nightside-drop: serverless handler and store adapters</span>
+│   ├── owner-web/             <span class="c">@starside-io/nightside-owner-web: owner in a browser tab</span>
+│   ├── cli/                   <span class="c">@starside-io/nightside-cli: npm wrapper for the native binary</span>
+│   └── mcp/                   <span class="c">@starside-io/nightside-mcp: tools for Emissary and agents</span>
 ├── bindings/
 │   └── python/                <span class="c">PyO3 wheel</span>
 ├── packaging/                 <span class="c">cargo-dist config, Homebrew formula template, mirror sync</span>
@@ -1328,14 +1328,14 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
     <div class="card"><h4>The core does no I/O</h4><p><code>nightside-core</code> takes bytes and returns bytes. No network, no files, no clock it doesn't receive. That keeps it small to audit and lets it run anywhere WebAssembly does.</p></div>
     <div class="card"><h4>Carriers are separate</h4><p>Adding Nostr or IPFS means a new carrier crate and package, never a change to the core. Third-party carriers pass the same conformance suite.</p></div>
     <div class="card"><h4>The paste page is static</h4><p><code>deploy/static</code> is a single HTML file with a textarea and a file input, so anyone can host a no-script entry point on any static host, onion included. The drop behind it does the checking.</p></div>
-    <div class="card"><h4>Emissary sits outside</h4><p>Emissary is a plugin-seed app that uses the Rust crate through Tauri and <code>@nightside/mcp</code>. The protocol never depends on it, so anyone can build their own owner app.</p></div>
+    <div class="card"><h4>Emissary sits outside</h4><p>Emissary is a plugin-seed app that uses the Rust crate through Tauri and <code>@starside-io/nightside-mcp</code>. The protocol never depends on it, so anyone can build their own owner app.</p></div>
   </div>
 </section>
 
 </div>
 </main>
 
-<footer><div class="wrap">Nightside Protocol, draft 2. For discussion, nothing built yet.</div></footer>
+<footer><div class="wrap">Nightside Protocol, draft 2. Version 0.1.0 released on 9 December 2026, not audited.</div></footer>
 
 <script>
 (function () {
