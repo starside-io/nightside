@@ -6,9 +6,13 @@
 #   packaging/sha256sums.sh DIR
 #
 # One line per archive and one per binary inside it, in the format of
-# `sha256sum` ("<hash>  <name>"), sorted by name. The binary lines use the
-# path the binary has once its archive is extracted next to SHA256SUMS
-# (nightside-cli-<target>/nightside), so after extracting,
+# `sha256sum` ("<hash>  <name>"), sorted by name. A binary's line is named
+# nightside-cli-<target>/nightside (nightside.exe on Windows), so the two
+# Windows binaries cannot collide. That is the path the binary has once its
+# archive is extracted next to SHA256SUMS: the .tar.gz archives dist builds
+# hold that folder themselves, while its .zip archives are flat (the files
+# at the top), so a zip is extracted into a folder of that name
+# (`unzip X.zip -d nightside-cli-<target>`). Then
 # `sha256sum -c --ignore-missing SHA256SUMS` checks the binaries too, and
 # packaging/reproduce.sh can compare a rebuilt binary with the list.
 #
@@ -45,7 +49,7 @@ for target in $(packaging/targets.sh); do
   [ -f "$dir/$archive" ] || die "missing archive for $target: $dir/$archive"
 
   case $archive in
-    *.zip) unzip -q "$dir/$archive" -d "$work" ;;
+    *.zip) unzip -q "$dir/$archive" -d "$work/nightside-cli-$target" ;;
     *) tar -xzf "$dir/$archive" -C "$work" ;;
   esac
   inner=nightside-cli-$target/$binary

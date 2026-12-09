@@ -11,6 +11,8 @@
 //
 // DIR for --binaries holds the extracted release archives, so each binary is
 // at DIR/nightside-cli-<target>/nightside (nightside.exe on Windows). The
+// .tar.gz archives extract to that folder; the .zip archives are flat and
+// are extracted into it (release.yml does both). The
 // platform table comes from packages/cli/dist/platforms.js, so run
 // `pnpm --filter @starside-io/nightside-cli build` first. Prints the package
 // directories in publish order: platform packages first, the wrapper last.

@@ -11,7 +11,7 @@ How one version tag becomes the `nightside` CLI on every launch channel of [docs
 | `build-target.sh` | Builds the archive for one target: the toolchain pinned in `rust-toolchain.toml`, pinned dist under `target/tools`, `cargo fetch --locked`, then `dist build`. CI and reproduction both run it. |
 | `release-env.sh` | The environment of every release build: `--remap-path-prefix` for the checkout and the Cargo home, and a fixed `CARGO_TARGET_DIR`, so the binary does not depend on where it was built. |
 | `targets.sh` | Prints the targets from `dist-workspace.toml`, the one place they are listed. |
-| `sha256sums.sh` | Writes `SHA256SUMS`: one line per archive and one per binary inside it (`nightside-cli-<target>/nightside`). |
+| `sha256sums.sh` | Writes `SHA256SUMS`: one line per archive and one per binary inside it, named `nightside-cli-<target>/nightside` (`nightside.exe` on Windows), so the two Windows binaries cannot collide. dist's `.tar.gz` archives hold that `nightside-cli-<target>/` folder; its `.zip` archives are flat (files at the top, no setting changes that), so a zip's binary line is the path after `unzip nightside-cli-<target>.zip -d nightside-cli-<target>`. |
 | `reproduce.sh` | Rebuilds the host target from a tag and fails unless the binary matches the release's `SHA256SUMS` (RELEASING.md step 5). |
 | `homebrew/nightside.rb.in`, `homebrew/render-formula.sh` | The formula template and the script that fills in the version and each archive's sha256 from `SHA256SUMS`. dist's own formula only covers glibc Linux builds, and ours are static musl. |
 | `npm/build-platform-packages.mjs` | Builds `@starside-io/nightside-cli-<os>-<cpu>` from each binary, and the publishable copy of `@starside-io/nightside-cli` with those packages as exact optional dependencies. In the repository `packages/cli` stays private at 0.0.0. |
@@ -122,7 +122,7 @@ Still to do, once, by an owner:
 
 4. **Homebrew tap.** The deploy key behind `HOMEBREW_TAP_DEPLOY_KEY` needs write access on `starside-io/homebrew-tap`, and on that repository only. The formula is committed as `Formula/nightside.rb`, so `brew install starside-io/tap/nightside` finds it.
 
-5. **cargo binstall.** Nothing to set up: the archive names (`nightside-cli-<target>.tar.gz` at `releases/download/vX.Y.Z/`) are among the ones `cargo binstall nightside-cli` tries by default.
+5. **cargo binstall.** Nothing to set up: the archive names (`nightside-cli-<target>.tar.gz` at `releases/download/vX.Y.Z/`) are among the ones `cargo binstall nightside-cli` tries by default, and it finds the binary in both layouts without metadata: in the tarball's `nightside-cli-<target>/` folder, and at the top of the flat zip.
 
 Optional, once the packages and crates exist after the first release: switch to trusted publishing and drop the stored tokens. Add a trusted publisher to each of the eleven npm packages (see "npm packages" above) and each of the five crates: repository `starside-io/nightside`, workflow `release.yml`, environment `release`. Then delete the secrets (`gh secret delete NPM_TOKEN --env release --repo starside-io/nightside`, and the same for `CARGO_REGISTRY_TOKEN`) and revoke the tokens. The workflow needs no change: without a secret it publishes with trusted publishing.
 

@@ -73,12 +73,14 @@ expected=$(awk -v name="$inner" '$2 == name { print $1 }' "$sums")
 
 packaging/build-target.sh "$target"
 
+# dist's .zip archives are flat and its .tar.gz archives hold a
+# nightside-cli-<target>/ folder; both end up at that folder here.
 case $archive in
   *.zip)
     if command -v unzip >/dev/null 2>&1; then
-      unzip -q "target/distrib/$archive" -d "$work"
+      unzip -q "target/distrib/$archive" -d "$work/nightside-cli-$target"
     elif command -v 7z >/dev/null 2>&1; then
-      7z x -bd -o"$work" "target/distrib/$archive" >/dev/null
+      7z x -bd -o"$work/nightside-cli-$target" "target/distrib/$archive" >/dev/null
     else
       die "needs unzip or 7z"
     fi
