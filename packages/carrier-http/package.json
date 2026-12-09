@@ -1,6 +1,6 @@
 {
   "name": "@starside-io/nightside-carrier-http",
-  "version": "0.0.0",
+  "version": "0.1.0-rc.1",
   "description": "HTTP carrier for Nightside: getDescriptor, send, inbox, fetchMessage and ack over fetch.",
   "license": "Apache-2.0 OR MIT",
   "repository": {
