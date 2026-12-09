@@ -7,9 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["nightside", "wasm", "webassembly", "post-quantum", "encryption"]
-categories = ["wasm", "cryptography"]
-include = ["src/**/*", "README.md", "LICENSE-APACHE", "LICENSE-MIT"]
+# Only the source of the WebAssembly modules in the npm packages: not
+# published to crates.io.
+publish = false
 
 [lib]
 crate-type = ["cdylib", "rlib"]

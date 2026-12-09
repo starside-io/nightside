@@ -5,8 +5,6 @@
     { "id": "@starside-io/nightside/seal", "kind": "js", "gzipBytes": 13312 },
     { "id": "@starside-io/nightside/open", "kind": "js", "gzipBytes": 13312 },
     { "id": "@starside-io/nightside/carrier", "kind": "js", "gzipBytes": 18432 },
-    { "id": "@starside-io/nightside/discovery", "kind": "js", "gzipBytes": null },
-    { "id": "@starside-io/nightside/armor", "kind": "js", "gzipBytes": null },
     { "id": "@starside-io/nightside-carrier-http", "kind": "js", "gzipBytes": 18432 },
     { "id": "@starside-io/nightside-drop", "kind": "js", "gzipBytes": 12288 },
     { "id": "@starside-io/nightside-drop/file-store", "kind": "js", "gzipBytes": 6144 },

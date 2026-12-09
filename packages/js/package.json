@@ -1,7 +1,7 @@
 {
   "name": "@starside-io/nightside",
   "version": "0.1.0",
-  "description": "Seal, open, send, inbox, discovery and armor entry points for Nightside.",
+  "description": "Seal, open and carrier entry points for Nightside: seal and send to a drop, then list, fetch, open and acknowledge what was sent.",
   "license": "Apache-2.0 OR MIT",
   "repository": {
     "type": "git",
@@ -34,14 +34,6 @@
     "./carrier": {
       "types": "./dist/carrier.d.ts",
       "default": "./dist/carrier.js"
-    },
-    "./discovery": {
-      "types": "./dist/discovery.d.ts",
-      "default": "./dist/discovery.js"
-    },
-    "./armor": {
-      "types": "./dist/armor.d.ts",
-      "default": "./dist/armor.js"
     }
   },
   "files": [
