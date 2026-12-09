@@ -186,6 +186,173 @@ pub fn open(envelope: &[u8], keys: &mut [u8]) -> Result<Box<[u8]>, JsValue> {
     }
 }
 
+/// Starts a streaming seal (layout in the crate documentation) with 32
+/// bytes of entropy, which it wipes. Returns the handle, the envelope id,
+/// the header and the compact envelope length.
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn stream_seal(
+    descriptor: &[u8],
+    request: &[u8],
+    entropy: &mut [u8],
+) -> Result<Box<[u8]>, JsValue> {
+    boxed(
+        take_entropy(entropy)
+            .and_then(|fresh| crate::stream::stream_seal(descriptor, request, fresh)),
+    )
+}
+
+/// The next chunk a streaming seal takes.
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn stream_next(handle: u32) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::stream::stream_next(handle))
+}
+
+/// Seals the next chunk from its share of plaintext.
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn stream_chunk(handle: u32, data: &[u8]) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::stream::stream_chunk(handle, data))
+}
+
+/// Seals part 0 and frees the handle; returns part 0 as `part-chunks`.
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn stream_finish(handle: u32) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::stream::stream_finish(handle))
+}
+
+/// Frees a handle of a streaming seal or open; true if one was freed.
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn free_handle(handle: u32) -> bool {
+    crate::handles::free(handle)
+}
+
+/// The compact envelope of a message from its pieces.
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn compact_envelope(header: &[u8], part0: &[u8], parts: &[u8]) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::stream::compact_envelope(header, part0, parts))
+}
+
+/// Where the upload pieces are in a compact envelope.
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn envelope_pieces(envelope: &[u8]) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::stream::envelope_pieces(envelope))
+}
+
+/// The address and the caps C and M of an upload (H23).
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn upload_target(
+    descriptor: &[u8],
+    address: Option<alloc::string::String>,
+) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::carrier::upload_target(
+        descriptor,
+        address.as_deref(),
+    ))
+}
+
+/// One request of an upload, without its body.
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn upload_request(call: &[u8]) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::carrier::upload_request(call))
+}
+
+/// Reads the response to an upload open.
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn read_upload_state(status: u16, body: &[u8], header: &[u8]) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::carrier::read_upload_state(status, body, header))
+}
+
+/// Reads a head response and checks its id.
+#[cfg(feature = "owner")]
+#[wasm_bindgen]
+pub fn read_head(status: u16, body: &[u8], id: &[u8]) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::owner_carrier::read_head(status, body, id))
+}
+
+/// The envelope id of an envelope head.
+#[cfg(feature = "owner")]
+#[wasm_bindgen]
+pub fn head_id(head: &[u8]) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::owner_carrier::head_id(head))
+}
+
+/// Reads a chunk response and checks its length against the head.
+#[cfg(feature = "owner")]
+#[wasm_bindgen]
+pub fn read_chunk(
+    status: u16,
+    body: &[u8],
+    head: &[u8],
+    part: f64,
+    index: f64,
+) -> Result<Box<[u8]>, JsValue> {
+    boxed(
+        number(part)
+            .and_then(|p| number(index).map(|i| (p, i)))
+            .and_then(|(p, i)| crate::owner_carrier::read_chunk(status, body, head, p, i)),
+    )
+}
+
+/// A part number or chunk index from JavaScript: a safe non-negative
+/// integer.
+#[cfg(feature = "owner")]
+fn number(value: f64) -> Result<u64, Error> {
+    if value.is_finite() && value >= 0.0 && value.fract() == 0.0 && value <= 9_007_199_254_740_991.0
+    {
+        Ok(value as u64)
+    } else {
+        Err(Error::Layout)
+    }
+}
+
+/// Opens an envelope head (S8 steps 1 to 5) under a handle. Wipes `keys`.
+#[cfg(feature = "owner")]
+#[wasm_bindgen]
+pub fn open_head(head: &[u8], keys: &mut [u8]) -> Result<Box<[u8]>, JsValue> {
+    let result = crate::owner_stream::open_head(head, keys);
+    keys.zeroize();
+    boxed(result)
+}
+
+/// A part opener for one part of an opened head, under a new handle.
+#[cfg(feature = "owner")]
+#[wasm_bindgen]
+pub fn open_part(head: u32, part: f64) -> Result<u32, JsValue> {
+    number(part)
+        .and_then(|p| crate::owner_stream::open_part(head, p))
+        .map_err(|e| thrown(&e))
+}
+
+/// Opens the next chunk of a part: provisional plaintext (S15).
+#[cfg(feature = "owner")]
+#[wasm_bindgen]
+pub fn open_chunk(handle: u32, sealed: &[u8]) -> Result<Box<[u8]>, JsValue> {
+    match crate::owner_stream::open_chunk(handle, sealed) {
+        Ok(mut out) => Ok(core::mem::take(&mut *out).into_boxed_slice()),
+        Err(e) => Err(thrown(&e)),
+    }
+}
+
+/// Accepts or rejects a part and frees its handle; the whole plaintext of
+/// a `secret` part.
+#[cfg(feature = "owner")]
+#[wasm_bindgen]
+pub fn finish_part(handle: u32) -> Result<Box<[u8]>, JsValue> {
+    match crate::owner_stream::finish_part(handle) {
+        Ok(mut out) => Ok(core::mem::take(&mut *out).into_boxed_slice()),
+        Err(e) => Err(thrown(&e)),
+    }
+}
+
 /// The canonical armor block of an envelope (spec/armor.md, A2).
 #[cfg(feature = "sender")]
 #[wasm_bindgen]

@@ -5,10 +5,13 @@
 // import. All checks and all cryptography run in WebAssembly.
 
 import { LayoutReader, LayoutWriter } from "./internal/layout.js";
+import type { OwnerKey } from "./internal/open-stream.js";
 import { ownerWasm as wasm } from "./internal/owner-wasm.js";
 
 export {
   ack,
+  fetchChunk,
+  fetchHead,
   fetchMessage,
   type InboxEntry,
   type InboxOptions,
@@ -20,16 +23,18 @@ export {
 export type { Drop, DropCarrier, DropLimits } from "./internal/drop.js";
 export { NightsideError } from "./internal/errors.js";
 export { type CallOptions, CarrierError } from "./internal/http.js";
-
-/** One of the owner's recipient keys. */
-export interface OwnerKey {
-  /** The recipient's kid, as in the descriptor. */
-  kid: Uint8Array;
-  /** The suite name of this key. */
-  suite: string;
-  /** The 32-byte private key seed of the suite's KEM. */
-  privateKey: Uint8Array;
-}
+export {
+  type AcceptedPart,
+  type ChunkSource,
+  OpenedHead,
+  type OwnerKey,
+  openHead,
+  type PartInfo,
+  PartReader,
+  type Provisional,
+  type ReadMessageOptions,
+  readMessage,
+} from "./internal/open-stream.js";
 
 export interface OpenedPart {
   /** Manifest `kind`, by name. */

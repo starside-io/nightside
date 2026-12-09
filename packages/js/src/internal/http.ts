@@ -23,13 +23,16 @@ export class CarrierError extends Error {
   readonly status: number;
   readonly code: string | undefined;
   readonly date: string | undefined;
+  /** The drop's `Retry-After` field, when the response exposes it (429 and 503). */
+  readonly retryAfter: string | undefined;
 
-  constructor(message: string, status: number, code?: string, date?: string) {
+  constructor(message: string, status: number, code?: string, date?: string, retryAfter?: string) {
     super(message);
     this.name = "CarrierError";
     this.status = status;
     this.code = code;
     this.date = date;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -41,11 +44,12 @@ export interface Outgoing {
   body?: Uint8Array;
 }
 
-/** A response: its status, body and `Date`. */
+/** A response: its status, body, `Date` and `Retry-After`. */
 export interface Incoming {
   status: number;
   body: Uint8Array;
   date: string | undefined;
+  retryAfter?: string | undefined;
 }
 
 /** Reads the request layout: method, URL, header fields. */
@@ -127,7 +131,12 @@ export async function exchange(
     limit === undefined
       ? new Uint8Array(await response.arrayBuffer())
       : await readAtMost(response, limit);
-  return { status: response.status, body, date: response.headers.get("date") ?? undefined };
+  return {
+    status: response.status,
+    body,
+    date: response.headers.get("date") ?? undefined,
+    retryAfter: response.headers.get("retry-after") ?? undefined,
+  };
 }
 
 /**
@@ -150,5 +159,5 @@ export function checkResult(out: Uint8Array, response: Incoming, call: string): 
       message += ` (its Date is ${response.date})`;
     }
   }
-  throw new CarrierError(message, response.status, code, response.date);
+  throw new CarrierError(message, response.status, code, response.date, response.retryAfter);
 }

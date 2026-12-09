@@ -56,14 +56,25 @@ pub enum Code {
     /// the envelope (armored or binary) is longer than the compact cap
     /// (spec/armor.md, A3 and A4).
     ArmorTooLarge,
+    /// A part fed to a streaming seal is not exactly the size declared for
+    /// it: its source ended early or went on past its size (spec/carriers/
+    /// http.md H30), or a slice is not the next chunk's share.
+    #[cfg(feature = "sender")]
+    PartSize,
+    /// A handle of a streaming seal or open is unknown, already freed or
+    /// finished, or of another kind than the call takes.
+    #[cfg(feature = "sender")]
+    HandleInvalid,
     /// Anything else: a malformed call from the wrapper, or a failure no
     /// caller can act on.
     Internal,
 }
 
 impl Code {
-    /// Every code, for tests and documentation.
-    pub const ALL: [Self; 18] = [
+    /// Every code of this build, for tests and documentation. The
+    /// streaming codes exist in the sender and owner builds only, so the
+    /// drop build is unchanged by them.
+    pub const ALL: &'static [Self] = &[
         Self::DescriptorInvalid,
         Self::FingerprintInvalid,
         Self::FingerprintMismatch,
@@ -81,6 +92,10 @@ impl Code {
         Self::ResponseInvalid,
         Self::ArmorInvalid,
         Self::ArmorTooLarge,
+        #[cfg(feature = "sender")]
+        Self::PartSize,
+        #[cfg(feature = "sender")]
+        Self::HandleInvalid,
         Self::Internal,
     ];
 
@@ -104,6 +119,10 @@ impl Code {
             Self::ResponseInvalid => "response-invalid",
             Self::ArmorInvalid => "armor-invalid",
             Self::ArmorTooLarge => "armor-too-large",
+            #[cfg(feature = "sender")]
+            Self::PartSize => "part-size",
+            #[cfg(feature = "sender")]
+            Self::HandleInvalid => "handle-invalid",
             Self::Internal => "internal",
         }
     }

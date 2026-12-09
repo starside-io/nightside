@@ -9,10 +9,30 @@ test("@starside-io/nightside-carrier-http is @starside-io/nightside/carrier", as
     "CarrierError",
     "NightsideError",
     "ack",
+    "fetchChunk",
+    "fetchHead",
     "fetchMessage",
     "getDescriptor",
     "inbox",
     "send",
+  ]);
+  for (const name of Object.keys(carrier)) {
+    assert.equal(carrier[name], js[name], name);
+  }
+});
+
+test("@starside-io/nightside-carrier-http/upload is @starside-io/nightside/upload", async () => {
+  const carrier = await import("@starside-io/nightside-carrier-http/upload");
+  const js = await import("@starside-io/nightside/upload");
+  assert.deepEqual(Object.keys(carrier).sort(), Object.keys(js).sort());
+  assert.deepEqual(Object.keys(carrier).sort(), [
+    "CarrierError",
+    "NightsideError",
+    "SealStream",
+    "Upload",
+    "createUpload",
+    "sealStream",
+    "sendMessage",
   ]);
   for (const name of Object.keys(carrier)) {
     assert.equal(carrier[name], js[name], name);

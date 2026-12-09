@@ -2,8 +2,8 @@
 
 `budgets.json` lists one gzip size budget, in bytes, for each JavaScript entry point and each WebAssembly build:
 
-- `@starside-io/nightside`, `@starside-io/nightside/seal`, `@starside-io/nightside/open`, `@starside-io/nightside/carrier`, `@starside-io/nightside/armor`
-- `@starside-io/nightside-carrier-http`, `@starside-io/nightside-drop`, `@starside-io/nightside-drop/file-store`
+- `@starside-io/nightside`, `@starside-io/nightside/seal`, `@starside-io/nightside/open`, `@starside-io/nightside/carrier`, `@starside-io/nightside/upload`, `@starside-io/nightside/armor`
+- `@starside-io/nightside-carrier-http`, `@starside-io/nightside-carrier-http/upload`, `@starside-io/nightside-drop`, `@starside-io/nightside-drop/file-store`
 - `@starside-io/nightside-form` (the library entry, for bundlers) and `@starside-io/nightside-form/nightside-form` (the one-file form script, `dist/nightside-form.js`)
 - `nightside-wasm/sender` (sealing and sending, no opening or signing), `nightside-wasm/owner` (also opens and signs owner requests), `nightside-wasm/drop` (the drop's request handler: verification only) and `nightside-wasm/form` (the copy of the sender module that the one-file form script loads, `packages/form/dist/nightside-form.wasm`)
 
@@ -70,3 +70,31 @@ Measured on 2026-12-08, after the form, not a budget (bytes; the one-file form s
 | `@starside-io/nightside-form` | 56884 | 18406 |
 | `@starside-io/nightside-form/nightside-form` | 22557 | 7915 |
 | `nightside-wasm/form` | 681197 | 203814 |
+
+On 2026-12-10, for the 0.3 JavaScript library (sealing by streaming, the upload client, reading by head and chunk), with Rust 1.94: the budgets of the entries this pushed over were reset by the rule above, and the two new entry points got budgets. Bytes, before and after, gzip (raw in parentheses):
+
+| id | before | after | budget |
+|---|---:|---:|---:|
+| `@starside-io/nightside` | 19813 (75770) | 35663 (151775) | 20480 to 37888 |
+| `@starside-io/nightside/seal` | 11700 (38512) | 12506 (50219) | 13312, unchanged |
+| `@starside-io/nightside/open` | 11090 (45001) | 17042 (78875) | 13312 to 19456 |
+| `@starside-io/nightside/carrier` | 16749 (67933) | 19123 (100567) | 18432 to 21504 |
+| `@starside-io/nightside/armor` | 10818 (52491) | 12534 (82483) | 13312, unchanged |
+| `@starside-io/nightside/upload` | new | 21100 (79060) | 23552 |
+| `@starside-io/nightside-carrier-http` | 17063 (68490) | 19437 (101124) | 18432 to 21504 |
+| `@starside-io/nightside-carrier-http/upload` | new | 21345 (79420) | 23552 |
+| `@starside-io/nightside-form` | 21404 (67252) | 22210 (78959) | 22528, unchanged |
+| `@starside-io/nightside-form/nightside-form` | 8898 (25867) | 9209 (30023) | 11264, unchanged |
+| `nightside-wasm/sender` | 199487 (656551) | 211903 (685758) | 203776 to 215040 |
+| `nightside-wasm/owner` | 270703 (907952) | 289553 (950585) | 275456 to 291840 |
+| `nightside-wasm/drop` | 132004 (399168) | unchanged | 134144, unchanged |
+| `nightside-wasm/form` | 199487 (656551) | 211903 (685758) | 203776 to 215040 |
+
+What grew:
+
+- The sender module: the streaming sealer of nightside-core (`Sealer`, the running SHA-256 and UTF-8 checks, the manifest encoder used up front for the exact compact envelope length), the handle table, the envelope assembler and splitter (`compact_envelope`, `envelope_pieces`), the upload requests and the `upload-state` reader, and their bindings. The owner module: the same, plus opening by head and chunk (`open_head`, `PartOpener`), the signed head and chunk requests and their readers. The form module is the sender module, so it grew the same; the form's script grew by its glue only.
+- The JavaScript: every entry that loads a module carries its larger wasm-bindgen glue (the sender glue is now 4,048 bytes gzip, the owner glue 4,931). `/open` (and the root entry, which re-exports everything) adds the streaming open (`openHead`, `readMessage`, `PartReader`, 3.6 KB gzip, and 0.6 KB for its retry helper) and `/carrier` the owner's `fetchHead` and `fetchChunk`. The upload client and the streaming seal are about 9.4 KB gzip together (`carrier/upload.js` 5.0 KB, `internal/seal-stream.js` 3.7 KB, `internal/retry.js` 0.6 KB): measured both ways, `/carrier` would weigh 28,525 bytes gzip with them and weighs 19,123 without, so they live in the new `/upload` entry, and a page that only sends small messages never loads them. The root entry re-exports `/upload` too.
+- The JavaScript is not minified, and its doc comments are counted.
+
+The `nightside-wasm/drop` module is byte for byte the same with and without this change: the two new error codes are compiled into the sender and owner builds only.
+

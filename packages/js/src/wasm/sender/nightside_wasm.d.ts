@@ -17,3 +17,21 @@ export function send_request(
 export function read_send(status: number, body: Uint8Array): Uint8Array;
 export function armor(envelope: Uint8Array): string;
 export function armor_cap(compactCap: number): number;
+export function stream_seal(
+  descriptor: Uint8Array,
+  request: Uint8Array,
+  entropy: Uint8Array,
+): Uint8Array;
+export function stream_next(handle: number): Uint8Array;
+export function stream_chunk(handle: number, data: Uint8Array): Uint8Array;
+export function stream_finish(handle: number): Uint8Array;
+export function free_handle(handle: number): boolean;
+export function compact_envelope(
+  header: Uint8Array,
+  part0: Uint8Array,
+  parts: Uint8Array,
+): Uint8Array;
+export function envelope_pieces(envelope: Uint8Array): Uint8Array;
+export function upload_target(descriptor: Uint8Array, address?: string): Uint8Array;
+export function upload_request(call: Uint8Array): Uint8Array;
+export function read_upload_state(status: number, body: Uint8Array, header: Uint8Array): Uint8Array;

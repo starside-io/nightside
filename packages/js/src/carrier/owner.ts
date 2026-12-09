@@ -20,6 +20,8 @@ import { ownerWasm } from "../internal/owner-wasm.js";
 const CALL_INBOX = 0;
 const CALL_FETCH = 1;
 const CALL_ACK = 2;
+const CALL_HEAD = 3;
+const CALL_CHUNK = 4;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -164,6 +166,68 @@ export async function fetchMessage(
   const response = await exchange(request, options);
   checkResult(glue.read_fetch(response.status, response.body, wanted), response, "fetch").finish();
   return response.body;
+}
+
+/**
+ * Fetches the head of a message (`GET {addr}/messages/{id}/head`, H28): its
+ * header and part 0, the sealed manifest, as `envelope-head` bytes. Its
+ * computed id must equal `id`, or it is refused. Works for every message,
+ * however it arrived; a message larger than the compact cap is read this
+ * way and by `fetchChunk`.
+ */
+export async function fetchHead(
+  drop: Drop | Uint8Array,
+  owner: OwnerSigningKey,
+  id: Uint8Array | string,
+  options: OwnerCallOptions = {},
+): Promise<Uint8Array> {
+  const glue = await ownerWasm();
+  const wanted = idBytes(id);
+  const request = await signed(drop, owner, CALL_HEAD, options, (w) => w.bytes(wanted));
+  const response = await exchange(request, options);
+  checkResult(glue.read_head(response.status, response.body, wanted), response, "head").finish();
+  return response.body;
+}
+
+/**
+ * Fetches one sealed chunk (`GET {addr}/messages/{id}/{part}/{index}`, H28)
+ * of part `part` (1 to N) of the message whose head is `head` (from
+ * `fetchHead`). Its length must be the one the header fixes, checked before
+ * anything opens it. The chunk is still sealed: open it with `openHead`.
+ */
+export async function fetchChunk(
+  drop: Drop | Uint8Array,
+  owner: OwnerSigningKey,
+  head: Uint8Array,
+  part: number,
+  index: number,
+  options: OwnerCallOptions = {},
+): Promise<Uint8Array> {
+  const glue = await ownerWasm();
+  if (!Number.isSafeInteger(part) || part < 1 || !Number.isSafeInteger(index) || index < 0) {
+    throw new RangeError("part is an integer from 1 and index an integer from 0");
+  }
+  const id = headId(glue, head);
+  const request = await signed(drop, owner, CALL_CHUNK, options, (w) => {
+    w.bytes(id);
+    w.u64(part);
+    w.u64(index);
+  });
+  const response = await exchange(request, options);
+  checkResult(
+    glue.read_chunk(response.status, response.body, head, part, index),
+    response,
+    "chunk",
+  ).finish();
+  return response.body;
+}
+
+/** The envelope id of a head, computed in WebAssembly. */
+function headId(glue: Awaited<ReturnType<typeof ownerWasm>>, head: Uint8Array): Uint8Array {
+  const r = new LayoutReader(glue.head_id(head));
+  const id = r.raw(32).slice();
+  r.finish();
+  return id;
 }
 
 /**

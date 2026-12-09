@@ -48,6 +48,23 @@ test("the carrier entry loads each build only through its own functions", () => 
   }
 });
 
+test("the upload entry references the sender build only", () => {
+  const files = graph("upload.js");
+  assert.ok(files.includes("wasm/sender/nightside_wasm.js"));
+  for (const file of files) {
+    assert.ok(!file.includes("owner"), file);
+    assert.ok(!readFileSync(new URL(file, dist), "utf8").includes("wasm/owner"), file);
+  }
+});
+
+test("the seal and carrier entries do not reference the upload client", () => {
+  for (const entry of ["seal.js", "carrier.js"]) {
+    for (const file of graph(entry)) {
+      assert.ok(!file.includes("upload") && !file.includes("seal-stream"), `${entry}: ${file}`);
+    }
+  }
+});
+
 test("the open entry references the owner build only", () => {
   const files = graph("open.js");
   assert.ok(files.includes("wasm/owner/nightside_wasm.js"));

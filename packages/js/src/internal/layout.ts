@@ -25,6 +25,11 @@ export class LayoutWriter {
     this.#push(chunk);
   }
 
+  /** Bytes with no length prefix. */
+  raw(value: Uint8Array): void {
+    this.#push(value);
+  }
+
   bytes(value: Uint8Array): void {
     if (value.length >= ABSENT) {
       throw new RangeError("a field is too large");

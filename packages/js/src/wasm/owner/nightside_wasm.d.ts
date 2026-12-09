@@ -19,3 +19,17 @@ export function read_fetch(status: number, body: Uint8Array, id: Uint8Array): Ui
 export function read_ack(status: number, body: Uint8Array): Uint8Array;
 export function dearmor(text: Uint8Array, compactCap: number): Uint8Array;
 export function read_nightside_file(bytes: Uint8Array, compactCap: number): Uint8Array;
+export function read_head(status: number, body: Uint8Array, id: Uint8Array): Uint8Array;
+export function read_chunk(
+  status: number,
+  body: Uint8Array,
+  head: Uint8Array,
+  part: number,
+  index: number,
+): Uint8Array;
+export function open_head(head: Uint8Array, keys: Uint8Array): Uint8Array;
+export function open_part(head: number, part: number): number;
+export function open_chunk(handle: number, sealed: Uint8Array): Uint8Array;
+export function finish_part(handle: number): Uint8Array;
+export function free_handle(handle: number): boolean;
+export function head_id(head: Uint8Array): Uint8Array;

@@ -35,6 +35,10 @@
       "types": "./dist/carrier.d.ts",
       "default": "./dist/carrier.js"
     },
+    "./upload": {
+      "types": "./dist/upload.d.ts",
+      "default": "./dist/upload.js"
+    },
     "./armor": {
       "types": "./dist/armor.d.ts",
       "default": "./dist/armor.js"

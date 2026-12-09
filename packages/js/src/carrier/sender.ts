@@ -77,9 +77,7 @@ export async function send(
   const descriptor = drop instanceof Uint8Array ? drop : drop.bytes;
   const envelope = sealed instanceof Uint8Array ? sealed : sealed.envelope;
   const glue = await senderWasm();
-  const address = isOnion(options.to)
-    ? onionAddress(glue.describe(descriptor), descriptor, options.address)
-    : options.address;
+  const address = sendAddress(glue.describe, descriptor, options);
   const r = new LayoutReader(glue.send_request(descriptor, envelope, address));
   const id = r.raw(32).slice();
   const idText = r.text();
@@ -88,6 +86,20 @@ export async function send(
   const response = await exchange({ ...request, body: envelope }, options, SEND_RESPONSE_READ);
   checkResult(glue.read_send(response.status, response.body), response, "send").finish();
   return { id, idText };
+}
+
+/**
+ * The address option to pass to the module: `options.address`, or for an
+ * onion `to` the onion address O4 picks. Shared with the upload client.
+ */
+export function sendAddress(
+  describe: (descriptor: Uint8Array) => Uint8Array,
+  descriptor: Uint8Array,
+  options: Pick<SendOptions, "address" | "to">,
+): string | undefined {
+  return isOnion(options.to)
+    ? onionAddress(describe(descriptor), descriptor, options.address)
+    : options.address;
 }
 
 const refused = (message: string) => new NightsideError(message, "address-refused");

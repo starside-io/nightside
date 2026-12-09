@@ -34,9 +34,67 @@ test(`${pkg.name}: every typed entry point checks with strict and skipLibCheck f
       'export const onion: SendOptions = { to: "http://exampleabcxyz.onion/v1" };',
       'export const both: SendOptions = { to: new URL("https://drop.example.com"), address: "x" };',
     ].join("\n");
+    // Every export for large messages, used as a strict caller would.
+    const large = `
+import {
+  createUpload, sealStream, sendMessage, SealStream, Upload,
+  type SealedChunk, type SendAnyOptions, type SendAnyResult, type SizedStream,
+  type StreamSealOptions, type UploadProgress,
+} from "@starside-io/nightside/upload";
+import {
+  fetchChunk, fetchHead, openHead, readMessage, OpenedHead, PartReader,
+  type AcceptedPart, type ChunkSource, type PartInfo, type Provisional,
+} from "@starside-io/nightside/open";
+import { fetchChunk as fc2, fetchHead as fh2 } from "@starside-io/nightside/carrier";
+declare const drop: Uint8Array;
+declare const owner: { ed25519Seed: Uint8Array; mlDsa87Seed: Uint8Array };
+declare const file: File;
+export async function large(): Promise<number> {
+  const sized: SizedStream = { size: 3, stream: new Blob(["abc"]).stream() };
+  const options: StreamSealOptions = { message: "hi", files: [file, sized, { bytes: new Uint8Array(1) }] };
+  const s: SealStream = await sealStream(drop, options);
+  const c: SealedChunk | undefined = await s.next();
+  const part0: Uint8Array = await s.finish();
+  const envelope: Uint8Array = await s.toEnvelope();
+  s.close();
+  const sendOptions: SendAnyOptions = {
+    mode: "upload",
+    concurrency: 2,
+    retries: 3,
+    onProgress: (p: UploadProgress) => p.sentBytes / p.totalBytes,
+    signal: new AbortController().signal,
+  };
+  const r: SendAnyResult = await sendMessage(drop, s, sendOptions);
+  const mode: "compact" | "upload" = r.mode;
+  const u: Upload = await createUpload(drop, { envelope }, { to: "https://drop.example.com" });
+  await u.send({ signal: AbortSignal.timeout(1000) });
+  const n: number = u.progress.sentChunks;
+  u.close();
+  const head: Uint8Array = await fetchHead(drop, owner, r.idText);
+  const chunk: Uint8Array = await fetchChunk(drop, owner, head, 1, 0);
+  const source: ChunkSource = async (part, index) => (part + index > 0 ? chunk : head);
+  const keys = [{ kid: new Uint8Array(2), suite: "xwing", privateKey: new Uint8Array(32) }];
+  const m: OpenedHead = await openHead(head, keys, source);
+  const info: PartInfo | undefined = m.parts[0];
+  const reader: PartReader = await m.readPart(1);
+  for await (const p of reader.chunks()) {
+    const provisional: Provisional = p;
+    const bytes: Uint8Array = provisional.provisionalBytes;
+    // @ts-expect-error provisional bytes are read through provisionalBytes only
+    provisional.bytes;
+    void bytes;
+  }
+  const accepted: AcceptedPart = await reader.finish();
+  const secret: Uint8Array | undefined = accepted.secret;
+  const stream: ReadableStream<Uint8Array> = (await m.readPart(2)).stream();
+  const remote: OpenedHead = await readMessage(drop, owner, r.id, keys, { retries: 2 });
+  void [c, part0, mode, n, info, secret, stream, remote, fc2, fh2];
+  return accepted.size;
+}
+`;
     writeFileSync(
       join(dir, "check.ts"),
-      `${imports}\n${sendOptions}\nexport const all = [${all}];\n`,
+      `${imports}\n${sendOptions}\n${large}\nexport const all = [${all}];\n`,
     );
     const compilerOptions = {
       strict: true,

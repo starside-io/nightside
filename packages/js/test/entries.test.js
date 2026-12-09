@@ -7,6 +7,7 @@ const entries = [
   "@starside-io/nightside/seal",
   "@starside-io/nightside/open",
   "@starside-io/nightside/carrier",
+  "@starside-io/nightside/upload",
   "@starside-io/nightside/armor",
 ];
 

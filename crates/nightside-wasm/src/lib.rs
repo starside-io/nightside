@@ -14,9 +14,13 @@
 //!   `read_send`. No opening or signing code is compiled in: the carrier
 //!   parts come from the featureless half of nightside-carriers. Also
 //!   `armor` and `armor_cap` ([`armor`]).
+//!   Sealing by streaming under a handle and the upload client's requests
+//!   ([`stream`], "Streaming and uploads" below).
 //! - `owner`: `sender`, plus `open`, and the owner side of the HTTP
 //!   carrier: `owner_request` (signs), `read_inbox`, `read_fetch`,
-//!   `read_ack`. Also `dearmor` and `read_nightside_file`.
+//!   `read_ack`, `read_head`, `read_chunk`, `head_id`. Also `dearmor` and
+//!   `read_nightside_file`, and opening by head and chunk under handles
+//!   ([`owner_stream`]).
 //! - `drop`: the drop's request handler, the class `DropHandler`. No
 //!   sealing, opening or signing code: only what descriptor and owner
 //!   request verification needs. Also `dearmor`, `read_nightside_file`
@@ -69,6 +73,10 @@
 //!                       neither a binary envelope nor a valid block
 //! armor-too-large       the armor text is over the armor cap, or the
 //!                       envelope over the compact cap
+//! part-size             a part fed to a streaming seal is not the size
+//!                       declared for it (sender and owner builds)
+//! handle-invalid        a streaming handle is unknown, freed, finished
+//!                       or of another kind (sender and owner builds)
 //! internal              anything else
 //! ```
 //!
@@ -173,6 +181,70 @@
 //!   `id`; empty payload, the envelope is the body.
 //! - `read_ack(status, body) -> result`: 204, empty payload.
 //!
+//! The `call` of `owner_request` also takes kind 3, `GET
+//! {addr}/messages/{id}/head` (`bytes id`), and kind 4, `GET
+//! {addr}/messages/{id}/{part}/{n}` (`bytes id, u64 part, u64 index`), H28.
+//!
+//! - `read_head(status, body, id) -> result`: 200 and an `envelope-head`
+//!   whose computed id equals `id`; empty payload, the head is the body.
+//! - `read_chunk(status, body, head, part, index) -> result`: 200 and a
+//!   body of exactly the length the header of `head` fixes for that chunk;
+//!   empty payload. `part` and `index` are numbers (safe integers).
+//! - `head_id(head) -> id`: the 32-byte envelope id of an `envelope-head`.
+//!
+//! ## Streaming and uploads
+//!
+//! A streaming object lives in the module under a `u32` handle
+//! ([`handles`]); no key crosses the boundary, and one chunk crosses per
+//! call. `free_handle(handle) -> bool` (sender and owner builds) frees any
+//! handle and wipes its object; freeing twice does nothing, and any other
+//! call on a freed, finished or unknown handle throws `handle-invalid`.
+//!
+//! Sender build:
+//!
+//! ```text
+//! stream_seal(descriptor, request, entropy) -> u32 handle, id (32 bytes),
+//!     id text (52 bytes), bytes header, u64 length, u64 chunks
+//!   request = opt text fingerprint, opt text type, opt text profile,
+//!             opt text suite, opt text from,
+//!             u32 has message (0 or 1), u64 message size,
+//!             u32 n, n x (opt text name, u64 size)        files
+//!   length  = the exact compact envelope length, known before any part
+//!             is read; chunks = the sealed chunks of parts 1 to N
+//! stream_next(handle) -> u32 0                                  all sealed
+//!                      | u32 1, u64 part, u64 index, u32 data_len, u32 last
+//! stream_chunk(handle, data) -> the bare sealed chunk (data: exactly
+//!     data_len plaintext bytes)
+//! stream_finish(handle) -> part 0 as part-chunks; frees the handle
+//! compact_envelope(header, part0, parts) -> envelope
+//!   parts = u32 n, n x (u32 k, k x bytes chunk)            parts 1 to N
+//! envelope_pieces(envelope) -> id (32 bytes), id text (52 bytes),
+//!     u32 header offset, u32 header length, bytes part 0 (part-chunks),
+//!     u32 n, n x (u32 k, k x (u32 offset, u32 length))
+//! upload_target(descriptor, opt address) -> text address, u64 C, u64 M
+//! upload_request(call) -> request (no body)
+//!   call = u32 kind (0 open, 1 chunk, 2 commit), text address,
+//!          id (32 bytes), u64 part, u64 index
+//! read_upload_state(status, body, header) -> result, payload
+//!     u64 expires, u32 n, n x (u64 part, u64 index)     chunks missing
+//! ```
+//!
+//! A chunk or commit answer is read with `read_send` (any 2xx).
+//!
+//! Owner build:
+//!
+//! ```text
+//! open_head(head, keys) -> u32 handle, id (32 bytes), id text (52 bytes),
+//!     text type, opt text from, u32 body,
+//!     u32 n, n x (text kind, opt text name, opt text media, u64 size,
+//!                 u64 chunks)
+//! open_part(head handle, part) -> u32 part handle
+//! open_chunk(part handle, sealed) -> provisional plaintext (S15); empty
+//!     for a part of kind secret
+//! finish_part(part handle) -> the whole plaintext of a secret part, else
+//!     empty; frees the part handle, accepted or not
+//! ```
+//!
 //! ## Armor
 //!
 //! spec/armor.md, through `nightside-armor`. A compact cap `cap` is a
@@ -242,9 +314,10 @@
 //!
 //! # Wiping
 //!
-//! Arguments that hold secrets (`request` and `entropy` of `seal`, `keys`,
-//! `seeds` and `entropy` of `owner_request`) are wiped before each call
-//! returns. In the WebAssembly build the global allocator zeroes every
+//! Arguments that hold secrets (`request` and `entropy` of `seal`, `keys`
+//! of `open` and `open_head`, `entropy` of `stream_seal`, `seeds` and
+//! `entropy` of `owner_request`) are wiped before each call returns. A
+//! freed handle's object wipes its keys as it drops. In the WebAssembly build the global allocator zeroes every
 //! block it frees, so plaintext and keys left in WebAssembly memory
 //! (including the copy of a result the glue has read out) do not outlive
 //! their allocation.
@@ -259,13 +332,19 @@ pub mod carrier;
 pub mod error;
 #[cfg(feature = "drop")]
 pub mod handler;
+#[cfg(feature = "sender")]
+pub mod handles;
 pub mod layout;
 #[cfg(feature = "owner")]
 pub mod owner;
 #[cfg(feature = "owner")]
 pub mod owner_carrier;
+#[cfg(feature = "owner")]
+pub mod owner_stream;
 #[cfg(feature = "sender")]
 pub mod sender;
+#[cfg(feature = "sender")]
+pub mod stream;
 
 #[cfg(all(target_arch = "wasm32", any(feature = "sender", feature = "drop")))]
 mod bindings;
@@ -278,6 +357,9 @@ mod handler_tests;
 
 #[cfg(all(test, feature = "sender"))]
 mod carrier_tests;
+
+#[cfg(all(test, feature = "sender"))]
+mod stream_tests;
 
 #[cfg(all(target_arch = "wasm32", any(feature = "sender", feature = "drop")))]
 #[allow(unsafe_code)]

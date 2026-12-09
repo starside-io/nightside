@@ -7,6 +7,8 @@
 
 export {
   ack,
+  fetchChunk,
+  fetchHead,
   fetchMessage,
   type InboxEntry,
   type InboxOptions,

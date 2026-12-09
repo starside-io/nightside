@@ -14,13 +14,13 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use nightside_carriers::http::{
-    MEDIA_TYPE, MESSAGES_PATH, check_addr, decode_error, descriptor_url as origin_descriptor_url,
-    origin,
+    COMMIT_SEGMENT, MEDIA_TYPE, MESSAGES_PATH, UPLOADS_PATH, UploadState, check_addr, decode_error,
+    descriptor_url as origin_descriptor_url, origin,
 };
-use nightside_core::{Carrier, CarrierKind, Descriptor, Envelope, EnvelopeId};
+use nightside_core::{Carrier, CarrierKind, Descriptor, Envelope, EnvelopeId, Header};
 
 use crate::error::{Code, Error};
-use crate::layout::{ABSENT, Writer};
+use crate::layout::{ABSENT, Reader, Writer};
 use crate::sender::{parse_fingerprint, verified, write_description};
 
 /// The first `u32` of a response reader's result when the status is the
@@ -218,6 +218,106 @@ pub fn read_send(status: u16, body: &[u8]) -> Result<Vec<u8>, Error> {
         w.u32(RESULT_OK);
     } else {
         write_status_error(&mut w, body)?;
+    }
+    Ok(w.finish())
+}
+
+/// The message cap `M` for a request sent through `carrier`: the smaller
+/// of the descriptor's `limits.message` and the carrier's `max`, if it has
+/// one (H23, decision 51). nightside-carriers has both caps as
+/// `send_caps`, behind its `client` feature.
+pub fn message_cap(d: &Descriptor, carrier: &Carrier) -> u64 {
+    let message = d.limits.message;
+    carrier.max.map_or(message, |m| m.min(message))
+}
+
+/// The `upload_target` export: verifies the descriptor, picks the address
+/// as `send_request` does ([`choose_address`]) and returns `text address,
+/// u64 C, u64 M`, the compact cap and the message cap through it (H23).
+pub fn upload_target(descriptor: &[u8], address: Option<&str>) -> Result<Vec<u8>, Error> {
+    let d = verified(descriptor)?;
+    let (addr, carrier) = choose_address(&d, address)?;
+    let mut w = Writer::with_capacity(addr.len() + 24);
+    w.text(addr)?;
+    w.u64(compact_cap(&d, carrier));
+    w.u64(message_cap(&d, carrier));
+    Ok(w.finish())
+}
+
+/// `call` kind of `POST {addr}/uploads` (H24).
+pub const UPLOAD_OPEN: u32 = 0;
+/// `call` kind of `PUT {addr}/uploads/{id}/{part}/{n}` (H25).
+pub const UPLOAD_CHUNK: u32 = 1;
+/// `call` kind of `POST {addr}/uploads/{id}/commit` (H26).
+pub const UPLOAD_COMMIT: u32 = 2;
+
+/// The `upload_request` export: one request of an upload, without its
+/// body, which the wrapper holds (the header, a bare chunk, or part 0).
+/// `call = u32 kind, text address (from upload_target), id (32 bytes),
+/// u64 part, u64 index` (part and index for a chunk only; 0 otherwise).
+pub fn upload_request(call: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut r = Reader::new(call);
+    let kind = r.u32()?;
+    let addr = r.text()?;
+    let id = EnvelopeId(<[u8; 32]>::try_from(r.raw(32)?).map_err(|_| Error::Layout)?);
+    let part = r.u64()?;
+    let index = r.u64()?;
+    r.finish()?;
+    let mut url = String::with_capacity(addr.len() + 96);
+    url.push_str(addr);
+    url.push_str(UPLOADS_PATH);
+    let content_type = match kind {
+        UPLOAD_OPEN => MEDIA_TYPE,
+        UPLOAD_CHUNK | UPLOAD_COMMIT => {
+            url.push('/');
+            url.push_str(&id.to_base32());
+            url.push('/');
+            if kind == UPLOAD_CHUNK {
+                if part == 0 {
+                    return Err(Error::Layout);
+                }
+                url.push_str(&format!("{part}/{index}"));
+                "application/octet-stream"
+            } else {
+                url.push_str(COMMIT_SEGMENT);
+                MEDIA_TYPE
+            }
+        }
+        _ => return Err(Error::Layout),
+    };
+    let method = if kind == UPLOAD_CHUNK { "PUT" } else { "POST" };
+    let mut w = Writer::with_capacity(url.len() + 64);
+    let headers = [("Content-Type".to_string(), content_type.to_string())];
+    write_request(&mut w, method, &url, &headers)?;
+    Ok(w.finish())
+}
+
+/// The `read_upload_state` export: reads the response to an open (H24)
+/// for the header that was sent. Success is 200 and an `upload-state`
+/// whose bitmaps fit the header; the payload is `u64 expires, u32 n, n x
+/// (u64 part, u64 index)`, the chunks the drop does not hold yet.
+pub fn read_upload_state(status: u16, body: &[u8], header: &[u8]) -> Result<Vec<u8>, Error> {
+    let header = Header::decode(header).map_err(Error::core(Code::EnvelopeInvalid))?;
+    let mut w = Writer::with_capacity(64);
+    if status != 200 {
+        write_status_error(&mut w, body)?;
+        return Ok(w.finish());
+    }
+    let state = UploadState::decode(body)
+        .and_then(|s| s.check(&header.sizes).map(|()| s))
+        .map_err(|e| {
+            Error::Rule(
+                Code::ResponseInvalid,
+                format!("upload state: response body: {e}"),
+            )
+        })?;
+    let missing: Vec<(u64, u64)> = state.missing(&header.sizes).collect();
+    w.u32(RESULT_OK);
+    w.u64(state.expires);
+    w.len(missing.len())?;
+    for (part, index) in missing {
+        w.u64(part);
+        w.u64(index);
     }
     Ok(w.finish())
 }
