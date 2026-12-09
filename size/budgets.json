@@ -1,20 +1,20 @@
 {
   "version": 1,
   "budgets": [
-    { "id": "@nightside/js", "kind": "js", "gzipBytes": null },
-    { "id": "@nightside/js/seal", "kind": "js", "gzipBytes": null },
-    { "id": "@nightside/js/open", "kind": "js", "gzipBytes": null },
-    { "id": "@nightside/js/carrier", "kind": "js", "gzipBytes": null },
+    { "id": "@nightside/js", "kind": "js", "gzipBytes": 20480 },
+    { "id": "@nightside/js/seal", "kind": "js", "gzipBytes": 13312 },
+    { "id": "@nightside/js/open", "kind": "js", "gzipBytes": 13312 },
+    { "id": "@nightside/js/carrier", "kind": "js", "gzipBytes": 18432 },
     { "id": "@nightside/js/discovery", "kind": "js", "gzipBytes": null },
     { "id": "@nightside/js/armor", "kind": "js", "gzipBytes": null },
-    { "id": "@nightside/carrier-http", "kind": "js", "gzipBytes": null },
-    { "id": "@nightside/drop", "kind": "js", "gzipBytes": null },
-    { "id": "@nightside/drop/file-store", "kind": "js", "gzipBytes": null },
-    { "id": "@nightside/form", "kind": "js", "gzipBytes": null },
-    { "id": "@nightside/form/nightside-form", "kind": "js", "gzipBytes": null },
-    { "id": "nightside-wasm/sender", "kind": "wasm", "gzipBytes": null },
-    { "id": "nightside-wasm/owner", "kind": "wasm", "gzipBytes": null },
-    { "id": "nightside-wasm/drop", "kind": "wasm", "gzipBytes": null },
-    { "id": "nightside-wasm/form", "kind": "wasm", "gzipBytes": null }
+    { "id": "@nightside/carrier-http", "kind": "js", "gzipBytes": 18432 },
+    { "id": "@nightside/drop", "kind": "js", "gzipBytes": 12288 },
+    { "id": "@nightside/drop/file-store", "kind": "js", "gzipBytes": 6144 },
+    { "id": "@nightside/form", "kind": "js", "gzipBytes": 22528 },
+    { "id": "@nightside/form/nightside-form", "kind": "js", "gzipBytes": 11264 },
+    { "id": "nightside-wasm/sender", "kind": "wasm", "gzipBytes": 203776 },
+    { "id": "nightside-wasm/owner", "kind": "wasm", "gzipBytes": 275456 },
+    { "id": "nightside-wasm/drop", "kind": "wasm", "gzipBytes": 115712 },
+    { "id": "nightside-wasm/form", "kind": "wasm", "gzipBytes": 203776 }
   ]
 }

@@ -14,9 +14,31 @@ What is measured:
 - A WebAssembly build: its module after `wasm-opt -Oz`, in `packages/js/dist/wasm/<build>/` (sender, owner), `packages/drop/dist/wasm/drop/` or `packages/form/dist/` (form).
 - A JavaScript entry point: its file in its package's `dist/` plus every module it imports, statically or dynamically, other `@nightside` packages and the generated wasm-bindgen glue included (not the `.wasm`, not `node:` built-ins). `gzip` is the sum of each file gzipped at level 9 on its own.
 
-All values are `null` for now. Final budgets are set at 0.1.
+How a budget is checked: `measure.mjs` compares each entry's gzip size with its `gzipBytes`. When one or more entries are over, it prints each of them (`size: over budget:` then the id, the measured gzip size and the budget) and exits with code 1. A budget of `null` means not budgeted: the entry is measured and printed, never checked. `@nightside/js/discovery` and `@nightside/js/armor` are empty stubs for now and stay `null`.
 
-First measurement on record: the sealing code is about 15 KB gzipped.
+How a budget is set: the measured gzip size, rounded up to the next 1,024 bytes, plus 2,048 bytes of margin. Set on 2026-12-09 from the measurement below.
+
+Measured on 2026-12-09, after the size work of phase 8 (wasm-opt `-Oz --converge`, producers and target_features sections dropped, source paths remapped), with the budget set from it (bytes; the one-file form script is minified, the other JavaScript is not):
+
+| id | raw | gzip | budget |
+|---|---:|---:|---:|
+| `@nightside/js` | 65693 | 17907 | 20480 |
+| `@nightside/js/seal` | 35005 | 10989 | 13312 |
+| `@nightside/js/open` | 41100 | 10820 | 13312 |
+| `@nightside/js/carrier` | 60504 | 15771 | 18432 |
+| `@nightside/js/discovery` | 94 | 114 | `null` |
+| `@nightside/js/armor` | 90 | 110 | `null` |
+| `@nightside/carrier-http` | 60995 | 16079 | 18432 |
+| `@nightside/drop` | 31312 | 9275 | 12288 |
+| `@nightside/drop/file-store` | 12461 | 3735 | 6144 |
+| `@nightside/form` | 62236 | 20249 | 22528 |
+| `@nightside/form/nightside-form` | 24199 | 8477 | 11264 |
+| `nightside-wasm/sender` | 678446 | 201375 | 203776 |
+| `nightside-wasm/owner` | 944257 | 273177 | 275456 |
+| `nightside-wasm/drop` | 359779 | 113027 | 115712 |
+| `nightside-wasm/form` | 678446 | 201375 | 203776 |
+
+Most of each WebAssembly build is post-quantum code: ML-DSA-87 verification (descriptor signatures), ML-KEM encapsulation and SHA-3. The HPKE provider (hpke-rs-libcrux) also links P-256, AES-GCM and ML-KEM-512, which the launch suites never use: it selects algorithms at run time and its dependencies enable them unconditionally, so no Cargo feature removes them.
 
 Measured on 2026-12-07, after the HTTP carrier (`send`, `inbox`, `fetchMessage`, `ack`) and the drop build, not a budget (bytes; the JavaScript is not minified):
 

@@ -17,8 +17,9 @@
 //   wasm-opt      the binaryen root devDependency (pnpm install)
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -37,14 +38,42 @@ const FEATURES = [
   "--enable-reference-types",
   "--enable-sign-ext",
 ];
+// wasm-opt passes after -Oz: --converge repeats -Oz until the module stops
+// shrinking. The producers and target_features custom sections are not
+// read by any engine, so they are dropped.
+const OPT = ["-Oz", "--converge", "--strip-producers", "--strip-target-features"];
+
+// Panic messages embed the source path of the code that panics. These
+// stable rustc flags rewrite the machine-specific prefixes (this checkout
+// and the cargo registry) to relative paths, so the module does not carry
+// local directory names and does not change with them. They change no
+// code. The toolchain's own std paths are already /rustc/<commit>/...
+const cargoHome = process.env.CARGO_HOME ?? join(homedir(), ".cargo");
+const remaps = [[root, ""]];
+for (const sub of ["registry/src", "git/checkouts"]) {
+  const dir = join(cargoHome, sub);
+  if (existsSync(dir)) {
+    for (const entry of readdirSync(dir).sort()) {
+      remaps.push([join(dir, entry), ""]);
+    }
+  }
+}
+// Longest prefix first, each with a trailing separator so the rewritten
+// path is relative. CARGO_ENCODED_RUSTFLAGS keeps paths with spaces whole.
+const rustflags = remaps
+  .map(([from, to]) => [`${resolve(from)}${sep}`, to])
+  .sort((a, b) => b[0].length - a[0].length)
+  .map(([from, to]) => `--remap-path-prefix=${from}=${to}`);
+const cargoEnv = { ...process.env, CARGO_ENCODED_RUSTFLAGS: rustflags.join("\x1f") };
+delete cargoEnv.RUSTFLAGS;
 
 function fail(message) {
   console.error(`build-wasm: ${message}`);
   process.exit(1);
 }
 
-function run(command, args, what) {
-  const result = spawnSync(command, args, { cwd: root, stdio: "inherit" });
+function run(command, args, what, env = process.env) {
+  const result = spawnSync(command, args, { cwd: root, stdio: "inherit", env });
   if (result.error) {
     fail(`cannot run ${what}: ${result.error.message}`);
   }
@@ -133,6 +162,7 @@ for (const build of BUILDS) {
       build,
     ],
     `cargo build (${build})`,
+    cargoEnv,
   );
   const out = join(outDir, build);
   rmSync(out, { recursive: true, force: true });
@@ -144,9 +174,9 @@ for (const build of BUILDS) {
   );
   const wasm = join(out, `${NAME}_bg.wasm`);
   const before = statSync(wasm).size;
-  run(process.execPath, [wasmOpt, "-Oz", ...FEATURES, wasm, "-o", wasm], `wasm-opt (${build})`);
+  run(process.execPath, [wasmOpt, ...OPT, ...FEATURES, wasm, "-o", wasm], `wasm-opt (${build})`);
   const after = statSync(wasm).size;
   console.log(
-    `build-wasm: ${relative(root, wasm)}: ${before} bytes after wasm-bindgen, ${after} after wasm-opt -Oz`,
+    `build-wasm: ${relative(root, wasm)}: ${before} bytes after wasm-bindgen, ${after} after wasm-opt ${OPT.join(" ")}`,
   );
 }

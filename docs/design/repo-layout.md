@@ -45,7 +45,7 @@ Every package is split by job, and every job is opt-in. A contact form that only
 | **Carriers** | Their own packages: `@nightside/carrier-http`, `-dns`, `-relay`. HTTP is the default inside `send`; the others are installed only by apps that need them. |
 | **Rust features** | `nightside-core` builds with `default-features = false` to the bare envelope. Features add `seal`, `open`, `archive-suites` and `std`. Tor (Arti), the HTTP server and DNS live in other crates, so a library user never compiles them by accident. |
 | **Suites** | Both launch suites are built in. Reserved suites like FrodoKEM become features and separate lazy WASM modules, fetched only when a descriptor asks for them. |
-| **Size budgets** | Each entry point and WASM build has a gzip budget checked on every pull request. Going over fails CI and needs a written reason. A first measurement: the sealing code is about 15 KB gzipped. Final budgets are set at 0.1. |
+| **Size budgets** | Each entry point and WASM build has a gzip budget checked on every pull request. Going over fails CI and needs a written reason. The sender WebAssembly module is about 201 KB gzipped (201,375 bytes), most of it post-quantum signature verification and key encapsulation. The budgets live in `size/budgets.json`. |
 | **Dependency review** | `cargo deny` and a lockfile diff on every change. A new dependency in the core needs two approvals. |
 
 ### Simple to use
