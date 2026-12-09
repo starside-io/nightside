@@ -8,20 +8,25 @@
 //!
 //! With no feature, the crate is the wire format only: the deterministic
 //! CBOR codec, the id registries, the wire objects, Padme
-//! ([`padme()`]), the chunk layout arithmetic ([`chunk`]), base64url
+//! ([`padme()`]), the chunk layout arithmetic ([`chunk`]), the envelope
+//! head and the compact envelope length ([`envelope_head`]), base64url
 //! ([`base64url`]) and the owner request objects of
 //! spec/carriers/http.md H7 ([`owner_request`]), without signing or
 //! verifying. It has no dependency.
 //!
 //! - `seal`: whole-message sealing (`sealing::seal`, spec/sealing.md
-//!   S7) and the primitives it uses: the envelope id, part keys, sealing
+//!   S7), sealing by streaming, part by part and chunk by chunk
+//!   (`sealer::Sealer`, S7 "Streaming", spec/carriers/http.md H30), and
+//!   the primitives they use: the envelope id, part keys, sealing
 //!   one chunk, and wrapping a content key for one recipient (HPKE). Also
 //!   verifying the owner signatures on a descriptor and its owner
 //!   fingerprint, since a sender checks a descriptor before sealing to it,
 //!   and verifying an owner request (spec/carriers/http.md, H7), which an
 //!   HTTP drop needs and which uses the same verification code.
 //! - `open`: whole-message opening in two stages (`opening::open` and
-//!   `opening::Opened::open_part`, S8), recipient key pairs, and the
+//!   `opening::Opened::open_part`, S8), opening from the envelope head and
+//!   then chunk by chunk (`opener::open_head`, `opener::PartOpener`, S8,
+//!   S15, H28, H30), recipient key pairs, and the
 //!   primitives it uses: the envelope id, part keys, opening one chunk,
 //!   and unwrapping a content key. Also owner key generation, signing a
 //!   descriptor, and everything `seal` offers for descriptors.
@@ -103,6 +108,7 @@ pub mod cbor;
 pub mod chunk;
 pub mod descriptor;
 pub mod envelope;
+pub mod envelope_head;
 #[cfg(any(feature = "seal", feature = "open"))]
 pub mod envelope_id;
 pub mod error;
@@ -111,6 +117,8 @@ pub mod fingerprint;
 pub mod header;
 pub mod ids;
 pub mod manifest;
+#[cfg(feature = "open")]
+pub mod opener;
 #[cfg(feature = "open")]
 pub mod opening;
 #[cfg(feature = "open")]
@@ -122,12 +130,16 @@ pub mod part_key;
 #[cfg(feature = "open")]
 pub mod recipient_key;
 #[cfg(feature = "seal")]
+pub mod sealer;
+#[cfg(feature = "seal")]
 pub mod sealing;
 #[cfg(any(feature = "seal", feature = "open"))]
 pub mod secret;
 #[cfg(any(feature = "seal", feature = "open"))]
 pub mod signature;
 pub mod types;
+#[cfg(any(feature = "seal", feature = "open"))]
+mod utf8;
 #[cfg(any(feature = "seal", feature = "open"))]
 pub mod wrap;
 
@@ -147,6 +159,7 @@ pub use descriptor::{
     ProfileRules, Profiles, Recipient, UnsignedDescriptor,
 };
 pub use envelope::{Chunk, Envelope, PartChunks};
+pub use envelope_head::{EnvelopeHead, compact_envelope_len};
 #[cfg(any(feature = "seal", feature = "open"))]
 pub use envelope_id::{ENVELOPE_ID_LEN, ENVELOPE_ID_TEXT_LEN, EnvelopeId};
 pub use error::Error;
@@ -158,6 +171,8 @@ pub use ids::{
     WIRE_VERSION,
 };
 pub use manifest::{Manifest, PartEntry, PartNo};
+#[cfg(feature = "open")]
+pub use opener::{AcceptedPart, OpenedHead, PartOpener, Provisional, open_head};
 #[cfg(feature = "open")]
 pub use opening::{Opened, RecipientKey, open};
 #[cfg(feature = "open")]
@@ -175,6 +190,8 @@ pub use padme::padme;
 pub use part_key::{PART_INFO, PartKey, Prk};
 #[cfg(feature = "open")]
 pub use recipient_key::{KeyPair, PrivateKey, generate_key_pair};
+#[cfg(feature = "seal")]
+pub use sealer::{ChunkSlot, PartSpec, SealedChunk, Sealer, StreamMessage};
 #[cfg(feature = "seal")]
 pub use sealing::{Message, MessagePart, RecipientPublicKey, Sealed, seal};
 #[cfg(any(feature = "seal", feature = "open"))]

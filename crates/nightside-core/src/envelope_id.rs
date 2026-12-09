@@ -64,6 +64,39 @@ impl EnvelopeId {
     }
 }
 
+/// SHA-256 (FIPS 180-4) computed incrementally over data given in pieces,
+/// for the streaming sealer and opener: the part hash of spec/sealing.md
+/// S6 without holding the part. The same library hasher as [`sha256`].
+pub(crate) struct Sha256Stream(libcrux_sha2::Sha256Hasher);
+
+impl Sha256Stream {
+    /// A hasher over no data yet.
+    pub(crate) fn new() -> Self {
+        Self(libcrux_sha2::Sha256Hasher::new())
+    }
+
+    /// Feeds `data`, in pieces of at most [`crate::CHUNK`] bytes.
+    pub(crate) fn update(&mut self, data: &[u8]) -> Result<(), Error> {
+        for piece in data.chunks(crate::chunk::CHUNK) {
+            self.0.update(piece).map_err(|_| Error::CryptoLibrary)?;
+        }
+        Ok(())
+    }
+
+    /// The digest of everything fed.
+    pub(crate) fn finish(self) -> [u8; 32] {
+        let mut digest = [0u8; 32];
+        self.0.finish(&mut digest);
+        digest
+    }
+}
+
+impl core::fmt::Debug for Sha256Stream {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Sha256Stream(..)")
+    }
+}
+
 /// SHA-256 (FIPS 180-4) of `data` of any length, fed to the incremental
 /// hasher in pieces of at most [`crate::CHUNK`] bytes (one call of the
 /// library takes at most `u32::MAX` bytes).
@@ -81,6 +114,19 @@ pub(crate) fn sha256(data: &[u8]) -> Result<[u8; 32], Error> {
 mod tests {
     use super::*;
     use crate::types::test_util::hex;
+
+    /// Fed in any pieces, the stream gives the one-shot digest.
+    #[test]
+    fn stream_equals_one_shot() {
+        let data: alloc::vec::Vec<u8> = (0..3_000u32).map(|i| (i % 251) as u8).collect();
+        for cut in [0, 1, 63, 64, 65, 1_000, 2_999, 3_000] {
+            let mut s = Sha256Stream::new();
+            s.update(&data[..cut]).unwrap();
+            s.update(&[]).unwrap();
+            s.update(&data[cut..]).unwrap();
+            assert_eq!(s.finish(), sha256(&data).unwrap(), "cut {cut}");
+        }
+    }
 
     /// FIPS 180-4 / NIST CSRC example "SHA256.pdf", one-block message
     /// "abc", and the two-block message

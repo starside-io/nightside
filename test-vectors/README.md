@@ -48,7 +48,8 @@ The encoding vectors cover encoding only. Every key, signature, encapsulated key
 ```
 v1/sealed/
   index.json            every sealed vector: name, file, suite, and a description (valid)
-                        or a base and reason (invalid). Sorted by name.
+                        or a base and reason (invalid). Sorted by name. Also, under
+                        `streamed`, the vectors defined by rule (below), in full.
   NAME.cbor             a compact envelope (spec/schema.md, "Compact envelope")
   NAME.json             what is needed to open it and to check every step
   invalid/NAME.cbor     an envelope that must fail to open with the keys given
@@ -68,6 +69,16 @@ v1/sealed/
 Every row of the S8 reject table has at least one invalid vector, except:
 
 - "The final chunk of a part is empty and the part has more than one chunk": the smallest such envelope needs a full 1,048,592-byte chunk before the empty one, which would take `sealed/` past its size budget of about 1.5 MiB. The row is tested in nightside-core (`row_16_empty_final_chunk_after_full` in `tests/seal_open.rs`, and a unit test in `src/opening.rs`).
+
+### Vectors defined by rule
+
+A part of three or more chunks needs a padded size above 2 MiB: the smallest, 2,097,153 bytes, pads to 2,162,688 (spec/sealing.md S6) and seals to 1,048,592 + 1,048,592 + 65,552 bytes, an envelope of 2,164,071 bytes. That is more than the size budget of `sealed/` (about 1.5 MiB), so such a vector is defined by rule instead of stored. Each entry of `streamed` in `index.json` holds what `NAME.json` holds for a stored vector (recipients and private keys, `seed`, `cek`, `envelope_id`, `prk`, `part_keys`, `header`, `manifest`, and `parts` with the `plaintext_rule`), and in place of the envelope:
+
+- `part0`: the chunks of part 0, in full.
+- for each part, `chunks`: the `index`, `length` and `sha256` of every sealed chunk.
+- `envelope`: the `length` and `sha256` of the compact envelope.
+
+To check one, compute the plaintext from the rule, seal it with the content key: the part keys from `cek` and `envelope_id`, every chunk as spec/sealing.md S5 says, and compare each chunk's SHA-256; or build the envelope `[header, part0, part 1 chunks]` and open it as a valid vector. `xwing-three-chunk-part` is the one such vector: one `file` part, sealed by streaming (`Sealer` in nightside-core, spec/sealing.md S7 "Streaming") and checked against whole-message sealing, which gives the same bytes.
 
 ### What an implementation must do
 
@@ -89,7 +100,7 @@ cargo run -p nightside-core --example sealed-vectors --features seal,open,hazmat
 
 The `hazmat` feature is needed because the JSON carries the content key, the PRK and the part keys.
 
-The inputs, keys and seeds are defined in `crates/nightside-core/tests/support/sealed.rs`. Running the example twice writes identical files, and `cargo test -p nightside-core --all-features` regenerates every file in memory and compares it byte for byte with the one on disk.
+The inputs, keys and seeds are defined in `crates/nightside-core/tests/support/sealed.rs`. Running the example twice writes identical files, and `cargo test -p nightside-core --all-features` regenerates every file in memory and compares it byte for byte with the one on disk, the `streamed` entries of `index.json` included.
 
 ## Signed vectors
 

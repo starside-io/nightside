@@ -87,7 +87,26 @@ pub fn open<'a>(envelope: &'a [u8], keys: &[RecipientKey<'_>]) -> Result<Opened<
     if envelope.parts().len() != header.sizes.len().saturating_add(1) {
         return Err(Error::PartCount);
     }
+    let part0 = envelope.parts().first().ok_or(Error::PartCount)?;
+    let (envelope_id, manifest, prk) =
+        open_head_steps(header, envelope.header_bytes(), part0, keys)?;
+    Ok(Opened {
+        envelope,
+        envelope_id,
+        manifest,
+        prk,
+    })
+}
 
+/// S8 steps 1 to 5 on a decoded header, its exact bytes and the chunks of
+/// part 0, shared by [`open`] and [`crate::open_head`]: the content key,
+/// the envelope id, the PRK, and the manifest checked against the header.
+pub(crate) fn open_head_steps(
+    header: &Header,
+    header_bytes: &[u8],
+    part0: &[Chunk<'_>],
+    keys: &[RecipientKey<'_>],
+) -> Result<(EnvelopeId, Manifest, Prk), Error> {
     // Step 1: the owner's keys for the header's suite, and the wraps that
     // match one of them, in header order.
     let held: Vec<&RecipientKey<'_>> = keys
@@ -115,12 +134,11 @@ pub fn open<'a>(envelope: &'a [u8], keys: &[RecipientKey<'_>]) -> Result<Opened<
 
     // Steps 3 and 4: the envelope id from the exact header bytes, and the
     // part keys.
-    let envelope_id = EnvelopeId::from_header_bytes(envelope.header_bytes())?;
+    let envelope_id = EnvelopeId::from_header_bytes(header_bytes)?;
     let prk = Prk::derive(&cek, &envelope_id)?;
     drop(cek);
 
     // Step 5: part 0, then the manifest against the header.
-    let part0 = envelope.parts().first().ok_or(Error::PartCount)?;
     let plaintext = open_part0(&prk.part_key(0)?, part0)?;
     let manifest = Manifest::decode(&plaintext)?;
     drop(plaintext);
@@ -128,13 +146,7 @@ pub fn open<'a>(envelope: &'a [u8], keys: &[RecipientKey<'_>]) -> Result<Opened<
         wipe_manifest(manifest);
         return Err(e);
     }
-
-    Ok(Opened {
-        envelope,
-        envelope_id,
-        manifest,
-        prk,
-    })
+    Ok((envelope_id, manifest, prk))
 }
 
 /// Opens part 0: `k` is the number of chunks delivered; chunks 0 to `k-2`

@@ -143,6 +143,11 @@ pub enum Error {
     /// A descriptor's `profiles` sets `archive` on a profile other than
     /// `tip` (spec/schema.md, "Archive only on tip").
     ArchiveNotAllowed,
+    /// A part streamed to a `Sealer` (feature `seal`) is not exactly the size
+    /// declared for it (spec/carriers/http.md, H30): a slice longer or
+    /// shorter than the next chunk's share of the part, a chunk after the
+    /// last one, or `finish` before every part is complete.
+    PartSize,
 }
 
 impl fmt::Display for Error {
@@ -194,6 +199,7 @@ impl fmt::Display for Error {
             Self::RequestAuth => "owner request authentication failed",
             Self::InvalidBase64 => "invalid base64url text",
             Self::ArchiveNotAllowed => "archive set on a profile other than tip",
+            Self::PartSize => "part is not the size declared for it",
         })
     }
 }

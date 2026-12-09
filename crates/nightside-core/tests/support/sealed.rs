@@ -29,9 +29,9 @@ use nightside_core::chunk::{CHUNK, chunk_count, chunk_plaintext_len};
 use nightside_core::chunk::{TAG, chunk_nonce};
 use nightside_core::{
     ContentKey, Entropy, Envelope, Error, Gate, GateKind, Header, HpkePublic, KeyPair, Kid,
-    Manifest, Message, MessagePart, Opened, PartKind, PartNo, ProfileId, RecipientKey,
-    RecipientPublicKey, Sealed, SealingMode, SuiteId, generate_key_pair, open, seal,
-    unwrap_content_key,
+    Manifest, Message, MessagePart, Opened, PartKind, PartNo, PartSpec, ProfileId, RecipientKey,
+    RecipientPublicKey, Sealed, Sealer, SealingMode, StreamMessage, SuiteId, generate_key_pair,
+    open, seal, unwrap_content_key,
 };
 #[cfg(feature = "hazmat")]
 use nightside_core::{EnvelopeId, Prk};
@@ -285,6 +285,29 @@ pub fn valid_def(name: &str) -> ValidDef {
         .unwrap_or_else(|| panic!("no valid vector {name}"))
 }
 
+/// The vectors defined by rule in index.json, under `streamed`: too large
+/// to store (sealed/ keeps to about 1.5 MiB), so their envelope is not a
+/// file. Each is sealed by streaming (`Sealer`), and the in-memory `seal`
+/// must give the same bytes.
+pub fn streamed_defs() -> Vec<ValidDef> {
+    vec![ValidDef {
+        profile: ProfileId::File,
+        msg_type: "file/v1",
+        body: None,
+        parts: vec![PartDef {
+            kind: PartKind::File,
+            name: Some("three-chunks.bin"),
+            media: Some("application/octet-stream"),
+            plain: Plain::Rule(2 * CHUNK + 1),
+        }],
+        ..base(
+            "xwing-three-chunk-part",
+            "xwing, one part of 2,097,153 bytes (padded to 2,162,688: three chunks of 1,048,592, 1,048,592 and 65,552 sealed bytes), sealed by streaming. Defined by rule: the envelope is not stored; its header, part 0, every chunk's SHA-256 and the envelope's length and SHA-256 are given here.",
+            SuiteId::XWing,
+        )
+    }]
+}
+
 // ---- building ----
 
 pub struct Recipient {
@@ -420,6 +443,78 @@ pub fn build(def: &ValidDef) -> Built {
         seed,
         sealed,
         reply_key,
+    }
+}
+
+/// A vector of `streamed_defs`, sealed both ways.
+pub struct StreamedBuilt {
+    /// The in-memory seal of the same inputs, entropy included.
+    pub built: Built,
+    /// The header bytes the sealer gave.
+    pub header: Vec<u8>,
+    /// Every sealed part, part 0 first, from the sealer.
+    pub parts: Vec<Vec<Vec<u8>>>,
+}
+
+/// Seals `def` with `Sealer`, feeding each part one chunk's share at a
+/// time, and checks the result against `build(def)` byte for byte.
+pub fn build_streamed(def: &ValidDef) -> StreamedBuilt {
+    let built = build(def);
+    let specs: Vec<PartSpec> = def
+        .parts
+        .iter()
+        .zip(&built.plaintexts)
+        .map(|(p, pt)| PartSpec {
+            kind: p.kind,
+            name: p.name.map(String::from),
+            media: p.media.map(String::from),
+            size: pt.len() as u64,
+        })
+        .collect();
+    let message = StreamMessage {
+        suite: def.suite,
+        profile: def.profile,
+        receipt: def.receipt.map(<[u8]>::to_vec),
+        gate: def.gate.map(|(kind, data)| Gate {
+            kind,
+            data: data.to_vec(),
+        }),
+        sealed: def.sealed,
+        msg_type: def.msg_type.into(),
+        from: def.from.map(String::from),
+        body: def.body.and_then(PartNo::new),
+        reply: built.reply_key.clone(),
+        parts: &specs,
+    };
+    let recipients: Vec<RecipientPublicKey<'_>> = built
+        .keys
+        .iter()
+        .map(|r| RecipientPublicKey {
+            kid: r.kid.clone(),
+            public_key: &r.pair.public_key,
+        })
+        .collect();
+    let mut sealer = Sealer::new(&message, &recipients, Entropy::new(built.seed)).unwrap();
+    let header = sealer.header_bytes().to_vec();
+    let mut parts: Vec<Vec<Vec<u8>>> = vec![Vec::new(); def.parts.len()];
+    let mut offsets = vec![0usize; def.parts.len()];
+    while let Some(slot) = sealer.next_chunk() {
+        let n = slot.part.get() as usize - 1;
+        let data = &built.plaintexts[n][offsets[n]..offsets[n] + slot.data_len];
+        offsets[n] += slot.data_len;
+        parts[n].push(sealer.seal_chunk(data).unwrap().chunk);
+    }
+    parts.insert(0, sealer.finish().unwrap());
+    drop(recipients);
+    assert!(
+        join(Header::decode(&header).unwrap(), &parts) == built.sealed.envelope,
+        "streamed and in-memory sealing differ for {}",
+        def.name
+    );
+    StreamedBuilt {
+        built,
+        header,
+        parts,
     }
 }
 
@@ -1053,13 +1148,142 @@ pub fn invalid_json(d: &InvalidDef, base: &Built) -> String {
     out
 }
 
-/// index.json.
+#[cfg(feature = "hazmat")]
+/// The index.json entry of a vector defined by rule: what NAME.json holds
+/// for a stored vector, with part 0 in full and, in place of the
+/// envelope, the length and SHA-256 of every chunk and of the envelope.
+pub fn streamed_json(s: &StreamedBuilt) -> String {
+    let b = &s.built;
+    let cek = b.cek();
+    let prk = Prk::derive(&cek, &b.sealed.envelope_id).unwrap();
+    let manifest = b.manifest();
+    let header = Header::decode(&s.header).unwrap();
+    let q = |v: &[u8]| format!("\"{}\"", hex(v));
+    let list = |items: Vec<String>, indent: &str| {
+        let mut out = String::from("[\n");
+        let n = items.len();
+        for (i, item) in items.into_iter().enumerate() {
+            writeln!(out, "{indent}  {item}{}", if i + 1 < n { "," } else { "" }).unwrap();
+        }
+        out.push_str(indent);
+        out.push(']');
+        out
+    };
+    let mut f: Vec<(&str, String)> = vec![
+        ("name", json_str(b.def.name)),
+        ("description", json_str(b.def.description)),
+        ("suite", json_str(b.def.suite.name())),
+        ("profile", json_str(b.def.profile.name())),
+        (
+            "recipients",
+            list(
+                b.keys
+                    .iter()
+                    .map(|r| {
+                        format!(
+                            "{{\"kid\": {}, \"public_key\": {}, \"private_key\": {}}}",
+                            q(r.kid.as_bytes()),
+                            q(&r.pair.public_key),
+                            q(r.pair.private_key.as_bytes())
+                        )
+                    })
+                    .collect(),
+                "      ",
+            ),
+        ),
+        ("private_key_note", json_str(PRIVATE_KEY_NOTE)),
+        ("seed", q(&b.seed)),
+        ("seed_note", json_str(SEED_NOTE)),
+        ("cek", q(cek.as_bytes())),
+        ("envelope_id", q(&b.sealed.envelope_id.0)),
+        ("prk", q(prk.as_bytes())),
+        (
+            "part_keys",
+            list(
+                (0..s.parts.len())
+                    .map(|n| q(prk.part_key(n as u64).unwrap().as_bytes()))
+                    .collect(),
+                "      ",
+            ),
+        ),
+        ("header", q(&s.header)),
+        ("manifest", q(&manifest.encode().unwrap())),
+        (
+            "part0",
+            list(s.parts[0].iter().map(|c| q(c)).collect(), "      "),
+        ),
+    ];
+    let parts = b
+        .plaintexts
+        .iter()
+        .zip(&header.sizes)
+        .zip(&s.parts[1..])
+        .enumerate()
+        .map(|(i, ((pt, padded), chunks))| {
+            assert_eq!(*pt, rule_bytes(pt.len()));
+            let chunks = chunks
+                .iter()
+                .enumerate()
+                .map(|(index, c)| {
+                    format!(
+                        "{{\"index\": {index}, \"length\": {}, \"sha256\": {}}}",
+                        c.len(),
+                        q(&sha256(c))
+                    )
+                })
+                .collect();
+            format!(
+                "{{\"part\": {}, \"size\": {}, \"padded\": {}, \"sha256\": {}, \"plaintext_rule\": {}, \"chunks\": {}}}",
+                i + 1,
+                pt.len(),
+                padded,
+                q(&sha256(pt)),
+                json_str(RULE),
+                list(chunks, "        ")
+            )
+        })
+        .collect();
+    f.push(("parts", list(parts, "      ")));
+    f.push((
+        "envelope",
+        format!(
+            "{{\"length\": {}, \"sha256\": {}}}",
+            b.sealed.envelope.len(),
+            q(&sha256(&b.sealed.envelope))
+        ),
+    ));
+    let mut out = String::from("    {\n");
+    let n = f.len();
+    for (i, (key, value)) in f.into_iter().enumerate() {
+        writeln!(
+            out,
+            "      \"{key}\": {value}{}",
+            if i + 1 < n { "," } else { "" }
+        )
+        .unwrap();
+    }
+    out.push_str("    }");
+    out
+}
+
+/// index.json. `streamed` holds the rendered entries of the vectors
+/// defined by rule ([`streamed_json`]); they come first, before `valid`.
 pub fn index_json(
+    streamed: &[String],
     valid: &[ValidDef],
     invalid: &[InvalidDef],
     suite_of: impl Fn(&str) -> SuiteId,
 ) -> String {
-    let mut out = String::from("{\n  \"valid\": [\n");
+    let mut out = String::from("{\n");
+    if !streamed.is_empty() {
+        out.push_str("  \"streamed\": [\n");
+        for (i, entry) in streamed.iter().enumerate() {
+            out.push_str(entry);
+            out.push_str(if i + 1 < streamed.len() { ",\n" } else { "\n" });
+        }
+        out.push_str("  ],\n");
+    }
+    out.push_str("  \"valid\": [\n");
     for (i, d) in valid.iter().enumerate() {
         writeln!(
             out,
@@ -1114,9 +1338,13 @@ pub fn all_files() -> Vec<(String, Vec<u8>)> {
             invalid_json(d, base).into_bytes(),
         ));
     }
+    let streamed: Vec<String> = streamed_defs()
+        .iter()
+        .map(|d| streamed_json(&build_streamed(d)))
+        .collect();
     files.push((
         "index.json".into(),
-        index_json(&valid, &invalid, |n| find(n).def.suite).into_bytes(),
+        index_json(&streamed, &valid, &invalid, |n| find(n).def.suite).into_bytes(),
     ));
     files.sort();
     files

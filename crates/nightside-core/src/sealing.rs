@@ -125,22 +125,7 @@ pub fn seal(
     entropy: Entropy,
 ) -> Result<Sealed, Error> {
     // Checks first, before any cryptography.
-    if recipients.is_empty() {
-        return Err(Error::Empty);
-    }
-    crate::types::check_unique_kids(recipients.iter().map(|r| &r.kid))?;
-    if recipients
-        .iter()
-        .any(|r| r.public_key.len() != public_key_len(message.suite))
-    {
-        return Err(Error::InvalidLength);
-    }
-    let body_out_of_range = message
-        .body
-        .is_some_and(|b| usize::try_from(b.get()).map_or(true, |b| b > message.parts.len()));
-    if body_out_of_range {
-        return Err(Error::OutOfRange);
-    }
+    check_recipients_and_body(message.suite, recipients, message.body, message.parts.len())?;
     let mut sizes = Vec::with_capacity(message.parts.len());
     for part in message.parts {
         // A part of kind `text` is valid UTF-8 (S16).
@@ -174,41 +159,27 @@ pub fn seal(
     };
     let manifest_bytes = Zeroizing::new(manifest.encode()?);
 
-    // Step 2: the content key, the first 32 bytes of the one generator.
-    let mut prng: HpkeLibcruxPrng = entropy.into_prng()?;
-    let cek = ContentKey::draw(&mut prng)?;
-
-    // Step 3: one wrap per recipient, in order, from the same generator.
-    let mut context = hpke(message.suite, prng);
-    let mut wraps = Vec::with_capacity(recipients.len());
-    for recipient in recipients {
-        let wrapped = wrap_with(&mut context, message.suite, recipient.public_key, &cek)?;
-        wraps.push(Wrap {
-            kid: recipient.kid.clone(),
-            enc: wrapped.enc,
-            key: wrapped.key,
-        });
-    }
-    drop(context);
-
-    // Step 4: the header.
-    let header = Header {
-        v: WIRE_VERSION,
-        suite: message.suite,
-        receipt: message.receipt.clone(),
-        profile: message.profile,
-        wraps,
-        sizes,
-        gate: message.gate.clone(),
-        sealed: message.sealed,
-    };
-    let header_bytes = header.encode()?;
-
-    // Step 5: the envelope id.
-    let envelope_id = EnvelopeId::from_header_bytes(&header_bytes)?;
-
-    // Step 6: the part keys.
-    let prk = Prk::derive(&cek, &envelope_id)?;
+    // Steps 2 to 6: the content key, the wraps, the header, the envelope
+    // id and the part keys.
+    let SealedHeader {
+        header,
+        envelope_id,
+        prk,
+        ..
+    } = seal_header(
+        Header {
+            v: WIRE_VERSION,
+            suite: message.suite,
+            receipt: message.receipt.clone(),
+            profile: message.profile,
+            wraps: Vec::new(),
+            sizes,
+            gate: message.gate.clone(),
+            sealed: message.sealed,
+        },
+        recipients,
+        entropy,
+    )?;
 
     // Step 7: part 0, then parts 1 to N.
     let mut sealed_parts: Vec<Vec<Vec<u8>>> = Vec::with_capacity(message.parts.len() + 1);
@@ -235,10 +206,99 @@ pub fn seal(
     })
 }
 
+/// The input checks of S7 that need no part bytes, shared by [`seal`] and
+/// [`crate::Sealer`]: at least one recipient, unique kids (S13), public
+/// keys of the suite's length, and a `body` that names a part.
+pub(crate) fn check_recipients_and_body(
+    suite: SuiteId,
+    recipients: &[RecipientPublicKey<'_>],
+    body: Option<PartNo>,
+    parts: usize,
+) -> Result<(), Error> {
+    if recipients.is_empty() {
+        return Err(Error::Empty);
+    }
+    crate::types::check_unique_kids(recipients.iter().map(|r| &r.kid))?;
+    if recipients
+        .iter()
+        .any(|r| r.public_key.len() != public_key_len(suite))
+    {
+        return Err(Error::InvalidLength);
+    }
+    let body_out_of_range =
+        body.is_some_and(|b| usize::try_from(b.get()).map_or(true, |b| b > parts));
+    if body_out_of_range {
+        return Err(Error::OutOfRange);
+    }
+    Ok(())
+}
+
+/// The output of S7 steps 2 to 6.
+pub(crate) struct SealedHeader {
+    /// The header, wraps included.
+    pub(crate) header: Header,
+    /// Its deterministic CBOR, as hashed.
+    pub(crate) header_bytes: Vec<u8>,
+    /// The envelope id (S3).
+    pub(crate) envelope_id: EnvelopeId,
+    /// The PRK every part key is expanded from (S4).
+    pub(crate) prk: Prk,
+}
+
+/// S7 steps 2 to 6, shared by [`seal`] and [`crate::Sealer`]. `header`
+/// holds every field but the wraps, which must be empty.
+///
+/// `entropy` seeds the one generator: the content key is its first 32
+/// bytes, then every wrap's encapsulation randomness in recipient order
+/// (S10). The content key is dropped (wiped) before this returns; only the
+/// PRK leaves.
+pub(crate) fn seal_header(
+    mut header: Header,
+    recipients: &[RecipientPublicKey<'_>],
+    entropy: Entropy,
+) -> Result<SealedHeader, Error> {
+    // Step 2: the content key, the first 32 bytes of the one generator.
+    let mut prng: HpkeLibcruxPrng = entropy.into_prng()?;
+    let cek = ContentKey::draw(&mut prng)?;
+
+    // Step 3: one wrap per recipient, in order, from the same generator.
+    let mut context = hpke(header.suite, prng);
+    let mut wraps = Vec::with_capacity(recipients.len());
+    for recipient in recipients {
+        let wrapped = wrap_with(&mut context, header.suite, recipient.public_key, &cek)?;
+        wraps.push(Wrap {
+            kid: recipient.kid.clone(),
+            enc: wrapped.enc,
+            key: wrapped.key,
+        });
+    }
+    drop(context);
+
+    // Step 4: the header.
+    header.wraps = wraps;
+    let header_bytes = header.encode()?;
+
+    // Step 5: the envelope id.
+    let envelope_id = EnvelopeId::from_header_bytes(&header_bytes)?;
+
+    // Step 6: the part keys.
+    let prk = Prk::derive(&cek, &envelope_id)?;
+    Ok(SealedHeader {
+        header,
+        header_bytes,
+        envelope_id,
+        prk,
+    })
+}
+
 /// Seals one part as chunks (S5). With `padded` set, the plaintext is
 /// padded with zeros to that size first (S6, parts 1 to N); without it the
 /// plaintext is sealed as is (S12, part 0).
-fn seal_part(key: &PartKey, plaintext: &[u8], padded: Option<u64>) -> Result<Vec<Vec<u8>>, Error> {
+pub(crate) fn seal_part(
+    key: &PartKey,
+    plaintext: &[u8],
+    padded: Option<u64>,
+) -> Result<Vec<Vec<u8>>, Error> {
     let total = match padded {
         Some(p) => p,
         None => u64::try_from(plaintext.len()).map_err(|_| Error::OutOfRange)?,
