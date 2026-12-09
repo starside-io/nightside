@@ -17,3 +17,5 @@ export function owner_request(
 export function read_inbox(status: number, body: Uint8Array): Uint8Array;
 export function read_fetch(status: number, body: Uint8Array, id: Uint8Array): Uint8Array;
 export function read_ack(status: number, body: Uint8Array): Uint8Array;
+export function dearmor(text: Uint8Array, compactCap: number): Uint8Array;
+export function read_nightside_file(bytes: Uint8Array, compactCap: number): Uint8Array;

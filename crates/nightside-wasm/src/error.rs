@@ -49,6 +49,13 @@ pub enum Code {
     /// A response with the success status fails a check: a malformed
     /// body, or a fetched envelope whose id is not the one requested.
     ResponseInvalid,
+    /// The text is not a valid armor block, or the file neither a binary
+    /// envelope nor a valid armor block (spec/armor.md, A3 and A5).
+    ArmorInvalid,
+    /// The armor text is longer than the armor cap of the compact cap, or
+    /// the envelope (armored or binary) is longer than the compact cap
+    /// (spec/armor.md, A3 and A4).
+    ArmorTooLarge,
     /// Anything else: a malformed call from the wrapper, or a failure no
     /// caller can act on.
     Internal,
@@ -56,7 +63,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::DescriptorInvalid,
         Self::FingerprintInvalid,
         Self::FingerprintMismatch,
@@ -72,6 +79,8 @@ impl Code {
         Self::KeyInvalid,
         Self::RequestInvalid,
         Self::ResponseInvalid,
+        Self::ArmorInvalid,
+        Self::ArmorTooLarge,
         Self::Internal,
     ];
 
@@ -93,6 +102,8 @@ impl Code {
             Self::KeyInvalid => "key-invalid",
             Self::RequestInvalid => "request-invalid",
             Self::ResponseInvalid => "response-invalid",
+            Self::ArmorInvalid => "armor-invalid",
+            Self::ArmorTooLarge => "armor-too-large",
             Self::Internal => "internal",
         }
     }
@@ -107,6 +118,9 @@ pub enum Error {
     /// A selection or carrier rule rejected the call (no secret in the
     /// text).
     Rule(Code, String),
+    /// Armor text or a `.nightside` file was refused, in one of the two
+    /// ways of spec/armor.md, A3. Shown as the armor error's own text.
+    Armor(nightside_armor::ArmorError),
     /// A byte layout from JavaScript is malformed. The wrapper builds every
     /// layout, so this is a bug in the wrapper, not bad user input.
     Layout,
@@ -122,6 +136,8 @@ impl Error {
     pub const fn code(&self) -> Code {
         match self {
             Self::Core(code, _) | Self::Rule(code, _) => *code,
+            Self::Armor(nightside_armor::ArmorError::Invalid) => Code::ArmorInvalid,
+            Self::Armor(nightside_armor::ArmorError::TooLarge) => Code::ArmorTooLarge,
             Self::Layout => Code::Internal,
         }
     }
@@ -132,6 +148,7 @@ impl fmt::Display for Error {
         match self {
             Self::Core(_, e) => fmt::Display::fmt(e, f),
             Self::Rule(_, text) => f.write_str(text),
+            Self::Armor(e) => fmt::Display::fmt(e, f),
             Self::Layout => f.write_str("malformed call from the JavaScript wrapper"),
         }
     }

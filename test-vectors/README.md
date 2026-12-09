@@ -169,3 +169,59 @@ cargo run -p nightside-carriers --example http-vectors --features drop,client
 ```
 
 The inputs and seeds are defined in `crates/nightside-carriers/tests/support/http.rs`. Running the example twice writes identical files, and `cargo test -p nightside-carriers --all-features` regenerates every file in memory and compares it byte for byte with the one on disk.
+
+## Armor vectors
+
+The armor text block and the `.nightside` file form of `spec/armor.md` (A1 to A6). Every input is built from the envelopes in `sealed/` and `http/envelopes/`, which are only referenced, never copied or changed.
+
+### Layout
+
+```
+v1/armor/
+  index.json              every vector, in three lists (encode, decode, file), each sorted by name
+  encode/NAME.txt         the canonical block of sealed/NAME.cbor
+  valid/NAME.txt          decoder inputs that decode to an envelope
+  invalid/NAME.txt        decoder inputs that must fail
+  file/NAME.nightside     file form inputs that no other list already has
+```
+
+Every path in `index.json` is relative to `v1/`, because the lists name files in `sealed/` and `http/envelopes/` as well as in `armor/`.
+
+- `encode`: `envelope`, the envelope, and `file`, its canonical block (A2). Every valid sealed vector but `xwing-large-part`, whose 1.4 MB block would more than double the size of the vectors; the crate tests armor it and decode it back. The set has envelopes with 0, 1 and 2 padding characters and two whose last line is exactly 64 characters (`mlkem1024-p384-three-recipients`, `xwing-three-recipients`). `xwing-one-recipient` is the example of A6.
+- `decode`: `file`, the input; `compact_cap`, the `C` to decode with; `expect`, one of `valid`, `invalid` or `too-large`. A valid one names the `envelope` it decodes to; a failing one names the `rule` of A3 it breaks and gives a `reason`. Every `encode` block is also a `decode` vector (`canonical-NAME`).
+- `file`: as `decode`, for `read_nightside_file` (A5): the input is a binary envelope when its first byte is 0x80 to 0x9B, and armor text otherwise.
+
+The rules, in the order a decoder may find them:
+
+| `rule` | Result | Breaks |
+|---|---|---|
+| `too-long` | `too-large` | The input is longer than `A(C)` (A4), checked before anything is read |
+| `no-begin` | `invalid` | No line equal to `-----BEGIN NIGHTSIDE MESSAGE-----` |
+| `no-end` | `invalid` | No line equal to `-----END NIGHTSIDE MESSAGE-----` after it |
+| `boundary-in-body` | `invalid` | A line between them starts with `-----` |
+| `empty-body` | `invalid` | The body is empty once whitespace is removed |
+| `character` | `invalid` | A byte outside the base64 alphabet and `=` |
+| `padding` | `invalid` | `=` other than as the last one or two characters |
+| `length` | `invalid` | The body length is not a multiple of 4 |
+| `pad-bits` | `invalid` | The pad bits of the last group are not zero |
+| `envelope-over-cap` | `too-large` | The envelope is longer than `C`; for a binary file, the file is |
+
+A decoder reports only the result, `invalid` or `too-large`; the rule says which check the vector was built to fail, and nightside-armor's tests check it.
+
+### What an implementation must do
+
+- An encoder must produce each `encode` block from its envelope byte for byte, and refuse bytes that do not decode strictly as an envelope.
+- A decoder must give each `decode` vector its result with the `compact_cap` given: the exact bytes of `envelope`, or the failure. A file reader must do the same for each `file` vector.
+- `not-an-envelope` decodes to `http/envelopes/trailing-byte.cbor`, which strict envelope decode rejects: the decoder does not decode the CBOR, its caller does.
+
+### Provenance
+
+These vectors are produced by nightside-armor. Its tests check that `encode/xwing-one-recipient.txt` is the block printed in `spec/armor.md`, A6, byte for byte, with the length (1,870 bytes) and SHA-256 the spec states, and check every `encode` block against a second, bit-at-a-time base64 written in the tests. The conformance suite checks that `@starside-io/nightside/armor` agrees on every vector.
+
+### Regenerating
+
+```
+cargo run -p nightside-armor --example armor-vectors
+```
+
+The inputs are defined in `crates/nightside-armor/tests/support/vectors.rs`. Running the example twice writes identical files, and `cargo test -p nightside-armor` regenerates every file in memory and compares it byte for byte with the one on disk.

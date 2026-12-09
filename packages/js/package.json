@@ -34,6 +34,10 @@
     "./carrier": {
       "types": "./dist/carrier.d.ts",
       "default": "./dist/carrier.js"
+    },
+    "./armor": {
+      "types": "./dist/armor.d.ts",
+      "default": "./dist/armor.js"
     }
   },
   "files": [

@@ -10,12 +10,13 @@ npm install @starside-io/nightside
 
 ## Entry points
 
-| Import                           | Does                                                    | Loads                                     |
-| -------------------------------- | ------------------------------------------------------- | ----------------------------------------- |
-| `@starside-io/nightside/seal`    | `readDescriptor`, `seal`, `getDescriptor`, `send`       | the sender build (no opening, no signing) |
-| `@starside-io/nightside/open`    | `open`, `inbox`, `fetchMessage`, `ack`                  | the owner build (also opens and signs)    |
-| `@starside-io/nightside/carrier` | `getDescriptor`, `send`, `inbox`, `fetchMessage`, `ack` | each build through its own functions      |
-| `@starside-io/nightside`         | re-exports all of them                                  | each build on its first use               |
+| Import                           | Does                                                    | Loads                                                                       |
+| -------------------------------- | ------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `@starside-io/nightside/seal`    | `readDescriptor`, `seal`, `getDescriptor`, `send`       | the sender build (no opening, no signing)                                   |
+| `@starside-io/nightside/open`    | `open`, `inbox`, `fetchMessage`, `ack`                  | the owner build (also opens and signs)                                      |
+| `@starside-io/nightside/carrier` | `getDescriptor`, `send`, `inbox`, `fetchMessage`, `ack` | each build through its own functions                                        |
+| `@starside-io/nightside/armor`   | `armor`, `dearmor`, `readNightsideFile`, `armorCap`     | the sender build for `armor` and `armorCap`, the owner build for the others |
+| `@starside-io/nightside`         | re-exports all of them                                  | each build on its first use                                                 |
 
 Each WebAssembly build is fetched and instantiated on the first call, never at import. `@starside-io/nightside/seal` never references the owner build. `@starside-io/nightside-carrier-http` re-exports `@starside-io/nightside/carrier`: the HTTP carrier builds and reads every request in the WebAssembly modules this package loads, and `send` belongs next to `seal` here, so the code lives in this package and `@starside-io/nightside-carrier-http` depends on it rather than the other way round.
 
@@ -104,6 +105,18 @@ const { id, type, from, body, parts } = await open(envelope, [{ kid, suite: "xwi
 
 Every part is opened and verified before anything is returned. Any failure rejects with one error and no plaintext. `from` is the manifest's sender details, present only when the sender set them.
 
+## Armor
+
+```js
+import { armor, dearmor, readNightsideFile } from "@starside-io/nightside/armor";
+
+const block = await armor(sealed.envelope); // "-----BEGIN NIGHTSIDE MESSAGE-----\n..."
+const envelope = await dearmor(textarea.value, drop.limits.compact);
+const fromFile = await readNightsideFile(fileBytes, drop.limits.compact); // binary or armored
+```
+
+The armor text block of spec/armor.md carries one envelope as plain text, to paste into a textarea, an email or a chat. `armor` writes the one canonical block of an envelope (64-character base64 lines, `\n` line endings) and refuses bytes that are not an envelope. `dearmor` takes the text as it was pasted (any line ending, a byte order mark, spaces and tabs, any line width, text before and after the block) and is strict about everything else; a string is read as UTF-8. `readNightsideFile` reads a `.nightside` file, a binary envelope or an armor block, told apart by its first byte. Both take the compact cap `C` in bytes and reject with `armor-too-large` when the text is longer than `armorCap(C)` or the envelope longer than `C`, and with `armor-invalid` for anything else. Neither decodes the envelope: `open` and `send` do.
+
 ## Errors
 
 A check that fails inside WebAssembly rejects with a `NightsideError` (exported by every entry point). Its `code` is stable and is what to branch on; its `message` is for people and may change.
@@ -120,26 +133,28 @@ try {
 }
 ```
 
-| `code`                 | When                                                                                                           |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `descriptor-invalid`   | The descriptor does not decode strictly or its owner signatures do not verify                                  |
-| `fingerprint-invalid`  | A fingerprint given is not 52 characters of lowercase base32                                                   |
-| `fingerprint-mismatch` | The descriptor's owner fingerprint is not the one given (`fingerprint` of `seal` or `getDescriptor`)           |
-| `type-refused`         | The type is not one the descriptor accepts, or it accepts several and none was given                           |
-| `profile-refused`      | The profile is unknown or not offered, or several are offered and none was given                               |
-| `suite-refused`        | The suite is unknown, reserved (FrodoKEM, HQC) or not listed                                                   |
-| `recipient-missing`    | No recipient in the descriptor has a key for the suite                                                         |
-| `address-refused`      | The address or location given cannot be used, or the descriptor has no `http` address to default to            |
-| `over-compact-cap`     | `send`: the envelope is over the drop's compact cap; nothing was sent                                          |
-| `text-invalid`         | `seal`: a `message` given as bytes is not valid UTF-8                                                          |
-| `envelope-invalid`     | `send`: the envelope does not decode                                                                           |
-| `open-failed`          | `open`: the envelope does not open with the keys given, or fails a check                                       |
-| `key-invalid`          | A key is malformed, or the owner seeds are not the descriptor's owner key                                      |
-| `request-invalid`      | An owner call argument cannot be used: an envelope id, a cursor, an ack list out of range                      |
-| `response-invalid`     | A response with the success status fails a check (a malformed body, an envelope that is not the one asked for) |
-| `internal`             | Anything else, including a failure of the WebAssembly module itself                                            |
+| `code`                 | When                                                                                                                               |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `descriptor-invalid`   | The descriptor does not decode strictly or its owner signatures do not verify                                                      |
+| `fingerprint-invalid`  | A fingerprint given is not 52 characters of lowercase base32                                                                       |
+| `fingerprint-mismatch` | The descriptor's owner fingerprint is not the one given (`fingerprint` of `seal` or `getDescriptor`)                               |
+| `type-refused`         | The type is not one the descriptor accepts, or it accepts several and none was given                                               |
+| `profile-refused`      | The profile is unknown or not offered, or several are offered and none was given                                                   |
+| `suite-refused`        | The suite is unknown, reserved (FrodoKEM, HQC) or not listed                                                                       |
+| `recipient-missing`    | No recipient in the descriptor has a key for the suite                                                                             |
+| `address-refused`      | The address or location given cannot be used, or the descriptor has no `http` address to default to                                |
+| `over-compact-cap`     | `send`: the envelope is over the drop's compact cap; nothing was sent                                                              |
+| `text-invalid`         | `seal`: a `message` given as bytes is not valid UTF-8                                                                              |
+| `envelope-invalid`     | `send`, `armor`: the envelope does not decode                                                                                      |
+| `open-failed`          | `open`: the envelope does not open with the keys given, or fails a check                                                           |
+| `key-invalid`          | A key is malformed, or the owner seeds are not the descriptor's owner key                                                          |
+| `request-invalid`      | An owner call argument cannot be used: an envelope id, a cursor, an ack list out of range                                          |
+| `response-invalid`     | A response with the success status fails a check (a malformed body, an envelope that is not the one asked for)                     |
+| `armor-invalid`        | `dearmor`, `readNightsideFile`: not a valid armor block, or a file that is neither a binary envelope nor a block                   |
+| `armor-too-large`      | `dearmor`, `readNightsideFile`: the text is longer than `armorCap` of the compact cap, or the envelope longer than the compact cap |
+| `internal`             | Anything else, including a failure of the WebAssembly module itself                                                                |
 
-A status from the drop that is not the call's success is a `CarrierError` instead (see [Send](#send)): its `code` is the drop's H4 error code name, such as `suite` or `too-large`. Errors that never reach WebAssembly (a network failure, an abort, `crypto.getRandomValues` missing) are plain `Error`s.
+A status from the drop that is not the call's success is a `CarrierError` instead (see [Send](#send)): its `code` is the drop's H4 error code name, such as `suite` or `too-large`. Errors that never reach WebAssembly (a network failure, an abort, `crypto.getRandomValues` missing, a compact cap that is not a non-negative safe integer) are plain `Error`s.
 
 ## Loading the sender module yourself
 

@@ -8,6 +8,7 @@ Build both bindings first, then run the suite from the repository root:
 
 ```
 cargo build -p nightside-cli -p nightside-drop
+cargo build -p nightside-armor --example armor-tool
 pnpm install
 pnpm build
 node conformance/run.mjs
@@ -20,13 +21,13 @@ Options:
 - `--vectors DIR`: read the vectors from DIR instead of `test-vectors/v1`, for example a copy with one byte changed, to see the suite fail.
 - `--only NAME[,NAME]`: run only these bindings. Owner keys for checks 3 and 4 still come from any built binding that can make them.
 
-`NIGHTSIDE_CLI` and `NIGHTSIDE_DROP` override the paths of the two Rust binaries (default `target/debug/nightside` and `target/debug/nightside-drop`).
+`NIGHTSIDE_CLI` and `NIGHTSIDE_DROP` override the paths of the two Rust binaries (default `target/debug/nightside` and `target/debug/nightside-drop`). `NIGHTSIDE_ARMOR_TOOL` overrides the path of the armor helper (default `target/debug/examples/armor-tool`); when it is missing, the Rust adapter builds it once with `cargo build -p nightside-armor --example armor-tool`.
 
 Everything the suite writes (key files, envelopes, drop stores) goes in folders it makes under the OS temporary folder and removes at the end. It never reads or writes a key in your home folder. Drops listen on 127.0.0.1 only and are stopped through their process handle.
 
 ## What it checks
 
-1. **Vectors in.** The four index files must agree with the files on disk: an index entry whose file is missing fails, and so does a file no index names (other than an index, `generate.py`, or the `.diag` or `.json` companion of an indexed `.cbor`). New vectors are picked up from the indexes without code changes. Then, per binding:
+1. **Vectors in.** The five index files (`armor/index.json` included) must agree with the files on disk: an index entry whose file is missing fails, and so does a file no index names (other than an index, `generate.py`, or the `.diag` or `.json` companion of an indexed `.cbor`). New vectors are picked up from the indexes without code changes. Then, per binding:
    - every encoding vector (`valid/`, `invalid/`) decodes or is rejected as its object;
    - every signed descriptor (`signed/`, `http/descriptors/`) verifies, with the fingerprint its sidecar gives, and every invalid one is rejected;
    - every valid sealed vector opens with each recipient key on its own, to the manifest's type, sender details, part kinds, names and media types and to every part's plaintext, and every invalid one fails to open with all of its keys;
@@ -36,10 +37,11 @@ Everything the suite writes (key files, envelopes, drop stores) goes in folders 
 2. **Deterministic sealing.** A binding that could take fixed entropy would have to reproduce the sealed vectors byte for byte. Neither binding can today (see below), so both are covered by check 3 instead.
 3. **Cross sealing.** For each ordered pair of bindings (A seals, B opens, A = B included), each launch suite (`mlkem1024-p384`, `xwing`) and five messages (text only; text and sender details; text and two files, one empty; parts of 1,048,576 and 1,048,577 bytes, at the Padme and chunk boundary; non-ASCII text, sender details and file name), A seals to a freshly generated owner and B opens it to the same bytes, part kinds, names and sender details.
 4. **Cross carrier.** For each ordered pair (client binding, drop binding), over real loopback HTTP with a port the OS picks: the descriptor is fetched and verified, a message is sent, the inbox lists it, it is fetched and opened, it is acknowledged, and the inbox no longer lists it.
+5. **Armor.** For each binding with armor operations: the block of every valid sealed vector must equal its `armor/encode/` file byte for byte (`xwing-large-part` has none), and every `armor/index.json` decode and file vector must give its result, the envelope's exact bytes or the failure class (`invalid`, `too-large`). Then the bindings must agree with each other on every block and every result.
 
 ## Adapters
 
-`adapters/rust.mjs` runs the built `nightside` CLI and `nightside-drop` server. `adapters/js.mjs` imports the built `packages/js/dist` and `packages/drop/dist` by path and runs `packages/drop/dist/serve.js` as the drop.
+`adapters/rust.mjs` runs the built `nightside` CLI and `nightside-drop` server, and for check 5 `armor-tool`, an example binary of nightside-armor (`crates/nightside-armor/examples/armor-tool.rs`), until the CLI reads and writes armor itself. `adapters/js.mjs` imports the built `packages/js/dist` and `packages/drop/dist` by path and runs `packages/drop/dist/serve.js` as the drop.
 
 Every `.mjs` file in `adapters/` is a binding. It exports `create(root)`, which returns an object with a `name` and the operations the binding has. An operation the binding lacks is a string instead of a function: the reason, printed as "not applicable".
 
@@ -56,6 +58,7 @@ Every `.mjs` file in `adapters/` is a binding. It exports `create(root)`, which 
 | `dropStarts(path)` | 1 | Start a drop with the descriptor; throw if it refuses |
 | `startDrop(path, { port, room, dir })` | 1, 4 | Start a drop listening on 127.0.0.1; resolve `{ port, stop }` |
 | `dropVia`, `dropNoRoom` | 1 | Optional reason strings when the drop cannot take a request through a named carrier, or cannot be started with no room |
+| `armor` | 5 | `{ encode(envelope), decode(path, compactCap), readFile(path, compactCap) }`: resolve the block or the envelope as bytes, or throw with `armorClass` (`invalid`, `too-large`, `not-an-envelope`) |
 | `client.session(owner, address)` | 4 | Resolve `{ descriptor?, send, list, fetchOpen, ack }` for that drop; `client.steps` notes steps the binding merges |
 
 An error that means the adapter called its binding wrongly (a usage error from the CLI, a non-`NightsideError` from the JS package) carries `harness: true`, so it never counts as the rejection an invalid vector expects.

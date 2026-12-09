@@ -1,10 +1,33 @@
 [package]
 name = "nightside-armor"
-description = "Text block and file format"
+description = "The Nightside armor text block and .nightside file form: one compact envelope as strict base64 text, decoded tolerantly. No I/O, no_std."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-# A stub for a later version: not published until it has code.
-publish = false
+readme = "README.md"
+keywords = ["nightside", "armor", "base64", "pem", "encryption"]
+categories = ["encoding", "no-std"]
+include = ["src/**/*", "README.md", "LICENSE-APACHE", "LICENSE-MIT"]
+
+[dependencies]
+# The strict envelope decode the encoder checks its input with
+# (spec/armor.md, A2). No feature: the wire format only, no dependency.
+nightside-core.workspace = true
+
+[dev-dependencies]
+# SHA-256 of the spec/armor.md A6 example block (tests only). Already in
+# the tree through nightside-core.
+libcrux-sha2.workspace = true
+
+[features]
+default = []
+
+# Writes test-vectors/v1/armor/ (the only file I/O of this crate).
+[[example]]
+name = "armor-vectors"
+
+# A command line helper for the conformance suite's Rust adapter.
+[[example]]
+name = "armor-tool"

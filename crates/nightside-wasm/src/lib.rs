@@ -12,13 +12,15 @@
 //! - `sender`: `describe` and `seal`, and the sender side of the HTTP
 //!   carrier: `descriptor_url`, `read_descriptor`, `send_request`,
 //!   `read_send`. No opening or signing code is compiled in: the carrier
-//!   parts come from the featureless half of nightside-carriers.
+//!   parts come from the featureless half of nightside-carriers. Also
+//!   `armor` and `armor_cap` ([`armor`]).
 //! - `owner`: `sender`, plus `open`, and the owner side of the HTTP
 //!   carrier: `owner_request` (signs), `read_inbox`, `read_fetch`,
-//!   `read_ack`.
+//!   `read_ack`. Also `dearmor` and `read_nightside_file`.
 //! - `drop`: the drop's request handler, the class `DropHandler`. No
 //!   sealing, opening or signing code: only what descriptor and owner
-//!   request verification needs.
+//!   request verification needs. Also `dearmor`, `read_nightside_file`
+//!   and `armor_cap`.
 //!
 //! The `wasm-bindgen` exports exist only on `wasm32`. On other targets the
 //! crate is plain Rust, so its tests run natively.
@@ -63,6 +65,10 @@
 //! request-invalid       an owner call argument cannot be used (an id, a
 //!                       cursor, an ack list)
 //! response-invalid      a success response fails a check
+//! armor-invalid         the text is not a valid armor block, or the file
+//!                       neither a binary envelope nor a valid block
+//! armor-too-large       the armor text is over the armor cap, or the
+//!                       envelope over the compact cap
 //! internal              anything else
 //! ```
 //!
@@ -167,6 +173,24 @@
 //!   `id`; empty payload, the envelope is the body.
 //! - `read_ack(status, body) -> result`: 204, empty payload.
 //!
+//! ## Armor
+//!
+//! spec/armor.md, through `nightside-armor`. A compact cap `cap` is a
+//! number: a non-negative integer up to 2^53 - 1.
+//!
+//! - `armor(envelope) -> text` (sender and owner builds): the canonical
+//!   block; `envelope-invalid` when the bytes are not an envelope.
+//! - `dearmor(text, cap) -> envelope` (owner and drop builds): `text` is
+//!   the bytes of the armor text (UTF-8 for a string);
+//!   `armor-invalid` or `armor-too-large`.
+//! - `read_nightside_file(bytes, cap) -> envelope` (owner and drop
+//!   builds): a binary envelope (first byte 0x80 to 0x9B) or an armor
+//!   block; `armor-invalid` or `armor-too-large`.
+//! - `armor_cap(cap) -> number` (every build): `A(C)` of spec/armor.md,
+//!   A4.
+//!
+//! None of them decodes the envelope's CBOR but `armor`.
+//!
 //! ## Drop handler
 //!
 //! `new DropHandler(descriptor, retry_after)` refuses a descriptor a drop
@@ -212,6 +236,7 @@
 
 extern crate alloc;
 
+pub mod armor;
 #[cfg(feature = "sender")]
 pub mod carrier;
 pub mod error;

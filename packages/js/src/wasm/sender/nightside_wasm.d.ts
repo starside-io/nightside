@@ -15,3 +15,5 @@ export function send_request(
   address?: string,
 ): Uint8Array;
 export function read_send(status: number, body: Uint8Array): Uint8Array;
+export function armor(envelope: Uint8Array): string;
+export function armor_cap(compactCap: number): number;

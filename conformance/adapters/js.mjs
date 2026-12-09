@@ -55,6 +55,21 @@ export function create(root) {
     }
   };
 
+  /** An armor call, with the failure class of a refusal as `armorClass`. */
+  const ARMOR_CLASSES = {
+    "armor-invalid": "invalid",
+    "armor-too-large": "too-large",
+    "envelope-invalid": "not-an-envelope",
+  };
+  const armorCall = (call) =>
+    refusable(call).catch((e) => {
+      if (!e.harness) {
+        e.armorClass = ARMOR_CLASSES[e.code];
+        e.harness = e.armorClass === undefined;
+      }
+      throw e;
+    });
+
   /** The drops listen on plain http; their addresses say https on loopback. */
   const plainFetch = (url, init) => fetch(String(url).replace(/^https:/, "http:"), init);
 
@@ -90,6 +105,25 @@ export function create(root) {
         ),
       );
       return normalize(opened);
+    },
+
+    // Check 5. @starside-io/nightside/armor. A refusal carries the A3
+    // failure class: `invalid`, `too-large`, or `not-an-envelope` (armor).
+    armor: {
+      async encode(envelope) {
+        await load();
+        return new TextEncoder().encode(await armorCall(() => js.armor(envelope)));
+      },
+      async decode(path, compactCap) {
+        await load();
+        return armorCall(() => js.dearmor(new Uint8Array(readFileSync(path)), compactCap));
+      },
+      async readFile(path, compactCap) {
+        await load();
+        return armorCall(() =>
+          js.readNightsideFile(new Uint8Array(readFileSync(path)), compactCap),
+        );
+      },
     },
 
     deterministicSeal:

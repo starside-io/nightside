@@ -2,7 +2,7 @@
 
 `budgets.json` lists one gzip size budget, in bytes, for each JavaScript entry point and each WebAssembly build:
 
-- `@starside-io/nightside`, `@starside-io/nightside/seal`, `@starside-io/nightside/open`, `@starside-io/nightside/carrier`
+- `@starside-io/nightside`, `@starside-io/nightside/seal`, `@starside-io/nightside/open`, `@starside-io/nightside/carrier`, `@starside-io/nightside/armor`
 - `@starside-io/nightside-carrier-http`, `@starside-io/nightside-drop`, `@starside-io/nightside-drop/file-store`
 - `@starside-io/nightside-form` (the library entry, for bundlers) and `@starside-io/nightside-form/nightside-form` (the one-file form script, `dist/nightside-form.js`)
 - `nightside-wasm/sender` (sealing and sending, no opening or signing), `nightside-wasm/owner` (also opens and signs owner requests), `nightside-wasm/drop` (the drop's request handler: verification only) and `nightside-wasm/form` (the copy of the sender module that the one-file form script loads, `packages/form/dist/nightside-form.wasm`)
@@ -35,6 +35,12 @@ Measured at 0.1.0 with Rust 1.94, after the size work of phase 8 (wasm-opt `-Oz 
 | `nightside-wasm/owner` | 901257 | 267484 | 275456 |
 | `nightside-wasm/drop` | 347305 | 109929 | 115712 |
 | `nightside-wasm/form` | 653685 | 197978 | 203776 |
+
+Measured on 2026-12-09 with Rust 1.94, when the armor entry point was added, and its budget (bytes; the JavaScript is not minified; it includes the glue of both the sender and the owner build):
+
+| id | raw | gzip | budget |
+|---|---:|---:|---:|
+| `@starside-io/nightside/armor` | 52457 | 10814 | 13312 |
 
 Most of each WebAssembly build is post-quantum code: ML-DSA-87 verification (descriptor signatures), ML-KEM encapsulation and SHA-3. The HPKE provider (hpke-rs-libcrux) also links P-256, AES-GCM and ML-KEM-512, which the launch suites never use: it selects algorithms at run time and its dependencies enable them unconditionally, so no Cargo feature removes them.
 

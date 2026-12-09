@@ -4,6 +4,11 @@
 // (cargo build -p nightside-cli -p nightside-drop). Everything goes through
 // their command lines; nothing is linked.
 //
+// Armor (check 5) goes through `armor-tool`, an example binary of
+// nightside-armor (crates/nightside-armor/examples/armor-tool.rs), until the
+// CLI reads and writes armor itself. If it is not built, the adapter builds
+// it once with cargo.
+//
 // The CLI opens with a key file, its own private format (documented in
 // crates/nightside-cli/src/keyfile.rs). To open with a vector's keys, this
 // adapter writes a key file holding them, one device per key.
@@ -13,6 +18,8 @@ import { join } from "node:path";
 import { decode, encode } from "../lib/cbor.mjs";
 import { makeTemp, run, startServer, utf8 } from "../lib/util.mjs";
 
+const ARMOR_TOOL_BUILD = ["build", "-p", "nightside-armor", "--example", "armor-tool"];
+
 const SUITE_IDS = { "mlkem1024-p384": 0x0051, xwing: 0x647a };
 const SUITE_NAMES = Object.fromEntries(Object.entries(SUITE_IDS).map(([k, v]) => [v, k]));
 const KINDS = { 1: "text", 2: "json", 3: "file", 4: "secret", 5: "ref" };
@@ -21,6 +28,9 @@ const PLAIN = "--insecure-plain-http-loopback";
 export function create(root) {
   const cli = process.env.NIGHTSIDE_CLI ?? join(root, "target/debug/nightside");
   const dropBin = process.env.NIGHTSIDE_DROP ?? join(root, "target/debug/nightside-drop");
+  const armorTool =
+    process.env.NIGHTSIDE_ARMOR_TOOL ?? join(root, "target/debug/examples/armor-tool");
+  let armorBuilt;
   let scratch;
   let counter = 0;
   const fresh = (label) => {
@@ -43,6 +53,41 @@ export function create(root) {
       throw error;
     }
     return out;
+  }
+
+  /** Builds armor-tool once if it is missing; a failed build is a harness error. */
+  function ensureArmorTool() {
+    armorBuilt ??= (async () => {
+      if (existsSync(armorTool)) {
+        return;
+      }
+      const out = await run("cargo", ARMOR_TOOL_BUILD, { cwd: root });
+      if (out.code !== 0 || !existsSync(armorTool)) {
+        const error = new Error(`cargo ${ARMOR_TOOL_BUILD.join(" ")} failed: ${out.stderr.trim()}`);
+        error.harness = true;
+        throw error;
+      }
+    })();
+    return armorBuilt;
+  }
+
+  /**
+   * Runs armor-tool. Exit 1 is a refusal, whose class starts its stderr;
+   * anything else that is not 0 is a harness error.
+   */
+  async function runArmorTool(args) {
+    await ensureArmorTool();
+    const out = await run(armorTool, args);
+    if (out.code === 0) {
+      return new Uint8Array(out.stdout);
+    }
+    const error = new Error(`armor-tool ${args[0]} (exit ${out.code}): ${out.stderr.trim()}`);
+    if (out.code === 1) {
+      error.armorClass = out.stderr.split(":")[0];
+    } else {
+      error.harness = true;
+    }
+    throw error;
   }
 
   /** Writes a key file (mode 0600) holding `keys`, one device per kid. */
@@ -172,6 +217,17 @@ export function create(root) {
         "open",
       );
       return readOpened(out.stdout.toString("utf8"), outDir);
+    },
+
+    // Check 5, through armor-tool (see the top of this file).
+    armor: {
+      async encode(envelope) {
+        const path = join(fresh("armor"), "envelope.nightside");
+        writeFileSync(path, envelope);
+        return runArmorTool(["armor", path]);
+      },
+      decode: (path, compactCap) => runArmorTool(["dearmor", path, String(compactCap)]),
+      readFile: (path, compactCap) => runArmorTool(["file", path, String(compactCap)]),
     },
 
     // Check 2.

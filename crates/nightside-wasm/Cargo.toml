@@ -16,6 +16,10 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 nightside-core.workspace = true
+# The armor text block and .nightside file form (spec/armor.md): `armor`
+# in the sender build, `dearmor` and the file reader in the owner and drop
+# builds. No feature, no dependency beyond nightside-core.
+nightside-armor.workspace = true
 # The HTTP carrier (spec/carriers/http.md): the sender build uses only its
 # featureless parts, the owner build its `client` feature, the drop build
 # its `drop` feature.

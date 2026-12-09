@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Reads the vector indexes under a vectors root (test-vectors/v1 by
-// default) and checks that the indexes and the files on disk agree: every
+// default), armor/index.json included, and checks that the indexes and the files on disk agree: every
 // index entry points to a file that exists, and every file on disk is an
 // index, the generator, a file an index names, or the .diag or .json
 // companion of one.
@@ -87,8 +87,38 @@ export function loadVectors(root) {
     errorBody: (code) => join(root, "http/examples", `error-${code}.cbor`),
   };
 
+  // Armor: every path in armor/index.json is relative to the vectors root.
+  const armorIndexPath = join(root, "armor/index.json");
+  const armorIndex = existsSync(armorIndexPath)
+    ? readJson(armorIndexPath)
+    : { encode: [], decode: [], file: [] };
+  if (!existsSync(armorIndexPath)) {
+    problems.push({ name: "armor/index.json", detail: "armor/index.json does not exist" });
+  }
+  const armor = {
+    encode: armorIndex.encode.map((v) => ({
+      ...v,
+      path: name(v.file, "armor/index.json (encode)"),
+      envelopePath: name(v.envelope, "armor/index.json (encode)"),
+    })),
+  };
+  for (const list of ["decode", "file"]) {
+    armor[list] = armorIndex[list].map((v) => ({
+      ...v,
+      path: name(v.file, `armor/index.json (${list})`),
+      envelopePath:
+        v.envelope === undefined ? undefined : name(v.envelope, `armor/index.json (${list})`),
+    }));
+  }
+
   // Every file on disk must be accounted for.
-  const indexes = ["index.json", "signed/index.json", "sealed/index.json", "http/index.json"];
+  const indexes = [
+    "index.json",
+    "signed/index.json",
+    "sealed/index.json",
+    "http/index.json",
+    "armor/index.json",
+  ];
   const allowed = new Set([...indexes, "generate.py"].map((rel) => join(root, rel)));
   for (const path of walk(root)) {
     if (allowed.has(path) || named.has(path)) {
@@ -106,7 +136,7 @@ export function loadVectors(root) {
   // that a missing invalid vector cannot pass as "rejected".
   const present = (list) =>
     list.filter((v) =>
-      [v.path, v.sidecar, v.descriptorPath, v.bodyPath].every(
+      [v.path, v.sidecar, v.descriptorPath, v.bodyPath, v.envelopePath].every(
         (p) => p === undefined || existsSync(p),
       ),
     );
@@ -116,6 +146,9 @@ export function loadVectors(root) {
   }
   http.descriptors = present(http.descriptors);
   http.messages = present(http.messages);
+  for (const list of ["encode", "decode", "file"]) {
+    armor[list] = present(armor[list]);
+  }
 
-  return { encoding, signed, sealed, http, problems };
+  return { encoding, signed, sealed, http, armor, problems };
 }

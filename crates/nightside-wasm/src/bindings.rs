@@ -186,6 +186,33 @@ pub fn open(envelope: &[u8], keys: &mut [u8]) -> Result<Box<[u8]>, JsValue> {
     }
 }
 
+/// The canonical armor block of an envelope (spec/armor.md, A2).
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn armor(envelope: &[u8]) -> Result<alloc::string::String, JsValue> {
+    crate::armor::armor(envelope).map_err(|e| thrown(&e))
+}
+
+/// The envelope bytes of an armor block, for a compact cap (A3).
+#[cfg(any(feature = "owner", feature = "drop"))]
+#[wasm_bindgen]
+pub fn dearmor(text: &[u8], compact_cap: f64) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::armor::dearmor(text, compact_cap))
+}
+
+/// The envelope of a `.nightside` file, binary or armored (A5).
+#[cfg(any(feature = "owner", feature = "drop"))]
+#[wasm_bindgen]
+pub fn read_nightside_file(bytes: &[u8], compact_cap: f64) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::armor::read_file(bytes, compact_cap))
+}
+
+/// The armor cap of a compact cap (A4).
+#[wasm_bindgen]
+pub fn armor_cap(compact_cap: f64) -> Result<f64, JsValue> {
+    crate::armor::armor_cap(compact_cap).map_err(|e| thrown(&e))
+}
+
 /// A drop's request handler (see [`crate::handler`]).
 #[cfg(feature = "drop")]
 #[wasm_bindgen]

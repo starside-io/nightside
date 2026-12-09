@@ -53,6 +53,7 @@ const CHECKS = {
   deterministic: "2 deterministic seal",
   cross: "3 cross seal",
   carrier: "4 cross carrier",
+  armor: "5 armor",
 };
 const results = [];
 
@@ -518,6 +519,109 @@ async function checkCarrier(adapters, maker) {
   }
 }
 
+// ---------------------------------------------------------------- check 5
+
+/** What an armor call gave: `{ ok: bytes }`, or `{ fail: class }` for a refusal. */
+async function armorResult(call) {
+  try {
+    return { ok: await call() };
+  } catch (e) {
+    if (e?.harness || typeof e?.armorClass !== "string") {
+      throw new Error(`not a refusal: ${oneLine(e)}`);
+    }
+    return { fail: e.armorClass };
+  }
+}
+
+const describeResult = (r) => (r.ok ? `${r.ok.length} bytes` : r.fail);
+
+/** Every binding gave the same result: the same class, or the same bytes. */
+function sameResults(results) {
+  const [first, ...rest] = [...results.entries()];
+  for (const [name, r] of rest) {
+    if (r.ok && first[1].ok) {
+      sameBytes(`${name} against ${first[0]}`, r.ok, first[1].ok);
+    } else if (r.fail !== first[1].fail) {
+      throw new Error(`${name}: ${describeResult(r)}, ${first[0]}: ${describeResult(first[1])}`);
+    }
+  }
+}
+
+/**
+ * Armor (spec/armor.md): every binding writes the identical block for every
+ * valid sealed vector (the encode vector's file, where there is one), and
+ * gives every decode and file vector its result: the envelope's bytes, or
+ * the failure class. Then the bindings are compared with each other.
+ */
+async function checkArmor(adapters, v) {
+  section(CHECKS.armor);
+  const able = [];
+  for (const a of adapters) {
+    if (typeof a.armor === "object") {
+      able.push(a);
+    } else {
+      record("armor", [a.name], "armor vectors", "na", a.armor ?? "no armor operations");
+    }
+  }
+  const names = able.map((a) => a.name);
+
+  for (const s of v.sealed.valid) {
+    const envelope = new Uint8Array(readFileSync(s.path));
+    const vector = v.armor.encode.find((e) => e.envelopePath === s.path);
+    const blocks = new Map();
+    for (const a of able) {
+      await attempt("armor", [a.name], `armor of sealed/${s.file}`, async () => {
+        const block = await a.armor.encode(envelope);
+        blocks.set(a.name, { ok: block });
+        if (vector === undefined) {
+          return "no encode vector; compared across bindings";
+        }
+        sameBytes("block", block, new Uint8Array(readFileSync(vector.path)));
+      });
+    }
+    if (able.length > 1) {
+      await attempt("armor", names, `same armor of sealed/${s.file}`, () => {
+        if (blocks.size !== able.length) {
+          throw new Error("a binding gave no block");
+        }
+        sameResults(blocks);
+      });
+    }
+  }
+
+  for (const [list, op] of [
+    ["decode", "decode"],
+    ["file", "readFile"],
+  ]) {
+    for (const e of v.armor[list]) {
+      const results = new Map();
+      const caseName = `${list} ${e.name}: ${e.expect}${e.rule ? ` (${e.rule})` : ""}`;
+      for (const a of able) {
+        await attempt("armor", [a.name], caseName, async () => {
+          const got = await armorResult(() => a.armor[op](e.path, e.compact_cap));
+          results.set(a.name, got);
+          if (e.expect === "valid") {
+            if (!got.ok) {
+              throw new Error(`refused as ${got.fail}, expected the envelope ${e.envelope}`);
+            }
+            sameBytes("envelope", got.ok, new Uint8Array(readFileSync(e.envelopePath)));
+          } else if (got.fail !== e.expect) {
+            throw new Error(`${describeResult(got)}, expected ${e.expect}`);
+          }
+        });
+      }
+      if (able.length > 1) {
+        await attempt("armor", names, `same result, ${list} ${e.name}`, () => {
+          if (results.size !== able.length) {
+            throw new Error("a binding gave no result");
+          }
+          sameResults(results);
+        });
+      }
+    }
+  }
+}
+
 // ---------------------------------------------------------------- summary
 
 function summary(adapters) {
@@ -654,6 +758,7 @@ async function main() {
       maker,
     );
   }
+  await checkArmor(ready, v);
   const failed = summary(adapters);
   process.stdout.write(`\n  ${((Date.now() - started) / 1000).toFixed(1)} s\n`);
   return failed;
