@@ -1,12 +1,18 @@
 # @nightside/drop
 
-A Nightside drop (the server side of [spec/carriers/http.md](../../spec/carriers/http.md)) as one web-standard request handler over a store you choose. Every rule of the HTTP API runs in WebAssembly built from `nightside-carriers` (the `drop` build of `crates/nightside-wasm`): this package reads the request, performs the store operations the handler asks for, and writes back exactly the status, headers and body the handler produced. No runtime dependencies.
+A Nightside drop (the server side of [spec/carriers/http.md](https://github.com/starside-io/nightside/blob/main/spec/carriers/http.md)) as one web-standard request handler over a store you choose. Every rule of the HTTP API runs in WebAssembly built from `nightside-carriers` (the `drop` build of `crates/nightside-wasm`): this package reads the request, performs the store operations the handler asks for, and writes back exactly the status, headers and body the handler produced. No runtime dependencies.
 
 ```js
 import { createDrop, memoryStore } from "@nightside/drop";
 
 const drop = await createDrop({ descriptor, store: memoryStore() });
 export default { fetch: (request) => drop.fetch(request) };
+```
+
+## Install
+
+```
+npm install @nightside/drop
 ```
 
 | Import                       | Has                                                | Runs on                                                                                        |
@@ -71,7 +77,7 @@ What it cannot guarantee:
 node dist/serve.js --descriptor FILE --store DIR [--listen HOST:PORT]
 ```
 
-A drop on `node:http` over `fileStore(DIR)`, for tests and local use. It listens on `127.0.0.1:8787` by default (port `0` picks a free one) and prints one line once it listens, with the address it listens on, and nothing per request. It keeps each `Authorization` and `Content-Type` field apart and passes the request target exactly as received. A request whose body it does not read to the end gets `Connection: close`. There is no TLS: put a TLS front end before it, or serve it as an onion service, whose addresses may be plain `http` (H15).
+A drop on `node:http` over `fileStore(DIR)`, for tests and local use. It listens on `127.0.0.1:8787` by default (port `0` picks a free one) and prints one line once it listens, with the address it listens on, and nothing per request. It keeps each `Authorization` and `Content-Type` field apart and passes the request target exactly as received. A request whose body it does not read to the end gets `Connection: close`; serve.js then reads and drops what the client still sends, for at most 2 seconds and 1 MiB (never more than the announced `Content-Length`), before it closes, so a client still uploading reads the answer rather than a reset (RFC 9112, section 9.6). There is no TLS: put a TLS front end before it, or serve it as an onion service, whose addresses may be plain `http` (H15).
 
 ## Cloudflare KV and R2
 
@@ -106,3 +112,7 @@ Both platforms log requests on their own (H14, "What a drop cannot control"): a 
 ## Building
 
 `pnpm build` runs `../js/scripts/build-wasm.mjs --out dist/wasm drop` (cargo, wasm-bindgen, `wasm-opt -Oz`, the same tools as `@nightside/js`), then TypeScript. The root `pnpm build` builds one package at a time, because every WebAssembly build goes through the same cargo output file.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.

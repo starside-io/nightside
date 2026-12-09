@@ -7,6 +7,13 @@
 // line once it listens, with the address it listens on, and nothing per
 // request (H14). Runs fileStore's sweep at start and every hour. TLS is not
 // here: put it in front, or use the onion carrier.
+//
+// An answer to a request whose body was not read to its end (413 before the
+// body, or any answer to a body the handler stopped reading) carries
+// `Connection: close`. The socket is then half-closed and what the client
+// still sends is read and dropped, at most LINGER_MAX bytes, and it is
+// closed within LINGER_MS (RFC 9112, section 9.6), so the client reads the
+// answer rather than a reset. No further request on that socket is served.
 
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -16,6 +23,72 @@ import { fileStore } from "./file-store.js";
 import { createDrop, type RawRequest } from "./index.js";
 
 const HOUR_MS = 3_600_000;
+
+/**
+ * The bounds of the lingering read after an early answer: at most this many
+ * milliseconds from the end of the answer, and at most this many bytes (and
+ * never more than the announced Content-Length). The same values as
+ * nightside-drop's LINGER and LINGER_MAX (crates/nightside-drop/src/server.rs),
+ * except that LINGER_MS bounds the whole linger rather than each read.
+ */
+const LINGER_MS = 2_000;
+const LINGER_MAX = 1_048_576;
+
+/** The parts of a node:net socket the lingering read uses. */
+interface LingerSocket {
+  destroySoon?: () => void;
+  resume(): unknown;
+  pause(): unknown;
+  end(): void;
+  destroy(): void;
+  on(event: "data", listener: (chunk: Uint8Array) => void): void;
+  once(event: "close", listener: () => void): void;
+}
+
+declare module "node:http" {
+  interface IncomingMessage {
+    readonly socket: LingerSocket;
+    readonly readableEnded: boolean;
+    resume(): void;
+    once(event: "end", listener: () => void): void;
+  }
+}
+
+/** Sockets that answered with `Connection: close`: no further request on them is served. */
+const closing = new WeakSet<LingerSocket>();
+
+/**
+ * Half-closes the socket, then reads and drops what the client still sends
+ * until the body ends or the client closes, and closes the socket then or
+ * after LINGER_MS at the latest. Once LINGER_MAX bytes (or the announced
+ * length, if smaller) have arrived, reading stops but the socket stays open
+ * until the deadline, so that a client still sending has the rest of
+ * LINGER_MS to read the answer before the reset. Nothing read is kept.
+ */
+function linger(request: IncomingMessage, socket: LingerSocket, announced?: bigint): void {
+  const max =
+    announced !== undefined && announced < BigInt(LINGER_MAX) ? Number(announced) : LINGER_MAX;
+  const stop = () => socket.destroy();
+  const timer = setTimeout(stop, LINGER_MS);
+  socket.once("close", () => clearTimeout(timer));
+  let read = 0;
+  socket.on("data", (chunk) => {
+    read += chunk.length;
+    if (read >= max) {
+      socket.pause();
+      // node:http resumes the socket whenever the request stream wants more;
+      // keep it stopped until the deadline closes it.
+      socket.resume = () => socket;
+    }
+  });
+  if (request.readableEnded) {
+    stop();
+    return;
+  }
+  request.once("end", stop);
+  request.resume();
+  socket.end();
+}
 
 function usage(problem: string): never {
   process.stderr.write(
@@ -76,6 +149,13 @@ async function main(): Promise<void> {
   setInterval(sweep, HOUR_MS).unref();
 
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
+    const socket = request.socket;
+    if (closing.has(socket)) {
+      // A request after a `Connection: close` answer is not served (RFC 9112,
+      // section 9.6); the lingering read closes the socket.
+      request.resume();
+      return;
+    }
     const headers = request.headersDistinct;
     const length = headers["content-length"];
     const raw: RawRequest = {
@@ -87,28 +167,37 @@ async function main(): Promise<void> {
       // so the response can still be written.
       body: request.iterator({ destroyOnReturn: false }),
     };
-    if (length?.length === 1 && /^[0-9]+$/.test(length[0] ?? "")) {
-      raw.contentLength = BigInt(length[0] as string);
+    const announced =
+      length?.length === 1 && /^[0-9]+$/.test(length[0] ?? "")
+        ? BigInt(length[0] as string)
+        : undefined;
+    if (announced !== undefined) {
+      raw.contentLength = announced;
     }
-    drop.handle(raw).then(
-      (out) => {
-        const fields: [string, string][] = [...out.headers];
-        const unread = out.unread || !request.complete;
+    const respond = (
+      status: number,
+      fields: [string, string][],
+      body: Uint8Array,
+      unread: boolean,
+    ) => {
+      if (unread) {
+        fields.push(["Connection", "close"]);
+        closing.add(socket);
+        // node:http destroys the socket once a `Connection: close` answer is
+        // written, under the client's upload; end it instead and linger.
+        socket.destroySoon = () => socket.end();
+      }
+      response.writeHead(status, fields);
+      response.end(body, () => {
         if (unread) {
-          fields.push(["Connection", "close"]);
+          linger(request, socket, announced);
         }
-        response.writeHead(out.status, fields);
-        response.end(out.body, () => {
-          if (unread) {
-            request.destroy();
-          }
-        });
-      },
-      () => {
-        // handle() answers every failure itself; this only guards the writes.
-        response.writeHead(500, []);
-        response.end();
-      },
+      });
+    };
+    drop.handle(raw).then(
+      (out) => respond(out.status, [...out.headers], out.body, out.unread || !request.complete),
+      // handle() answers every failure itself; this only guards the writes.
+      () => respond(500, [], new Uint8Array(0), !request.complete),
     );
   });
   server.on("error", (error) => {
