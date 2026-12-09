@@ -2,7 +2,7 @@
 
 Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design/nightside-protocol.html`).
 
-The onion carrier (carrier kind 2) is the HTTP API of [spec/carriers/http.md](http.md), served at an `http` or `https` address on a `.onion` host ([H15](http.md#transport-h15)). That part is built in 0.1. Sections O1 to O8 below are normative for wire version 1 and specified for 0.2, not built yet: how a client reaches an onion address, which address it picks, and what a drop may send to point to its onion address. The sections under [Design intent](#design-intent) (I2P and other networks) are not specified and may change.
+The onion carrier (carrier kind 2) is the HTTP API of [spec/carriers/http.md](http.md), served at an `http` or `https` address on a `.onion` host ([H15](http.md#transport-h15)). That part is built in 0.1. Sections O1 to O8 below are normative for wire version 1 and built in 0.2: how a client reaches an onion address, which address it picks, and what a drop may send to point to its onion address. The sections under [Design intent](#design-intent) (I2P and other networks) are not specified and may change.
 
 ## Notation
 
@@ -23,7 +23,7 @@ In a browser, Tor Browser routes every request through Tor itself. Nothing here 
 - **Only through Tor.** A client MUST reach an onion address only through a Tor proxy, with SOCKS version 5 (RFC 1928) and the host sent to the proxy as a name: address type `X'03'` (DOMAINNAME), the name as given, not resolved first (RFC 1928, sections 4 and 5). This is what the `socks5h` proxy scheme means to curl and other tools ("sends the hostname to the proxy so there is no name resolving done by curl locally", everything curl, "SOCKS"), as opposed to `socks5`, where the client resolves the name itself. A client MUST NOT use SOCKS4, or SOCKS5 with an IP address, for an onion address.
 - **Never through DNS.** A client MUST NOT look up an onion name in DNS or through the system resolver, not even to check it. RFC 7686, section 2, says software that does not implement Tor "SHOULD generate an error upon the use of .onion" and "SHOULD NOT perform a DNS lookup"; a lookup would tell a resolver, and anyone watching it, which onion service the user is about to reach.
 - **Fail closed.** A client with no Tor proxy configured MUST NOT send any request toward an onion address, and MUST fail before any network request of the operation with an error that says a Tor proxy is needed and how to give one (decision 2). It MUST NOT guess a proxy (try a well-known port) without being told.
-- **The proxy is given explicitly.** A client takes the proxy from an explicit setting for that run (for the CLI, an option), not from environment variables such as `ALL_PROXY` that other programs set for their own reasons (decision 3). The proxy MUST be on a loopback address or a Unix socket unless the user explicitly allows another host; a proxy on another machine sees every destination in the clear.
+- **The proxy is given explicitly.** A client takes the proxy from an explicit setting for that run (for the CLI, an option), not from environment variables such as `ALL_PROXY` that other programs set for their own reasons (decision 3). The proxy MUST be on a loopback address or a Unix socket unless the user explicitly allows another host; a proxy on another machine sees every destination in the clear. (Informative: the reference CLI offers no way to allow another host in 0.2, and always refuses a proxy that is not on loopback; see O8.)
 - **TLS on onion.** An onion address MAY be plain `http` (H15). When it is `https`, the client validates the certificate as for any other `https` address and MUST NOT skip validation because the host is an onion address.
 
 ## Stream isolation (O3)
@@ -76,7 +76,7 @@ Tor's onion service proof of work is a setting of that Tor, not of Nightside: `H
 
 `nightside send` and `nightside inbox` take, for 0.2:
 
-- `--tor-proxy socks5h://HOST:PORT`: the Tor proxy. Only the `socks5h` scheme is taken, so the name is always resolved by Tor. HOST is a loopback address unless `--tor-proxy-allow-remote` is also given. The `tor` daemon's default SOCKS port is 9050 (tor(1), `SocksPort`); Tor Browser and Tails use their own, so there is no default.
+- `--tor-proxy socks5h://HOST:PORT`: the Tor proxy. Only the `socks5h` scheme is taken, so the name is always resolved by Tor. HOST is on this computer: `127.0.0.1` (any `127.0.0.0/8` address), `[::1]` or `localhost`; any other host is refused, and the CLI has no option to allow one. The `tor` daemon's default SOCKS port is 9050 (tor(1), `SocksPort`); Tor Browser and Tails use their own, so there is no default.
 - `--via onion` or `--via http`: the user's explicit choice of O4.
 
 Without `--tor-proxy`, an onion address given to `--to` (or to `inbox --at`) fails with an error naming `--tor-proxy`.
@@ -120,7 +120,7 @@ A drop is just an HTTP API, so it runs as a Tor onion service, an I2P site or on
 
 #### Works with JavaScript off
 
-Tor Browser's safest setting disables scripts. The page then shows three steps instead of a form: get the CLI, seal locally, paste or upload the result. The relay never receives plaintext, whoever runs it. In 0.1 the form with scripts off shows only a note to seal with the `nightside` CLI ([spec/carriers/http.md, H16](http.md#browser-form-in-01-h16), decision 33). The no-script page and the paste and file paths are specified for 0.2, not built yet ([H17 to H20](http.md#no-script-paths-h17)).
+Tor Browser's safest setting disables scripts. The page then shows three steps instead of a form: get the CLI, seal locally, paste or upload the result. The relay never receives plaintext, whoever runs it. In 0.1 the form with scripts off shows only a note to seal with the `nightside` CLI ([spec/carriers/http.md, H16](http.md#browser-form-in-01-h16), decision 33). The no-script page and the paste and file paths are built in 0.2 ([H17 to H20](http.md#no-script-paths-h17)).
 
 #### Nothing from anywhere else
 

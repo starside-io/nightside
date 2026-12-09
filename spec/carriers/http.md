@@ -11,7 +11,7 @@ The HTTP API that the `http` carrier (carrier kind 1) and the `onion` carrier (k
 - `GET {addr}/inbox`, `GET {addr}/messages/{id}` and `POST {addr}/inbox/ack`, the owner calls (H8 to H10), and how the owner authenticates them (H7).
 - Expiry, profiles and archive on a 0.1 drop (H11), the sender gate question (H12), the storage contract (H13), what a drop may store and log (H14), and transport rules (H15).
 - The 0.1 browser form (H16).
-- For 0.2, specified and not built yet: the no-JavaScript paths, `POST {addr}/paste` and `POST {addr}/file`, their HTML responses and the no-script page at `GET {addr}/paste` (H17 to H20); a drop serving the form bundle itself (H21); and the browser form with scripts off (H22). The armor text block they carry is in [spec/armor.md](../armor.md), and the client rules for onion addresses are in [spec/carriers/onion.md](onion.md).
+- Built in 0.2: the no-JavaScript paths, `POST {addr}/paste` and `POST {addr}/file`, their HTML responses and the no-script page at `GET {addr}/paste` (H17 to H20); a drop serving the form bundle itself (H21); and the browser form with scripts off (H22). The armor text block they carry is in [spec/armor.md](../armor.md), and the client rules for onion addresses are in [spec/carriers/onion.md](onion.md).
 
 Out of scope, and listed under [Deferred](#deferred): the service sealed form, the multi-part upload API, part and chunk fetch, receipts, replies, the DNS and relay carriers, discovery beyond the well-known location, and any proof of work algorithm.
 
@@ -631,7 +631,7 @@ The drop's front end (a reverse proxy, a platform) MUST let an `Authorization` f
 
 ## No-script paths (H17)
 
-Specified for 0.2, not built yet. Tor Browser at its Safest security level disables JavaScript on all sites (Tor Project support, "Security levels"), so the form of H16 cannot seal there. A sender then seals with the `nightside` CLI on their own machine ([spec/armor.md](../armor.md)) and hands the sealed envelope to the drop with a plain HTML form, which a browser submits without any script. A drop never receives plaintext on these paths: only the armor block or the `.nightside` file the CLI wrote.
+Built in 0.2. Tor Browser at its Safest security level disables JavaScript on all sites (Tor Project support, "Security levels"), so the form of H16 cannot seal there. A sender then seals with the `nightside` CLI on their own machine ([spec/armor.md](../armor.md)) and hands the sealed envelope to the drop with a plain HTML form, which a browser submits without any script. A drop never receives plaintext on these paths: only the armor block or the `.nightside` file the CLI wrote.
 
 **What a drop offers.** The no-script paths are three endpoints offered together or not at all (decision 35):
 
@@ -803,7 +803,7 @@ Check it against one you got from a source you trust, not from this page.</p>
 
 ## Form bundle on the drop (H21)
 
-Specified for 0.2, not built yet. A drop MAY serve the one-file form script and its WebAssembly module itself, so that a page on an onion site can load the form from the drop's own onion address and needs nothing from any other origin or network. It is off unless the operator turns it on (decision 46).
+Built in 0.2. A drop MAY serve the one-file form script and its WebAssembly module itself, so that a page on an onion site can load the form from the drop's own onion address and needs nothing from any other origin or network. It is off unless the operator turns it on (decision 46).
 
 | Method and path | Body | `Content-Type` |
 |---|---|---|
@@ -827,7 +827,7 @@ Specified for 0.2, not built yet. A drop MAY serve the one-file form script and 
 
 ## Browser form with scripts off, from 0.2 (H22)
 
-Specified for 0.2, not built yet. A browser that runs no script shows the element's fallback content, which the embedding page writes. Where the drop of `to` offers the no-script page (H17), the fallback SHOULD be a link to `{addr}/paste` for the address the sender should use (the onion address on an onion page), with a sentence saying that page needs no JavaScript (decision 49). Where the drop does not offer it, the fallback stays the note to seal with the `nightside` CLI of decision 33. With scripts on, the form behaves as H16 says, and sends to an onion address when `to` is one ([spec/carriers/onion.md, O4](onion.md#choosing-an-address-o4)).
+Built in 0.2. A browser that runs no script shows the element's fallback content, which the embedding page writes. Where the drop of `to` offers the no-script page (H17), the fallback SHOULD be a link to `{addr}/paste` for the address the sender should use (the onion address on an onion page), with a sentence saying that page needs no JavaScript (decision 49). Where the drop does not offer it, the fallback stays the note to seal with the `nightside` CLI of decision 33. With scripts on, the form behaves as H16 says, and sends to an onion address when `to` is one ([spec/carriers/onion.md, O4](onion.md#choosing-an-address-o4)).
 
 ## Decisions
 

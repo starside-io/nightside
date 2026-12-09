@@ -2,7 +2,7 @@
 
 Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design/nightside-protocol.html`).
 
-The `.nightside` file is built in 0.1: it is exactly the bytes of a compact envelope ([spec/schema.md, Compact envelope](schema.md#compact-envelope), decision 33). The armor text block (A1 to A6 and [Decisions](#decisions)) is normative for wire version 1 and specified for 0.2, not built yet. The sections under [Design intent](#design-intent) (key addresses, receipts, sending without a website) are not specified: they may change, and key addresses and receipts are 0.4 ([spec/schema.md, Deferred](schema.md#deferred)).
+The `.nightside` file is built in 0.1: it is exactly the bytes of a compact envelope ([spec/schema.md, Compact envelope](schema.md#compact-envelope), decision 33). The armor text block (A1 to A6 and [Decisions](#decisions)) is normative for wire version 1 and built in 0.2. The sections under [Design intent](#design-intent) (key addresses, receipts, sending without a website) are not specified: they may change, and key addresses and receipts are 0.4 ([spec/schema.md, Deferred](schema.md#deferred)).
 
 ## Scope
 

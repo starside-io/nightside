@@ -39,7 +39,7 @@ Every package is split by job, and every job is opt-in. A contact form that only
 
 | Where | How it stays small |
 |---|---|
-| **JavaScript entry points** | `@starside-io/nightside/seal`, `/open` and `/carrier` as separate exports. `/discovery` and `/armor` are planned and are added when those features are built. ESM only, `"sideEffects": false`, so bundlers drop what isn't imported. The bare `@starside-io/nightside` import is a convenience that re-exports them. |
+| **JavaScript entry points** | `@starside-io/nightside/seal`, `/open`, `/carrier` and `/armor` (from 0.2) as separate exports. `/discovery` is planned and is added when discovery is built (0.4). ESM only, `"sideEffects": false`, so bundlers drop what isn't imported. The bare `@starside-io/nightside` import is a convenience that re-exports them. |
 | **WebAssembly** | Two builds: a sender build with sealing only, and an owner build that also opens. Each is loaded lazily on the first call, compiled with size settings (`opt-level = "z"`, LTO, one codegen unit, `panic = "abort"`, stripped) and shrunk again with `wasm-opt -Oz`. |
 | **JS dependencies** | None at runtime. The glue code is generated, the rest is ours, minified in the published build with source maps alongside. |
 | **Carriers** | Their own packages: `@starside-io/nightside-carrier-http`, `-dns`, `-relay`. HTTP is the default inside `send`; the others are installed only by apps that need them. |
@@ -59,15 +59,15 @@ Every package is split by job, and every job is opt-in. A contact form that only
 | A Rust or Tauri app | `nightside-protocol` crate | `nightside::seal(&drop, msg)`, imported under the short name |
 | Scripts or a terminal | The CLI | `nightside send`, `nightside inbox` |
 
-In 0.1 the form's `to` is a drop URL, and the no-script paste page arrives at 0.2 ([spec/carriers/http.md, H16](../../spec/carriers/http.md#browser-form-in-01-h16)).
+In 0.1 the form's `to` is a drop URL, and from 0.2 the no-script paste page is served by the drop, as an option that is off by default ([spec/carriers/http.md, H16](../../spec/carriers/http.md#browser-form-in-01-h16)).
 
 ### Decided
 
 | Item | Decision |
 |---|---|
 | Home | `github.com/starside-io/nightside`, Homebrew tap in `starside-io/homebrew-tap` (both free, checked 2 December 2026) |
-| Rust crates | `nightside-protocol` plus `nightside-core`, `-cli`, `-wasm` and the rest (free). Published at 0.1.0: `nightside-core`, `nightside-protocol`, `nightside-carriers`, `nightside-drop` and `nightside-cli`. Rust 1.94 or newer. The plain `nightside` name is held by an abandoned 2022 placeholder whose owner offers to hand it over; if it transfers, it becomes an alias. |
-| npm | `@starside-io` scope (the owner's existing scope), package names prefixed `nightside-` (`@starside-io/nightside`, `@starside-io/nightside-cli`, ...). Published at 0.1.0: the CLI and the four libraries `@starside-io/nightside`, `-carrier-http`, `-drop` and `-form` |
+| Rust crates | `nightside-protocol` plus `nightside-core`, `-cli`, `-wasm` and the rest (free). Published at 0.2.0: `nightside-core`, `nightside-armor`, `nightside-protocol`, `nightside-carriers`, `nightside-drop` and `nightside-cli`. Rust 1.94 or newer. The plain `nightside` name is held by an abandoned 2022 placeholder whose owner offers to hand it over; if it transfers, it becomes an alias. |
+| npm | `@starside-io` scope (the owner's existing scope), package names prefixed `nightside-` (`@starside-io/nightside`, `@starside-io/nightside-cli`, ...). Published at 0.2.0: the CLI and the four libraries `@starside-io/nightside`, `-carrier-http`, `-drop` and `-form` |
 | PyPI | `nightside` (free) |
 | License | Code under Apache-2.0 OR MIT, the Rust convention, so GPLv2 projects can use it too. Spec under CC BY 4.0. |
 | Encoding | Deterministic CBOR on the wire, readable text through `nightside inspect` |
@@ -92,20 +92,20 @@ nightside/
 ├── crates/
 │   ├── nightside-protocol/    the public Rust crate, features pick the parts
 │   ├── nightside-core/        seal, open, chunks, descriptor. No I/O
-│   ├── nightside-armor/       text block and file format (planned: empty, not published)
+│   ├── nightside-armor/       armor text block and .nightside file, no I/O
 │   ├── nightside-discovery/   DNS TXT, well-known, key addresses (planned: empty, not published)
 │   ├── nightside-carriers/    http today, onion addresses included; dns, relay, folder planned
-│   ├── nightside-drop/        the drop server and its folder store
-│   ├── nightside-cli/         the nightside binary
+│   ├── nightside-drop/        the drop server, its folder store and the optional no-script paths
+│   ├── nightside-cli/         the nightside binary, onion addresses through a Tor the user runs
 │   ├── nightside-wasm/        sender, owner and drop WebAssembly builds
 │   └── nightside-ffi/         UniFFI for Swift and Kotlin, C ABI (planned: empty, not published)
 ├── packages/                  pnpm workspace, ESM, no runtime dependencies
-│   ├── js/                    @starside-io/nightside: seal, open, carrier entry points
+│   ├── js/                    @starside-io/nightside: seal, open, carrier, armor entry points
 │   ├── carrier-http/          @starside-io/nightside-carrier-http
 │   ├── carrier-dns/           @starside-io/nightside-carrier-dns (planned: private stub)
 │   ├── carrier-relay/         @starside-io/nightside-carrier-relay (planned: private stub)
-│   ├── form/                  @starside-io/nightside-form: web component (paste page planned)
-│   ├── drop/                  @starside-io/nightside-drop: web-standard handler and stores
+│   ├── form/                  @starside-io/nightside-form: web component (the paste page is on the drop)
+│   ├── drop/                  @starside-io/nightside-drop: web-standard handler, stores, optional no-script paths
 │   ├── owner-web/             @starside-io/nightside-owner-web: owner in a browser tab (planned: private stub)
 │   ├── cli/                   @starside-io/nightside-cli: npm wrapper for the native binary
 │   └── mcp/                   @starside-io/nightside-mcp: tools for Emissary and agents (planned: private stub)
@@ -116,7 +116,7 @@ nightside/
 │   ├── docker/                the drop image (drop only, no Tor) and a compose example with Tor next to it
 │   ├── workers/               Cloudflare Worker + R2 (planned)
 │   ├── lambda/                AWS Lambda + S3 (planned)
-│   └── static/                a paste-only page any static host can serve (planned)
+│   └── static/                a paste-only page any static host can serve (planned; a drop serves its own from 0.2)
 ├── conformance/               runs every binding against the vectors
 ├── size/                      size budgets per entry point and WASM build
 ├── fuzz/                      cargo-fuzz targets for every parser (planned, not in the repository yet)

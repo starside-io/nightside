@@ -6,7 +6,9 @@ Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design
 
 One Rust binary, `nightside`. At launch it ships only through channels that publish from CI with no repository of our own to host: npm, Cargo and Homebrew, plus the GitHub release and its onion mirror. Every channel installs the same build from the same release tag.
 
-Version 0.1.0 is out: the [GitHub release](https://github.com/starside-io/nightside/releases/tag/v0.1.0), npm, crates.io and the Homebrew tap. The onion mirror is not built in 0.1. The installs below were tested on an Apple Silicon Mac only.
+Version 0.2.0 is out: the [GitHub release](https://github.com/starside-io/nightside/releases/tag/v0.2.0), npm, crates.io and the Homebrew tap. The onion mirror is not built yet. Against 0.1.0, the proofs repository ([starside-io/nightside-proofs](https://github.com/starside-io/nightside-proofs)) installed the CLI through npm, Cargo, Homebrew and the release archive on Linux x64 and arm64, macOS on Apple Silicon and Intel, and Windows x64 and arm64 (Homebrew on macOS and Linux x64).
+
+The drop, not the CLI, also ships as a Docker image, `ghcr.io/starside-io/nightside-drop`, holding the drop only, with Tor run next to it ([deploy/docker/README.md](../deploy/docker/README.md)). Its package on GitHub Container Registry stays private until the owner sets it public, once.
 
 ```
 # macOS and Linux
@@ -27,17 +29,17 @@ cargo binstall nightside-cli       # downloads the prebuilt binary (untested)
 
 | Channel | Command | How it is published | Trust |
 |---|---|---|---|
-| **GitHub release** | a `.tar.gz` or `.zip` | Static binaries for macOS, Linux and Windows on x64 and arm64, with `SHA256SUMS`. In 0.1.0: macOS arm64 and x64, Linux arm64 and x64 (static musl), Windows arm64 and x64. The Linux one runs on Tails and from a USB stick. Every other channel points here. | `SHA256SUMS`, plus a GitHub build attestation |
+| **GitHub release** | a `.tar.gz` or `.zip` | Static binaries for macOS, Linux and Windows on x64 and arm64, with `SHA256SUMS`. Since 0.1.0: macOS arm64 and x64, Linux arm64 and x64 (static musl), Windows arm64 and x64. The Linux one runs on Tails and from a USB stick. Every other channel points here. | `SHA256SUMS`, plus a GitHub build attestation |
 | **npm** | `npm i -g @starside-io/nightside-cli` | A tiny wrapper package plus one package per platform (`@starside-io/nightside-cli-darwin-arm64`, `-linux-x64` and so on) as optional dependencies. npm installs only the one that matches. No install script, works with `--ignore-scripts`. | npm provenance, added automatically when published from GitHub Actions |
 | **Cargo** | `cargo install nightside-cli` | Published to crates.io from CI with a token stored as an environment secret for now; trusted publishing, which needs no stored token, is the later option. `cargo install` needs Rust 1.94 or newer; an older toolchain stops with "requires rustc 1.94 or newer". `cargo binstall` fetches the prebuilt binary from the GitHub release; it is expected to work by the archive names but untested. | crates.io checksums; for binstall, the release's `SHA256SUMS` and build attestation |
 | **Homebrew** | `brew install starside-io/tap/nightside` | A formula in our own tap repository. The release job commits the new version and checksums to it. | The formula pins each binary's sha256 |
-| **Onion mirror** | the release files over Tor | A copy of the GitHub release files, synced after each release. For sources who should never touch the clearnet to get the tool. Not built in 0.1. | Same files, same checksums |
+| **Onion mirror** | the release files over Tor | A copy of the GitHub release files, synced after each release. For sources who should never touch the clearnet to get the tool. Not built yet. | Same files, same checksums |
 
 ### One release feeds them all
 
-> Diagram: One release tag starts the release job, which builds, checksums and signs the binaries, then publishes the GitHub release, the npm packages, crates.io, the Homebrew tap formula and the onion mirror. Not built in 0.1: the onion mirror.
+> Diagram: One release tag starts the release job, which builds, checksums and signs the binaries, then publishes the GitHub release, the npm packages, crates.io, the Homebrew tap formula and the onion mirror. Not built yet: the onion mirror.
 
-cargo-dist generates most of this from one config: the build matrix, per-platform archives, checksums, the Homebrew formula push, the npm wrapper and the GitHub attestations. crates.io is one `cargo publish` step, and the mirror sync is one more. After publishing, a job installs from every channel on a clean machine and checks that `nightside --version` and the binary hash match. Not built in 0.1: the mirror sync and the post-publish install check. In 0.1, dist builds the archives and the release workflow writes `SHA256SUMS`, the attestations, the npm packages and the Homebrew formula itself ([packaging/README.md](../packaging/README.md)).
+cargo-dist generates most of this from one config: the build matrix, per-platform archives, checksums, the Homebrew formula push, the npm wrapper and the GitHub attestations. crates.io is one `cargo publish` step, and the mirror sync is one more. After publishing, a job installs from every channel on a clean machine and checks that `nightside --version` and the binary hash match. Not built yet: the mirror sync and the post-publish install check. In 0.1 and 0.2, dist builds the archives and the release workflow writes `SHA256SUMS`, the attestations, the npm packages and the Homebrew formula itself ([packaging/README.md](../packaging/README.md)).
 
 ### Signing
 
@@ -57,7 +59,7 @@ Homebrew on a Mac or Linux machine.
 
 #### Sources
 
-The static download from the onion mirror, checked against the release's `SHA256SUMS` and its GitHub build attestation (`gh attestation verify`), run from Tails or a USB stick. Package managers log installs and tie them to a machine. Not built in 0.1: the onion mirror, so this download path does not exist yet.
+The static download from the onion mirror, checked against the release's `SHA256SUMS` and its GitHub build attestation (`gh attestation verify`), run from Tails or a USB stick. Package managers log installs and tie them to a machine. Not built yet: the onion mirror, so this download path does not exist yet.
 
 ### Later
 

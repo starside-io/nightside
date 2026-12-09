@@ -151,12 +151,12 @@ nightside descriptor --out descriptor.cbor --form <sha256 hex> ...
 
 The script carries the SHA-256 of `nightside-form.wasm`, so the one hash covers the module too. Rebuild from the same tree and you get the same bytes, so anyone can check the published hash.
 
-## Not in 0.1
+## Not built
 
 - No receipt and no envelope id shown: receipts are 0.4.
-- No no-script paste page: 0.2.
 - No key addresses such as `tips@example.com` as `to`: they arrive with discovery at 0.4.
-- No drop serving the form script: the website serves it (0.2 for a drop).
+
+The no-script paste page and a drop serving the form script are built in 0.2, in the drop packages (`nightside-drop`, `@starside-io/nightside-drop`), not in this one.
 
 ## Building
 

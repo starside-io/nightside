@@ -43,7 +43,7 @@ Everything the suite writes (key files, envelopes, drop stores) goes in folders 
 
 ## Adapters
 
-`adapters/rust.mjs` runs the built `nightside` CLI and `nightside-drop` server, and for check 5 `armor-tool`, an example binary of nightside-armor (`crates/nightside-armor/examples/armor-tool.rs`), until the CLI reads and writes armor itself. `adapters/js.mjs` imports the built `packages/js/dist` and `packages/drop/dist` by path and runs `packages/drop/dist/serve.js` as the drop.
+`adapters/rust.mjs` runs the built `nightside` CLI and `nightside-drop` server, and for check 5 `armor-tool`, an example binary of nightside-armor (`crates/nightside-armor/examples/armor-tool.rs`), which calls the armor functions directly: the CLI reads and writes armor only inside `seal`, `open` and `inspect`. `adapters/js.mjs` imports the built `packages/js/dist` and `packages/drop/dist` by path and runs `packages/drop/dist/serve.js` as the drop.
 
 Every `.mjs` file in `adapters/` is a binding. It exports `create(root)`, which returns an object with a `name` and the operations the binding has. An operation the binding lacks is a string instead of a function: the reason, printed as "not applicable".
 

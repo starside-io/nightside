@@ -2,7 +2,7 @@
 
 Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design/nightside-protocol.html`).
 
-In 0.1 only the `http` and `onion` carriers are built, as one HTTP API carrying one compact envelope per message ([http.md](http.md)), and a `.nightside` file holds the same bytes ([spec/schema.md, Compact envelope](../schema.md#compact-envelope)). The DNS (0.5), relay (0.6), file, QR and folder carriers, the multi-part upload API (0.3) and the text block (specified for 0.2 in [spec/armor.md](../armor.md), not built yet) are not built in 0.1 ([spec/schema.md, Deferred](../schema.md#deferred)); what this document says about them is design intent and may change.
+In 0.1 only the `http` and `onion` carriers are built, as one HTTP API carrying one compact envelope per message ([http.md](http.md)), and a `.nightside` file holds the same bytes ([spec/schema.md, Compact envelope](../schema.md#compact-envelope)). The text block ([spec/armor.md](../armor.md)) is built in 0.2. The DNS (0.5), relay (0.6), file, QR and folder carriers and the multi-part upload API (0.3) are not built ([spec/schema.md, Deferred](../schema.md#deferred)); what this document says about them is design intent and may change.
 
 ## Carriers: anything that can hold bytes
 

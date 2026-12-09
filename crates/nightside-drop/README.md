@@ -123,7 +123,7 @@ The brief for this crate named `tiny_http` 0.12.0. It is not used: with it, one 
 ## Not implemented
 
 - TLS: in front, as above.
-- Rate limiting (429 `busy`): not in 0.1. The carriers handler leaves it to the caller; this drop does none.
+- Rate limiting (429 `busy`): not built. The carriers handler leaves it to the caller; this drop does none.
 - SQLite: the store is a folder.
 - Tor: run an onion service in front; the drop does not embed one.
 - ETag and 304 for the descriptor and the form bundle (H5, H21 MAY).

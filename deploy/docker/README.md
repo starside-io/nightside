@@ -42,7 +42,7 @@ docker buildx build -f deploy/docker/Dockerfile --platform linux/amd64,linux/arm
 
 The build stage runs on the build machine's own platform and cross-compiles for the target, so neither platform needs emulation. It uses the Rust version of `rust-toolchain.toml`, `cargo build --locked` and the workspace release profile unchanged, and stops if `rust-toolchain.toml` and the builder image disagree.
 
-The release workflow builds the same Dockerfile from the tag, pushes it, and adds a GitHub build attestation for the image digest. To check a pulled image:
+The release workflow builds the same Dockerfile from the tag, pushes it, and adds a GitHub build attestation for the image digest. The package `ghcr.io/starside-io/nightside-drop` is private until the owner sets it public, once ([packaging/README.md](../../packaging/README.md#one-time-setup)); until then a pull without access to the organization fails. To check a pulled image:
 
 ```
 gh attestation verify oci://ghcr.io/starside-io/nightside-drop:0.2.0 --repo starside-io/nightside

@@ -10,7 +10,7 @@ Nightside has to run in browsers, phones, servers, serverless functions and a CL
 
 ### What gets built
 
-0.1 ships part of this table: the CLI binaries (six targets); the browser and Node through the WebAssembly npm packages (`@starside-io/nightside`, `@starside-io/nightside-carrier-http`, `@starside-io/nightside-drop`, `@starside-io/nightside-form`); and the drop as the `nightside-drop` binary (no SQLite, no Docker image) and the `@starside-io/nightside-drop` request handler. 0.2 adds the drop's Docker image. No package embeds Tor, in 0.1 or 0.2: a client reaches onion addresses through a Tor the user already runs, and a drop runs Tor next to it (spec/carriers/onion.md, O1). The rest of the table (napi-rs, UniFFI, PyO3 and the C ABI) is planned.
+0.1 and 0.2 ship part of this table: the CLI binaries (six targets); the browser and Node through the WebAssembly npm packages (`@starside-io/nightside`, `@starside-io/nightside-carrier-http`, `@starside-io/nightside-drop`, `@starside-io/nightside-form`); and the drop as the `nightside-drop` binary (no SQLite, no Docker image) and the `@starside-io/nightside-drop` request handler. 0.2 adds the drop's Docker image, `ghcr.io/starside-io/nightside-drop`. No package embeds Tor, in 0.1 or 0.2: a client reaches onion addresses through a Tor the user already runs, and a drop runs Tor next to it (spec/carriers/onion.md, O1). The rest of the table (napi-rs, UniFFI, PyO3 and the C ABI) is planned.
 
 | Target | Built with | Ships as | Who uses it |
 |---|---|---|---|
@@ -19,7 +19,7 @@ Nightside has to run in browsers, phones, servers, serverless functions and a CL
 | **Node and serverless** | napi-rs, or the WASM build where native code can't load | npm packages | Drops on Workers, Lambda, Vercel, Deno |
 | **Apple and Android** | UniFFI | Swift package, Kotlin library | Mobile apps, the Emissary desktop app |
 | **Python, Go and C** | PyO3, a C ABI | PyPI wheels, a C header for Go and anything else | Newsroom tooling, scripts, other servers |
-| **Drop server** | Rust | One binary; from 0.2 also one Docker image holding the drop only, with Tor run next to it, never inside it | Self-hosted and onion drops |
+| **Drop server** | Rust | One binary; from 0.2 also one Docker image, `ghcr.io/starside-io/nightside-drop`, holding the drop only, with Tor run next to it, never inside it | Self-hosted and onion drops |
 
 ### Versions
 
@@ -39,18 +39,18 @@ Semantic versions, all built from one tag so every target ships the same core. T
 
 | Step | What happens | Stops the release if |
 |---|---|---|
-| **1. Freeze** | Changelog, spec diff and new test vectors reviewed together, then a `vX.Y.Z` tag on `main`. In 0.1 the review is by hand; the release workflow only checks that the tag matches every version. | A wire change without a version bump; a tag that does not match the versions |
-| **2. Checks** | Tests, fuzzing of every parser, `cargo deny` and `cargo audit`, no `unsafe` in the core, dependency review. In 0.1 these run in the `ci` workflow on every pull request and push (tests, Clippy, `cargo deny` with the RustSec advisories, the `forbid(unsafe_code)` check, a lockfile diff), not in the release workflow; the release job tests the four JavaScript libraries and checks their sizes before publishing them. Fuzzing is not in 0.1. | Any finding not triaged |
-| **3. Build** | CI builds every target from the tag in pinned containers. In 0.1 the release workflow builds six CLI archives with dist on GitHub-hosted runners, with the toolchain pinned in `rust-toolchain.toml` and `cargo fetch --locked`; pinned containers are not in 0.1. | A target fails |
-| **4. Conformance** | Every binding seals and opens every vector, and opens what every other binding sealed. In 0.1 it runs in the `conformance` workflow on every pull request and push, not in the release workflow. | One byte differs |
+| **1. Freeze** | Changelog, spec diff and new test vectors reviewed together, then a `vX.Y.Z` tag on `main`. In 0.1 and 0.2 the review is by hand; the release workflow only checks that the tag matches every version. | A wire change without a version bump; a tag that does not match the versions |
+| **2. Checks** | Tests, fuzzing of every parser, `cargo deny` and `cargo audit`, no `unsafe` in the core, dependency review. In 0.1 and 0.2 these run in the `ci` workflow on every pull request and push (tests, Clippy, `cargo deny` with the RustSec advisories, the `forbid(unsafe_code)` check, a lockfile diff), not in the release workflow; the release job tests the four JavaScript libraries and checks their sizes before publishing them. Fuzzing is not built yet. | Any finding not triaged |
+| **3. Build** | CI builds every target from the tag in pinned containers. In 0.1 and 0.2 the release workflow builds six CLI archives with dist on GitHub-hosted runners, with the toolchain pinned in `rust-toolchain.toml` and `cargo fetch --locked`, and from 0.2 the drop image for `linux/amd64` and `linux/arm64` from `deploy/docker/Dockerfile`; pinned containers for the CLI build are not built yet. | A target fails |
+| **4. Conformance** | Every binding seals and opens every vector, and opens what every other binding sealed. In 0.1 and 0.2 it runs in the `conformance` workflow on every pull request and push, not in the release workflow. | One byte differs |
 | **5. Reproduce** | Optional, after publishing: a maintainer rebuilds on separate hardware and compares hashes with the release's `SHA256SUMS`. | Nothing: it runs after the release |
-| **6. Sign** | Sigstore adds npm provenance and build attestations. SBOM published with it. In 0.1: `SHA256SUMS` is written, the archives and `SHA256SUMS` get GitHub build attestations, and an integrity gate rebuilds `SHA256SUMS` and runs `gh attestation verify` on every file before anything publishes. The SBOM is not in 0.1. | A build attestation that does not verify; `SHA256SUMS` that does not match the archives |
-| **7. Publish** | GitHub release, npm, crates.io, the Homebrew tap and the onion mirror. Other channels come later; the Install tab lists them. In 0.1 every publishing job runs in the `release` GitHub environment, waits for its approval when a reviewer is required, and publishes with its token secrets: the GitHub release, npm with provenance, crates.io and the Homebrew formula. The onion mirror is not in 0.1. | The mirror and the clearnet hashes differ (not in 0.1: no mirror) |
+| **6. Sign** | Sigstore adds npm provenance and build attestations. SBOM published with it. In 0.1 and 0.2: `SHA256SUMS` is written, the archives and `SHA256SUMS` get GitHub build attestations, and an integrity gate rebuilds `SHA256SUMS` and runs `gh attestation verify` on every file before anything publishes. From 0.2 the drop image gets a build attestation for its digest. The SBOM is not built yet. | A build attestation that does not verify; `SHA256SUMS` that does not match the archives |
+| **7. Publish** | GitHub release, npm, crates.io, the Homebrew tap and the onion mirror. Other channels come later; the Install tab lists them. In 0.1 and 0.2 every publishing job runs in the `release` GitHub environment, waits for its approval when a reviewer is required, and publishes with its token secrets: the GitHub release, npm with provenance, crates.io and the Homebrew formula, and from 0.2 the drop image to `ghcr.io/starside-io/nightside-drop` (its package stays private until the owner sets it public, once). The onion mirror is not built yet. | The mirror and the clearnet hashes differ (no mirror yet) |
 | **8. Announce** | Release notes, plus a security advisory when a suite or default changes. |  |
 
 #### The CLI download is part of the threat model
 
-A source with scripts off needs the CLI first. It has to be downloadable over the onion mirror (not in 0.1), verifiable against the release's `SHA256SUMS` and its GitHub build attestation (`gh attestation verify`), and small enough to carry on a USB stick. A source should never need the clearnet to get it.
+A source with scripts off needs the CLI first. It has to be downloadable over the onion mirror (not built yet), verifiable against the release's `SHA256SUMS` and its GitHub build attestation (`gh attestation verify`), and small enough to carry on a USB stick. A source should never need the clearnet to get it.
 
 #### Audits
 
