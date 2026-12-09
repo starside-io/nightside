@@ -35,8 +35,22 @@
 //! `.nightside` file (nightside-armor), then run the very code of `POST
 //! {addr}/messages` from H6 step 3 on, so an envelope gets the same status,
 //! code, envelope id and stored bytes whichever path it came by.
+//!
+//! # Uploads and reading by pieces (0.3)
+//!
+//! `POST {addr}/uploads`, `PUT {addr}/uploads/{id}/{part}/{n}` and `POST
+//! {addr}/uploads/{id}/commit` (H24 to H27) are on when the descriptor's
+//! `limits.message` is larger than its `limits.compact` (decision 51), and
+//! [`HttpDrop::set_uploads`] turns them off regardless; off, every upload
+//! path is 404 `not-found`. `GET {addr}/messages/{id}/head` and `GET
+//! {addr}/messages/{id}/{part}/{n}` (H28) are always served, for every
+//! message however it arrived. A new upload's random generation (H29)
+//! comes in [`Request::random`], from the caller's entropy, as the time
+//! comes in [`Request::now`]. [`super::upload::sweep`] removes dead chunks
+//! (H29); a drop runs it at least once a day.
 
 use alloc::borrow::Cow;
+use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
@@ -50,18 +64,23 @@ use nightside_core::{
 };
 
 use super::MEDIA_TYPE;
+use super::addr::parse_number;
 use super::addr::{REQUEST_TARGET_MAX_LEN, Route, route, split_target};
-use super::check::{StartError, api_carriers, check_descriptor, check_message_via, compact_cap};
+use super::check::{
+    StartError, api_carriers, check_descriptor, check_message_via, check_upload_header,
+    compact_cap, declared_bytes, descriptor_takes_uploads, message_cap,
+};
 use super::date::http_date;
 use super::error::{ErrorCode, encode_error};
-use super::expiry::{commit_hour, expires_at};
+use super::expiry::{TAKEN_PROFILES, commit_hour, expires_at, ttl};
 use super::form::{boundary, single_part};
 use super::page::{CSP, HTML_MEDIA_TYPE, paste_page, result_page};
 use super::store::{
-    Cursor, INDEX_PREFIX, PutOutcome, Store, StoreOp, StoreReply, StoredMessage, apply, index_key,
-    index_value, message_key, message_value, next_cursor, parse_index_key, parse_index_value,
-    replay_key,
+    Cursor, GENERATION_LEN, INDEX_PREFIX, PutOutcome, Store, StoreOp, StoreReply, StoredMessage,
+    apply, index_key, index_value, message_key, message_value, next_cursor, parse_index_key,
+    parse_index_value, replay_key, upload_key,
 };
+use super::upload::{ChunkPut, CommitUpload, Flow, Next, Open, Read, ReadKind, Ttls};
 use super::wire::{Ack, CURSOR_MAX_LEN, Inbox, InboxEntry, PAGE};
 
 /// The largest `POST {addr}/inbox/ack` body, in bytes (H15).
@@ -90,11 +109,17 @@ pub const FORM_SCRIPT_MEDIA_TYPE: &str = "text/javascript; charset=utf-8";
 /// `Content-Type` of the form module (H21).
 pub const FORM_WASM_MEDIA_TYPE: &str = "application/wasm";
 
+/// `Content-Type` of a bare chunk, in `PUT {addr}/uploads/{id}/{part}/{n}`
+/// and in the response to `GET {addr}/messages/{id}/{part}/{n}` (H3, H25,
+/// H28, decision 54).
+pub const CHUNK_MEDIA_TYPE: &str = "application/octet-stream";
+
 const ALLOW_DESCRIPTOR: &str = "GET, HEAD, OPTIONS";
 const ALLOW_PASTE: &str = "GET, HEAD, POST";
 const ALLOW_FILE: &str = "POST";
 const ALLOW_POST: &str = "POST, OPTIONS";
 const ALLOW_GET: &str = "GET, OPTIONS";
+const ALLOW_PUT: &str = "PUT, OPTIONS";
 
 /// One request, as the caller read it. Header field names are the
 /// caller's to match without regard to case.
@@ -120,6 +145,10 @@ pub struct Request<'a> {
     pub via: Option<&'a str>,
     /// The drop's clock, Unix time in seconds.
     pub now: u64,
+    /// 16 fresh random bytes from the caller's entropy, used only as the
+    /// generation of an upload this request opens (H29). Not a secret and
+    /// never sent; any other request ignores them.
+    pub random: [u8; GENERATION_LEN],
 }
 
 /// One response. The caller writes the status, every header, and the
@@ -235,7 +264,7 @@ impl fmt::Display for ConfigError {
 enum Plan {
     Respond(Response),
     Inbox(Option<Cursor>),
-    Fetch([u8; 32]),
+    Read(Read),
     Ack(Vec<[u8; 32]>, Vec<ProfileId>),
 }
 
@@ -252,29 +281,30 @@ enum State {
     Replay(Plan),
     InboxList(Option<Cursor>),
     InboxGet(InboxPage),
-    Fetch,
     AckGet(AckRun),
     AckDeleteIndex(AckRun),
     AckDeleteMessage(AckRun),
+    AckDeleteUpload(AckRun),
+    Upload(Box<Flow>),
 }
 
 /// What the index write of a commit needs.
 #[derive(Debug)]
-struct Commit {
-    id: [u8; 32],
-    hour: u64,
-    ttl: u64,
-    size: u32,
+pub(super) struct Commit {
+    pub(super) id: [u8; 32],
+    pub(super) hour: u64,
+    pub(super) ttl: u64,
+    pub(super) size: u64,
 }
 
 impl Commit {
     /// The create-if-absent put of the index entry for commit hour
-    /// `hour` and envelope length `size`, expiring with the message entry
-    /// of that hour.
-    fn index_put(&self, hour: u64, size: u32) -> StoreOp {
+    /// `hour` and compact envelope length `size`, expiring with the
+    /// message entry of that hour.
+    fn index_put(&self, hour: u64, size: u64) -> StoreOp {
         StoreOp::Put {
             key: index_key(hour, &self.id),
-            value: index_value(size).to_vec(),
+            value: index_value(size),
             expiry: expires_at(hour, self.ttl),
         }
     }
@@ -314,6 +344,11 @@ pub struct HttpDrop {
     onion_location: Option<String>,
     /// The form script and module, when served (H21).
     bundle: Option<(Vec<u8>, Vec<u8>)>,
+    /// Whether uploads are allowed by the operator; they are on only when
+    /// the descriptor also allows them (decision 51).
+    uploads: bool,
+    /// The most uploads open at once, if capped (H27).
+    max_open_uploads: Option<u32>,
 }
 
 impl HttpDrop {
@@ -350,7 +385,40 @@ impl HttpDrop {
             no_script: false,
             onion_location: None,
             bundle: None,
+            uploads: true,
+            max_open_uploads: None,
         })
+    }
+
+    /// Turns the upload API off, or back on (H23, decision 51). Uploads
+    /// are on only when this is on (the default) and the descriptor's
+    /// `limits.message` is larger than its `limits.compact`. Off, `POST
+    /// {addr}/uploads` and every path under `{addr}/uploads/` are 404
+    /// `not-found`. Reading by pieces (H28) stays on either way.
+    pub fn set_uploads(&mut self, on: bool) {
+        self.uploads = on;
+    }
+
+    /// Whether this drop takes uploads now.
+    pub fn takes_uploads(&self) -> bool {
+        self.uploads && descriptor_takes_uploads(&self.descriptor)
+    }
+
+    /// Caps the number of uploads held at once, or not (`None`, the
+    /// default). A new upload over the cap gets 503 `full` at open (H27);
+    /// opening an upload already held is never refused by it. Every upload
+    /// entry counts until it expires, committed or not, at most 25 hours.
+    pub fn set_max_open_uploads(&mut self, cap: Option<u32>) {
+        self.max_open_uploads = cap;
+    }
+
+    /// The ttl of each profile this drop takes, for the flows that read a
+    /// profile from a stored header.
+    fn ttls(&self) -> Ttls {
+        TAKEN_PROFILES
+            .iter()
+            .filter_map(|&p| Some((p, ttl(&self.descriptor.profiles, p)?)))
+            .collect()
     }
 
     /// Offers, or stops offering, the no-script paths: `GET {addr}/paste`,
@@ -458,6 +526,14 @@ impl HttpDrop {
             ("POST", Some((Route::Ack, _))) => ACK_BODY_MAX_LEN,
             ("POST", Some((Route::Paste | Route::File, base))) if self.no_script => {
                 form_body_cap(compact_cap(&self.descriptor, self.carrier_of(via, base)))
+            }
+            ("POST", Some((Route::Uploads | Route::UploadCommit(_), base)))
+                if self.takes_uploads() =>
+            {
+                compact_cap(&self.descriptor, self.carrier_of(via, base))
+            }
+            ("PUT", Some((Route::UploadChunk { .. }, _))) if self.takes_uploads() => {
+                nightside_core::FULL as u64
             }
             _ => 0,
         }
@@ -572,6 +648,9 @@ impl HttpDrop {
         let off = match found {
             Route::Paste | Route::File => !self.no_script,
             Route::FormScript | Route::FormWasm => self.bundle.is_none(),
+            Route::Uploads | Route::UploadChunk { .. } | Route::UploadCommit(_) => {
+                !self.takes_uploads()
+            }
             _ => false,
         };
         if off {
@@ -591,9 +670,16 @@ impl HttpDrop {
         match found {
             Route::Descriptor => Step::Done(self.descriptor_response(request, query, has_body)),
             Route::Messages => self.send(request, query, base),
-            Route::Inbox | Route::Message(_) | Route::Ack => {
-                self.owner(request, found, query, has_body)
+            Route::Inbox
+            | Route::Message(_)
+            | Route::Ack
+            | Route::MessageHead(_)
+            | Route::MessageChunk { .. } => self.owner(request, found, query, has_body),
+            Route::Uploads => self.open_upload(request, query, base),
+            Route::UploadChunk { id, part, index } => {
+                self.put_chunk(request, query, id, part, index)
             }
+            Route::UploadCommit(id) => self.commit_upload(request, query, id, base),
             Route::Paste | Route::File => {
                 self.no_script_path(request, found, query, has_body, base)
             }
@@ -800,9 +886,7 @@ impl HttpDrop {
             Ok(accepted) => accepted,
             Err(code) => return fail(code),
         };
-        let Ok(size) = u32::try_from(envelope.len()) else {
-            return fail(ErrorCode::TooLarge);
-        };
+        let size = envelope.len() as u64;
         let hour = commit_hour(now);
         let id = accepted.envelope_id.as_bytes();
         let value = message_value(hour, accepted.profile, envelope);
@@ -825,9 +909,132 @@ impl HttpDrop {
         Step::Store(StoreOp::HasRoom { bytes }, pending)
     }
 
-    /// The three owner endpoints: method, then for ack the media type and
-    /// size, then owner authentication (H7) before anything that depends
-    /// on the path, the query or the body (H1).
+    /// `POST {addr}/uploads` (H24): steps 2 to 6 here (step 1, the rate,
+    /// is the caller's), then room and open through the store.
+    fn open_upload(&self, request: &Request<'_>, query: Option<&str>, base: Option<usize>) -> Step {
+        let now = request.now;
+        if request.method != "POST" {
+            return Step::Done(method_not_allowed(now, ALLOW_POST));
+        }
+        if query.is_some() {
+            return done_error(now, ErrorCode::Malformed);
+        }
+        if request.content_type != [MEDIA_TYPE] {
+            return done_error(now, ErrorCode::MediaType);
+        }
+        let carrier = self.carrier_of(request.via, base);
+        let cap = compact_cap(&self.descriptor, carrier);
+        if request.content_length.is_some_and(|len| len > cap) {
+            return done_error(now, ErrorCode::TooLarge);
+        }
+        let accepted = match check_upload_header(&self.descriptor, carrier, request.body) {
+            Ok(accepted) => accepted,
+            Err(code) => return done_error(now, code),
+        };
+        let Some(declared) = declared_bytes(&accepted.header) else {
+            return done_error(now, ErrorCode::TooLarge);
+        };
+        let open = Open::new(
+            accepted.envelope_id.0,
+            request.body,
+            &accepted.header,
+            declared,
+            now,
+            request.random,
+            self.max_open_uploads,
+        );
+        self.upload_step(now, open.first())
+    }
+
+    /// `PUT {addr}/uploads/{id}/{part}/{n}` (H25): steps 2 and 3 as far as
+    /// the path goes here, the rest through the store.
+    fn put_chunk(
+        &self,
+        request: &Request<'_>,
+        query: Option<&str>,
+        id: &str,
+        part: &str,
+        index: &str,
+    ) -> Step {
+        let now = request.now;
+        if request.method != "PUT" {
+            return Step::Done(method_not_allowed(now, ALLOW_PUT));
+        }
+        if query.is_some() {
+            return done_error(now, ErrorCode::Malformed);
+        }
+        if request.content_type != [CHUNK_MEDIA_TYPE] {
+            return done_error(now, ErrorCode::MediaType);
+        }
+        let (Ok(id), Some(part), Some(index)) = (
+            EnvelopeId::from_base32(id),
+            parse_number(part).filter(|&p| p >= 1),
+            parse_number(index),
+        ) else {
+            return done_error(now, ErrorCode::NotFound);
+        };
+        let full = nightside_core::FULL as u64;
+        let too_large = request.content_length.is_some_and(|len| len > full)
+            || request.body.len() as u64 > full;
+        let put = ChunkPut::new(id.0, part, index, too_large, request.body, self.ttls());
+        self.upload_step(now, put.first())
+    }
+
+    /// `POST {addr}/uploads/{id}/commit` (H26): steps 2 and 3 here, the
+    /// rest through the store.
+    fn commit_upload(
+        &self,
+        request: &Request<'_>,
+        query: Option<&str>,
+        id: &str,
+        base: Option<usize>,
+    ) -> Step {
+        let now = request.now;
+        if request.method != "POST" {
+            return Step::Done(method_not_allowed(now, ALLOW_POST));
+        }
+        if query.is_some() {
+            return done_error(now, ErrorCode::Malformed);
+        }
+        if request.content_type != [MEDIA_TYPE] {
+            return done_error(now, ErrorCode::MediaType);
+        }
+        let carrier = self.carrier_of(request.via, base);
+        let cap = compact_cap(&self.descriptor, carrier);
+        if request.content_length.is_some_and(|len| len > cap) || request.body.len() as u64 > cap {
+            return done_error(now, ErrorCode::TooLarge);
+        }
+        let Ok(id) = EnvelopeId::from_base32(id) else {
+            return done_error(now, ErrorCode::NotFound);
+        };
+        let commit = CommitUpload::new(
+            id.0,
+            request.body,
+            message_cap(&self.descriptor, carrier),
+            self.ttls(),
+            now,
+        );
+        self.upload_step(now, commit.first())
+    }
+
+    /// The step of an upload flow's first move.
+    fn upload_step(&self, now: u64, next: Next) -> Step {
+        let pending = |state| Pending {
+            now,
+            retry_after: self.retry_after,
+            html: None,
+            state,
+        };
+        match next {
+            Next::Done(response) => Step::Done(response),
+            Next::Store(op, flow) => Step::Store(op, pending(State::Upload(flow))),
+            Next::Commit(op, commit) => Step::Store(op, pending(State::SendMessage(commit))),
+        }
+    }
+
+    /// The owner endpoints: method, then for ack the media type and size,
+    /// then owner authentication (H7) before anything that depends on the
+    /// path, the query or the body (H1).
     fn owner(
         &self,
         request: &Request<'_>,
@@ -864,13 +1071,30 @@ impl HttpDrop {
                 (false, None) => Plan::Inbox(None),
                 (false, Some(Some(cursor))) => Plan::Inbox(Some(cursor)),
             },
-            Route::Message(text) => {
+            Route::Message(text)
+            | Route::MessageHead(text)
+            | Route::MessageChunk { id: text, .. } => {
+                let kind = match found {
+                    // The largest compact cap any address gives: every
+                    // message a drop must serve whole (H28, decision 61)
+                    // is under it, and a message posted whole always is.
+                    Route::Message(_) => Some(ReadKind::Whole {
+                        cap: self.descriptor.limits.compact,
+                    }),
+                    Route::MessageChunk { part, index, .. } => {
+                        match (parse_number(part).filter(|&p| p >= 1), parse_number(index)) {
+                            (Some(part), Some(index)) => Some(ReadKind::Chunk { part, index }),
+                            _ => None,
+                        }
+                    }
+                    _ => Some(ReadKind::Head),
+                };
                 if query.is_some() || has_body {
                     Plan::Respond(error(now, ErrorCode::Malformed))
                 } else {
-                    match EnvelopeId::from_base32(text) {
-                        Ok(id) => Plan::Fetch(id.0),
-                        Err(_) => Plan::Respond(error(now, ErrorCode::NotFound)),
+                    match (EnvelopeId::from_base32(text), kind) {
+                        (Ok(id), Some(kind)) => Plan::Read(Read::new(id.0, kind)),
+                        _ => Plan::Respond(error(now, ErrorCode::NotFound)),
                     }
                 }
             }
@@ -1007,9 +1231,7 @@ impl Pending {
                 None => committed(),
                 // The hour and the size are the stored copy's: a repeat
                 // with the same header may carry other chunks (H6).
-                Some(value) => match StoredMessage::parse(&value)
-                    .and_then(|m| Some((m.hour, u32::try_from(m.envelope.len()).ok()?)))
-                {
+                Some(value) => match StoredMessage::parse(&value).map(|m| (m.hour, m.size())) {
                     Some((hour, size)) => {
                         Step::Store(commit.index_put(hour, size), next(State::SendIndex))
                     }
@@ -1034,12 +1256,11 @@ impl Pending {
                         };
                         Step::Store(op, next(State::InboxList(cursor)))
                     }
-                    Plan::Fetch(id) => Step::Store(
-                        StoreOp::Get {
-                            key: message_key(&id),
-                        },
-                        next(State::Fetch),
-                    ),
+                    Plan::Read(read) => match read.first() {
+                        Next::Store(op, flow) => Step::Store(op, next(State::Upload(flow))),
+                        Next::Done(response) => Step::Done(response),
+                        Next::Commit(..) => Step::Done(bare(now, 500)),
+                    },
                     Plan::Ack(ids, archive) => ack_next(
                         next(State::SendIndex),
                         AckRun {
@@ -1078,22 +1299,11 @@ impl Pending {
                     else {
                         return Step::Done(bare(now, 500));
                     };
-                    page.entries.push(InboxEntry {
-                        id,
-                        size: u64::from(size),
-                        time,
-                    });
+                    page.entries.push(InboxEntry { id, size, time });
                 }
                 page.next += 1;
                 inbox_next(next(State::SendIndex), page)
             }
-            (State::Fetch, StoreReply::Get(value)) => match value {
-                None => done_error(now, ErrorCode::NotFound),
-                Some(value) => match StoredMessage::parse(&value) {
-                    Some(stored) => Step::Done(cbor_response(now, stored.envelope.to_vec())),
-                    None => Step::Done(bare(now, 500)),
-                },
-            },
             (State::AckGet(mut run), StoreReply::Get(value)) => {
                 let Some(value) = value else {
                     run.next += 1;
@@ -1122,10 +1332,26 @@ impl Pending {
                 };
                 Step::Store(op, next(State::AckDeleteMessage(run)))
             }
-            (State::AckDeleteMessage(mut run), StoreReply::Delete) => {
+            (State::AckDeleteMessage(run), StoreReply::Delete) => {
+                // An ack deletes the message's upload too (H10, H27); its
+                // chunks are left to the sweep (H29).
+                let Some(id) = run.ids.get(run.next) else {
+                    return Step::Done(bare(now, 500));
+                };
+                let op = StoreOp::Delete {
+                    key: upload_key(id),
+                };
+                Step::Store(op, next(State::AckDeleteUpload(run)))
+            }
+            (State::AckDeleteUpload(mut run), StoreReply::Delete) => {
                 run.next += 1;
                 ack_next(next(State::SendIndex), run)
             }
+            (State::Upload(flow), reply) => match (*flow).resume(reply, now, retry_after) {
+                Next::Store(op, flow) => Step::Store(op, next(State::Upload(flow))),
+                Next::Done(response) => Step::Done(response),
+                Next::Commit(op, commit) => Step::Store(op, next(State::SendMessage(commit))),
+            },
             _ => Step::Done(bare(now, 500)),
         }
     }
@@ -1190,7 +1416,7 @@ fn base_headers(now: u64, cache: &str) -> Vec<(String, String)> {
 }
 
 /// A response with no body: 204, 414, 500.
-fn bare(now: u64, status: u16) -> Response {
+pub(super) fn bare(now: u64, status: u16) -> Response {
     Response {
         status,
         headers: base_headers(now, "no-store"),
@@ -1221,8 +1447,20 @@ fn html_response(now: u64, status: u16, body: Vec<u8>, onion: Option<&str>) -> R
     }
 }
 
+/// 200 with a bare chunk (H28) that must not be cached.
+pub(super) fn octet_response(now: u64, body: Vec<u8>) -> Response {
+    let mut headers = base_headers(now, "no-store");
+    headers.push(header("Content-Type", CHUNK_MEDIA_TYPE));
+    Response {
+        status: 200,
+        headers,
+        body,
+        code: None,
+    }
+}
+
 /// 200 with a CBOR body that must not be cached.
-fn cbor_response(now: u64, body: Vec<u8>) -> Response {
+pub(super) fn cbor_response(now: u64, body: Vec<u8>) -> Response {
     let mut headers = base_headers(now, "no-store");
     headers.push(header("Content-Type", MEDIA_TYPE));
     Response {
@@ -1235,7 +1473,7 @@ fn cbor_response(now: u64, body: Vec<u8>) -> Response {
 
 /// The error response for `code` (H4), with `WWW-Authenticate` on 401.
 /// Never echoes the request.
-fn error(now: u64, code: ErrorCode) -> Response {
+pub(super) fn error(now: u64, code: ErrorCode) -> Response {
     let mut headers = base_headers(now, "no-store");
     headers.push(header("Content-Type", MEDIA_TYPE));
     if code == ErrorCode::Auth {
@@ -1253,7 +1491,7 @@ fn done_error(now: u64, code: ErrorCode) -> Step {
     Step::Done(error(now, code))
 }
 
-fn error_with_retry(now: u64, code: ErrorCode, retry_after: u64) -> Response {
+pub(super) fn error_with_retry(now: u64, code: ErrorCode, retry_after: u64) -> Response {
     let mut response = error(now, code);
     response
         .headers
@@ -1271,7 +1509,7 @@ fn method_not_allowed(now: u64, allow: &str) -> Response {
 fn preflight(now: u64) -> Response {
     let mut response = bare(now, 204);
     response.headers.extend([
-        header("Access-Control-Allow-Methods", "GET, POST"),
+        header("Access-Control-Allow-Methods", "GET, POST, PUT"),
         header(
             "Access-Control-Allow-Headers",
             "Authorization, Content-Type",

@@ -42,6 +42,17 @@ pub const FORM_SCRIPT_PATH: &str = "/nightside-form.js";
 /// bundle.
 pub const FORM_WASM_PATH: &str = "/nightside-form.wasm";
 
+/// `POST {addr}/uploads` (H24), and the prefix of `PUT
+/// {addr}/uploads/{id}/{part}/{n}` (H25) and `POST
+/// {addr}/uploads/{id}/commit` (H26), when the drop takes uploads.
+pub const UPLOADS_PATH: &str = "/uploads";
+
+/// The last segment of `POST {addr}/uploads/{id}/commit` (H26).
+pub const COMMIT_SEGMENT: &str = "commit";
+
+/// The last segment of `GET {addr}/messages/{id}/head` (H28).
+pub const HEAD_SEGMENT: &str = "head";
+
 /// The longest request target a drop takes, in bytes (H15). Over it, 414
 /// with no body.
 pub const REQUEST_TARGET_MAX_LEN: usize = 512;
@@ -190,6 +201,57 @@ pub enum Route<'a> {
     FormScript,
     /// `{addr}/nightside-form.wasm` (H21), as [`Route::FormScript`].
     FormWasm,
+    /// `{addr}/uploads` (H24). Known only when the drop takes uploads; the
+    /// handler answers 404 otherwise, as for every upload path.
+    Uploads,
+    /// `{addr}/uploads/{id}/{part}/{n}` (H25). Holds the three segments as
+    /// received, not yet checked (H25 step 3).
+    UploadChunk {
+        /// The `{id}` segment.
+        id: &'a str,
+        /// The `{part}` segment.
+        part: &'a str,
+        /// The `{n}` segment.
+        index: &'a str,
+    },
+    /// `{addr}/uploads/{id}/commit` (H26). Holds the `{id}` segment as
+    /// received.
+    UploadCommit(&'a str),
+    /// `{addr}/messages/{id}/head` (H28). Holds the `{id}` segment as
+    /// received, checked after owner authentication.
+    MessageHead(&'a str),
+    /// `{addr}/messages/{id}/{part}/{n}` (H28). Holds the three segments as
+    /// received, checked after owner authentication.
+    MessageChunk {
+        /// The `{id}` segment.
+        id: &'a str,
+        /// The `{part}` segment.
+        part: &'a str,
+        /// The `{n}` segment.
+        index: &'a str,
+    },
+}
+
+/// Reads a `{part}` or `{n}` path segment: decimal with no sign and no
+/// leading zero, at most `u64::MAX` (H25, H28). `None` for anything else,
+/// which the drop answers 404 `not-found`.
+pub fn parse_number(text: &str) -> Option<u64> {
+    let bytes = text.as_bytes();
+    let canonical = match bytes {
+        [] => false,
+        [b'0'] => true,
+        [first, ..] => *first != b'0' && bytes.iter().all(u8::is_ascii_digit),
+    };
+    if !canonical {
+        return None;
+    }
+    let mut value: u64 = 0;
+    for &b in bytes {
+        value = value
+            .checked_mul(10)?
+            .checked_add(u64::from(b.wrapping_sub(b'0')))?;
+    }
+    Some(value)
 }
 
 /// Splits a request target (origin form) into its path and its query.
@@ -211,9 +273,41 @@ fn endpoint(rest: &str) -> Option<Route<'_>> {
         FILE_PATH => Some(Route::File),
         FORM_SCRIPT_PATH => Some(Route::FormScript),
         FORM_WASM_PATH => Some(Route::FormWasm),
+        UPLOADS_PATH => Some(Route::Uploads),
         _ => {
-            let id = rest.strip_prefix(MESSAGES_PATH)?.strip_prefix('/')?;
-            (!id.is_empty() && !id.contains('/')).then_some(Route::Message(id))
+            // `/messages/` or `/uploads/`, then one to three segments, none
+            // of them empty.
+            let (uploads, tail) = match rest.strip_prefix(MESSAGES_PATH) {
+                Some(tail) => (false, tail),
+                None => (true, rest.strip_prefix(UPLOADS_PATH)?),
+            };
+            let mut segments = tail.strip_prefix('/')?.split('/');
+            let first = segments.next()?;
+            let second = segments.next();
+            let third = segments.next();
+            if segments.next().is_some()
+                || first.is_empty()
+                || second.is_some_and(str::is_empty)
+                || third.is_some_and(str::is_empty)
+            {
+                return None;
+            }
+            match (uploads, second, third) {
+                (false, None, None) => Some(Route::Message(first)),
+                (false, Some(HEAD_SEGMENT), None) => Some(Route::MessageHead(first)),
+                (true, Some(COMMIT_SEGMENT), None) => Some(Route::UploadCommit(first)),
+                (false, Some(part), Some(index)) => Some(Route::MessageChunk {
+                    id: first,
+                    part,
+                    index,
+                }),
+                (true, Some(part), Some(index)) => Some(Route::UploadChunk {
+                    id: first,
+                    part,
+                    index,
+                }),
+                _ => None,
+            }
         }
     }
 }
@@ -339,10 +433,49 @@ mod tests {
             route(&paths, "/v1/messages/abc"),
             Some((Route::Message("abc"), Some(0)))
         );
+        assert_eq!(
+            route(&paths, "/v1/messages/a/0/1"),
+            Some((
+                Route::MessageChunk {
+                    id: "a",
+                    part: "0",
+                    index: "1"
+                },
+                Some(0)
+            ))
+        );
+        assert_eq!(
+            route(&paths, "/v1/messages/a/head"),
+            Some((Route::MessageHead("a"), Some(0)))
+        );
+        assert_eq!(route(&paths, "/uploads"), Some((Route::Uploads, Some(1))));
+        assert_eq!(
+            route(&paths, "/v1/uploads/a/commit"),
+            Some((Route::UploadCommit("a"), Some(0)))
+        );
+        assert_eq!(
+            route(&paths, "/v1/uploads/a/1/00"),
+            Some((
+                Route::UploadChunk {
+                    id: "a",
+                    part: "1",
+                    index: "00"
+                },
+                Some(0)
+            ))
+        );
         // "/v1/messages/abc" under "" would be an unknown path; "/v1" wins.
         for unknown in [
             "/v1/messages/",
-            "/v1/messages/a/0/1",
+            "/v1/messages/a/0/1/2",
+            "/v1/messages/a/0",
+            "/v1/messages/a//1",
+            "/v1/messages/a/0/",
+            "/v1/messages//head",
+            "/v1/uploads/",
+            "/v1/uploads/a",
+            "/v1/uploads/a/head",
+            "/v1/uploads//commit",
             "/v2/inbox",
             "/v1/inbox/",
             "/v1",
@@ -355,5 +488,29 @@ mod tests {
         );
         assert_eq!(split_target("/v1/inbox?"), ("/v1/inbox", Some("")));
         assert_eq!(split_target("/v1/inbox"), ("/v1/inbox", None));
+    }
+
+    #[test]
+    fn numbers_in_paths() {
+        assert_eq!(parse_number("0"), Some(0));
+        assert_eq!(parse_number("7"), Some(7));
+        assert_eq!(parse_number("1024"), Some(1_024));
+        assert_eq!(parse_number("18446744073709551615"), Some(u64::MAX));
+        for bad in [
+            "",
+            "00",
+            "01",
+            "+1",
+            "-1",
+            " 1",
+            "1 ",
+            "1e3",
+            "0x1",
+            "18446744073709551616",
+            "99999999999999999999999999",
+            "\u{661}",
+        ] {
+            assert_eq!(parse_number(bad), None, "{bad:?}");
+        }
     }
 }

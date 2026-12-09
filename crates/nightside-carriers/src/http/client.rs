@@ -6,20 +6,40 @@
 //!
 //! The owner calls are signed here (H7): each takes the owner private
 //! key, the owner's clock and one [`Entropy`].
+//!
+//! # Uploads (0.3)
+//!
+//! A sender with a message whose compact envelope is over the compact cap
+//! (see [`send_caps`]) uploads it (H23 to H27): [`upload_open_request`]
+//! with the header, [`read_upload_state`] for what the drop holds,
+//! [`upload_chunk_request`] for each chunk [`UploadState::missing`] names
+//! (in any order, at most 4 in flight), then [`upload_commit_request`]
+//! with part 0. Every call is idempotent: after any lost request or
+//! response the sender opens again and sends what is missing (H27). The
+//! owner reads such a message with [`head_request`] and [`chunk_request`]
+//! (H28).
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
 use nightside_core::{
-    CarrierKind, Descriptor, Entropy, Envelope, EnvelopeId, Error, Fingerprint, OwnerPrivateKey,
-    RequestParts, base32, body_hash, owner_request, sign_owner_request,
+    CarrierKind, Descriptor, Entropy, Envelope, EnvelopeHead, EnvelopeId, Error, Fingerprint,
+    Header, OwnerPrivateKey, RequestParts, base32, body_hash, owner_request, sealed_chunk_len,
+    sign_owner_request,
 };
 
 use super::MEDIA_TYPE;
-use super::addr::{ACK_PATH, INBOX_PATH, MESSAGES_PATH, check_addr, descriptor_url};
+use super::addr::{
+    ACK_PATH, COMMIT_SEGMENT, HEAD_SEGMENT, INBOX_PATH, MESSAGES_PATH, UPLOADS_PATH, check_addr,
+    descriptor_url,
+};
 use super::error::{ErrorCode, decode_error};
-use super::wire::{Ack, CURSOR_MAX_LEN, Inbox};
+use super::wire::{Ack, CURSOR_MAX_LEN, Inbox, UploadState, encode_part_chunks};
+
+/// `Content-Type` of a bare chunk in `PUT {addr}/uploads/{id}/{part}/{n}`
+/// (H25, decision 54).
+pub const CHUNK_CONTENT_TYPE: &str = "application/octet-stream";
 
 /// One request to send. The caller adds `Host` and `Content-Length`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -221,6 +241,126 @@ pub fn ack_request(
     owner_call(key, addr, "POST", ACK_PATH, body, time, entropy)
 }
 
+/// The compact cap `C` and the message cap `M` for sending through
+/// `addr` (H6 step 3, H23, decision 51): the descriptor's `limits.compact`
+/// and `limits.message`, each lowered to the `max` of the carrier entry
+/// that lists `addr`, if it has one. With an address the descriptor does
+/// not list, the smallest `max` of its `http` and `onion` entries. A
+/// message whose compact envelope is at most `C` is sent whole
+/// ([`send_request`]); a larger one, up to `M`, is uploaded.
+pub fn send_caps(descriptor: &Descriptor, addr: &str) -> (u64, u64) {
+    let api = || {
+        descriptor
+            .carriers
+            .iter()
+            .filter(|c| matches!(c.kind, CarrierKind::Http | CarrierKind::Onion))
+    };
+    let max = match api().find(|c| c.addrs.iter().any(|a| a == addr)) {
+        Some(carrier) => carrier.max,
+        None => api().filter_map(|c| c.max).min(),
+    };
+    let cap = |limit: u64| max.map_or(limit, |m| m.min(limit));
+    (
+        cap(descriptor.limits.compact),
+        cap(descriptor.limits.message),
+    )
+}
+
+/// `POST {addr}/uploads` with the exact header bytes, the first element
+/// of the compact envelope (H24). Opening is also how a sender resumes.
+pub fn upload_open_request(addr: &str, header_bytes: &[u8]) -> ClientRequest {
+    ClientRequest {
+        method: "POST".into(),
+        url: url(addr, UPLOADS_PATH),
+        headers: alloc::vec![header("Content-Type", MEDIA_TYPE)],
+        body: header_bytes.to_vec(),
+    }
+}
+
+fn upload_url(addr: &str, id: &EnvelopeId, tail: &str) -> String {
+    let mut target = String::from(UPLOADS_PATH);
+    target.push('/');
+    target.push_str(&id.to_base32());
+    target.push('/');
+    target.push_str(tail);
+    url(addr, &target)
+}
+
+/// `PUT {addr}/uploads/{id}/{part}/{n}` with one sealed chunk of part
+/// `part` (1 to N) at `index`, bare (H25). The chunk is not checked here;
+/// a chunk of the wrong length gets 422 `layout`.
+pub fn upload_chunk_request(
+    addr: &str,
+    id: &EnvelopeId,
+    part: u64,
+    index: u64,
+    chunk: &[u8],
+) -> ClientRequest {
+    ClientRequest {
+        method: "PUT".into(),
+        url: upload_url(addr, id, &alloc::format!("{part}/{index}")),
+        headers: alloc::vec![header("Content-Type", CHUNK_CONTENT_TYPE)],
+        body: chunk.to_vec(),
+    }
+}
+
+/// `POST {addr}/uploads/{id}/commit` with part 0, the sealed manifest, as
+/// `part-chunks` (H26).
+///
+/// # Errors
+///
+/// [`ClientError::Request`] for no chunk.
+pub fn upload_commit_request<C: AsRef<[u8]>>(
+    addr: &str,
+    id: &EnvelopeId,
+    part0: &[C],
+) -> Result<ClientRequest, ClientError> {
+    Ok(ClientRequest {
+        method: "POST".into(),
+        url: upload_url(addr, id, COMMIT_SEGMENT),
+        headers: alloc::vec![header("Content-Type", MEDIA_TYPE)],
+        body: encode_part_chunks(part0).map_err(ClientError::Request)?,
+    })
+}
+
+/// `GET {addr}/messages/{id}/head` (H28), signed.
+///
+/// # Errors
+///
+/// [`ClientError::Request`] for a signing failure.
+pub fn head_request(
+    key: &OwnerPrivateKey,
+    addr: &str,
+    id: &EnvelopeId,
+    time: u64,
+    entropy: Entropy,
+) -> Result<ClientRequest, ClientError> {
+    let target = alloc::format!("{MESSAGES_PATH}/{}/{HEAD_SEGMENT}", id.to_base32());
+    owner_call(key, addr, "GET", &target, Vec::new(), time, entropy)
+}
+
+/// `GET {addr}/messages/{id}/{part}/{n}` (H28), signed: chunk `index` of
+/// part `part`, 1 to N.
+///
+/// # Errors
+///
+/// [`ClientError::Request`] for part 0 or a signing failure.
+pub fn chunk_request(
+    key: &OwnerPrivateKey,
+    addr: &str,
+    id: &EnvelopeId,
+    part: u64,
+    index: u64,
+    time: u64,
+    entropy: Entropy,
+) -> Result<ClientRequest, ClientError> {
+    if part == 0 {
+        return Err(ClientError::Request(Error::OutOfRange));
+    }
+    let target = alloc::format!("{MESSAGES_PATH}/{}/{part}/{index}", id.to_base32());
+    owner_call(key, addr, "GET", &target, Vec::new(), time, entropy)
+}
+
 /// The error code of an error response body, if it decodes as `error`.
 pub fn read_error(body: &[u8]) -> Option<ErrorCode> {
     decode_error(body).ok()
@@ -298,6 +438,106 @@ pub fn read_fetch(status: u16, body: &[u8], id: &EnvelopeId) -> Result<(), Clien
         EnvelopeId::from_header_bytes(envelope.header_bytes()).map_err(ClientError::Malformed)?;
     if computed != *id {
         return Err(ClientError::IdMismatch);
+    }
+    Ok(())
+}
+
+/// Reads the response to [`upload_open_request`]: 200 and an
+/// `upload-state` whose bitmaps fit `header`, the header that was sent
+/// (one per part, each `ceil(k / 8)` bytes, unused bits 0). Then
+/// [`UploadState::missing`] names the chunks still to send, and
+/// [`UploadState::is_complete`] says when to commit.
+///
+/// # Errors
+///
+/// [`ClientError::Status`] for any other status (404 when the drop takes
+/// no uploads, 413, 422 and 503 as H24 says), or
+/// [`ClientError::Malformed`] for a body that does not decode or does not
+/// fit the header.
+pub fn read_upload_state(
+    status: u16,
+    body: &[u8],
+    header: &Header,
+) -> Result<UploadState, ClientError> {
+    expect_status(status, body, |s| s == 200)?;
+    let state = UploadState::decode(body).map_err(ClientError::Malformed)?;
+    state.check(&header.sizes).map_err(ClientError::Malformed)?;
+    Ok(state)
+}
+
+/// Reads the response to [`upload_chunk_request`]: any 2xx (204, H25).
+/// A 409 `conflict` means the slot holds other bytes: the message cannot
+/// be completed, and the sender seals it again (H23). A 404 means the
+/// upload expired: open again.
+///
+/// # Errors
+///
+/// [`ClientError::Status`] for any other status.
+pub fn read_upload_chunk(status: u16, body: &[u8]) -> Result<(), ClientError> {
+    expect_status(status, body, |s| (200..300).contains(&s))
+}
+
+/// Reads the response to [`upload_commit_request`]: any 2xx is committed
+/// and the body is ignored (H26, as H6). A 409 `incomplete` means a chunk
+/// is missing: open again to see which.
+///
+/// # Errors
+///
+/// [`ClientError::Status`] for any other status.
+pub fn read_upload_commit(status: u16, body: &[u8]) -> Result<(), ClientError> {
+    expect_status(status, body, |s| (200..300).contains(&s))
+}
+
+/// Reads the response to [`head_request`]: 200 and an `envelope-head`
+/// whose computed id (SHA-256 of its header bytes) equals `id` (H28).
+/// The head borrows `body`; open its manifest with nightside-core's
+/// `open_head`.
+///
+/// # Errors
+///
+/// [`ClientError::Status`], [`ClientError::Malformed`] if the body does
+/// not decode as an `envelope-head`, or [`ClientError::IdMismatch`].
+pub fn read_head<'b>(
+    status: u16,
+    body: &'b [u8],
+    id: &EnvelopeId,
+) -> Result<EnvelopeHead<'b>, ClientError> {
+    expect_status(status, body, |s| s == 200)?;
+    let head = EnvelopeHead::decode(body).map_err(ClientError::Malformed)?;
+    let computed =
+        EnvelopeId::from_header_bytes(head.header_bytes()).map_err(ClientError::Malformed)?;
+    if computed != *id {
+        return Err(ClientError::IdMismatch);
+    }
+    Ok(head)
+}
+
+/// Reads the response to [`chunk_request`]: 200 and a body of exactly the
+/// length `header` fixes for chunk `index` of part `part` (spec/sealing.md
+/// S5), checked before the chunk is opened (S8). The body is then the
+/// sealed chunk.
+///
+/// # Errors
+///
+/// [`ClientError::Status`], [`ClientError::Request`] for a part or index
+/// outside the header, or [`ClientError::Malformed`] with
+/// [`Error::ChunkLength`] for a body of another length.
+pub fn read_chunk(
+    status: u16,
+    body: &[u8],
+    header: &Header,
+    part: u64,
+    index: u64,
+) -> Result<(), ClientError> {
+    expect_status(status, body, |s| s == 200)?;
+    let padded = part
+        .checked_sub(1)
+        .and_then(|p| usize::try_from(p).ok())
+        .and_then(|p| header.sizes.get(p))
+        .ok_or(ClientError::Request(Error::OutOfRange))?;
+    let len = sealed_chunk_len(*padded, index).map_err(ClientError::Request)?;
+    if body.len() != len {
+        return Err(ClientError::Malformed(Error::ChunkLength));
     }
     Ok(())
 }

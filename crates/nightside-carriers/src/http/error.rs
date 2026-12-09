@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-//! Errors (spec/carriers/http.md, H4): the 13 error codes, the status
+//! Errors (spec/carriers/http.md, H4): the 15 error codes, the status
 //! each is sent with, and the `error` body, `{1: error-code}`.
 
 use alloc::vec::Vec;
@@ -41,11 +41,15 @@ pub enum ErrorCode {
     Busy,
     /// 13: the drop has no room for the message. 503, with `Retry-After`.
     Full,
+    /// 14: a chunk slot of an upload already holds other bytes (H25). 409.
+    Conflict,
+    /// 15: a commit before every chunk of the upload is stored (H26). 409.
+    Incomplete,
 }
 
 impl ErrorCode {
     /// Every code, in wire order.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 15] = [
         Self::Malformed,
         Self::TooLarge,
         Self::MediaType,
@@ -59,6 +63,8 @@ impl ErrorCode {
         Self::Method,
         Self::Busy,
         Self::Full,
+        Self::Conflict,
+        Self::Incomplete,
     ];
 
     /// The unsigned integer this code has on the wire.
@@ -77,6 +83,8 @@ impl ErrorCode {
             Self::Method => 11,
             Self::Busy => 12,
             Self::Full => 13,
+            Self::Conflict => 14,
+            Self::Incomplete => 15,
         }
     }
 
@@ -100,6 +108,8 @@ impl ErrorCode {
             11 => Self::Method,
             12 => Self::Busy,
             13 => Self::Full,
+            14 => Self::Conflict,
+            15 => Self::Incomplete,
             _ => return Err(Error::UnknownId),
         })
     }
@@ -120,6 +130,8 @@ impl ErrorCode {
             Self::Method => "method",
             Self::Busy => "busy",
             Self::Full => "full",
+            Self::Conflict => "conflict",
+            Self::Incomplete => "incomplete",
         }
     }
 
@@ -130,6 +142,7 @@ impl ErrorCode {
             Self::Auth => 401,
             Self::NotFound => 404,
             Self::Method => 405,
+            Self::Conflict | Self::Incomplete => 409,
             Self::TooLarge => 413,
             Self::MediaType => 415,
             Self::Suite | Self::Profile | Self::Recipient | Self::Layout | Self::Sealed => 422,
@@ -186,12 +199,12 @@ mod tests {
             assert_eq!(decode_error(&body), Ok(*code));
         }
         assert_eq!(ErrorCode::from_wire(0), Err(Error::UnknownId));
-        assert_eq!(ErrorCode::from_wire(14), Err(Error::UnknownId));
+        assert_eq!(ErrorCode::from_wire(16), Err(Error::UnknownId));
     }
 
     #[test]
     fn decode_is_strict() {
-        assert_eq!(decode_error(&[0xa1, 0x01, 0x0e]), Err(Error::UnknownId));
+        assert_eq!(decode_error(&[0xa1, 0x01, 0x10]), Err(Error::UnknownId));
         assert_eq!(
             decode_error(&[0xa1, 0x01, 0x04, 0x00]),
             Err(Error::TrailingBytes)
@@ -214,7 +227,7 @@ mod tests {
         assert_eq!(
             statuses,
             [
-                400, 413, 415, 422, 422, 422, 422, 422, 401, 404, 405, 429, 503
+                400, 413, 415, 422, 422, 422, 422, 422, 401, 404, 405, 429, 503, 409, 409
             ]
         );
     }

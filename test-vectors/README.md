@@ -5,7 +5,7 @@ Test vectors for Nightside wire version 1, in five sets:
 - Encoding vectors (`v1/valid/`, `v1/invalid/`): deterministic CBOR (RFC 8949) for the wire format of `spec/schema.md`. Every implementation must match them byte for byte.
 - Sealed vectors (`v1/sealed/`): whole messages sealed and opened as `spec/sealing.md` defines. Every implementation must open them; see below.
 - Signed vectors (`v1/signed/`): descriptors signed by real owner keys as `spec/schema.md`, "Owner key, signature and fingerprint", defines. Every implementation must verify the valid ones, reject the invalid ones and compute the same fingerprint; see below.
-- HTTP carrier vectors (`v1/http/`): the bodies, owner request signatures and drop checks of `spec/carriers/http.md`, and its no-script paths. Every client and drop must match them; see below.
+- HTTP carrier vectors (`v1/http/`): the bodies, owner request signatures and drop checks of `spec/carriers/http.md`, its no-script paths, and its uploads and reading by pieces. Every client and drop must match them; see below.
 - Armor vectors (`v1/armor/`): the armor text block and the `.nightside` file form of `spec/armor.md`. Every encoder and decoder must match them; see below.
 
 ## Layout
@@ -152,18 +152,20 @@ The inputs and seeds are defined in `crates/nightside-core/tests/support/signed.
 
 ```
 v1/http/
-  index.json              every vector, in eight lists (examples, descriptors, envelopes,
-                          owner_requests, messages, noscript_headers, noscript_pages,
-                          noscript_requests), each sorted by name but noscript_headers
+  index.json              every vector, in nine lists (uploads, examples, descriptors,
+                          envelopes, owner_requests, messages, noscript_headers,
+                          noscript_pages, noscript_requests), each sorted by name but
+                          noscript_headers
   examples/NAME.cbor      the worked examples of spec/carriers/http.md, byte for byte
   descriptors/NAME.cbor   signed descriptors a drop is configured with
   envelopes/NAME.cbor     envelopes with one defect each, made from sealed/xwing-one-recipient
   requests/NAME.json      one owner request each, as a drop receives it
   noscript/pages/NAME.html      the HTML pages of the no-script paths, byte for byte
   noscript/requests/NAME.bin    whole request bodies the form rule below does not build
+  uploads/NAME.json       one upload scenario each: requests to one fresh drop, in order
 ```
 
-- `examples`: the 13 `error` bodies (H4), the H8 inbox and empty inbox, the H10 ack body and the H7 `request-to-sign`. Each must decode strictly as its `object` and encode back to the same bytes.
+- `examples`: the 15 `error` bodies (H4), the H8 inbox and empty inbox, the H10 ack body and the H7 `request-to-sign`. Each must decode strictly as its `object` and encode back to the same bytes.
 - `descriptors`: signed with the owner key of `signed/minimal.cbor` (seeds in `signed/minimal.json`). `drop` is `start` when a 0.1 drop starts with it, or `refuse` with the reason (H11).
 - `owner_requests`: each JSON holds the descriptor it is checked against (`signed/minimal.cbor`), the drop's clock `now`, the `method`, the request `target` as received, the `body` (hex) and every `Authorization` field value. `expect` is `valid` or `RequestAuth`. A valid one also holds its `request_to_sign`, the `replay_hash` the drop keeps for H7 check 9, its `time`, `nonce` and `ml_dsa_87_rnd`, and the owner seeds: with those, both signatures are reproducible. Each invalid one starts from the valid `base` and has exactly one defect, named in its `reason`, covering every check of H7 "Verifying" but the replay cache, which needs drop state.
 - `messages`: one `POST /v1/messages` each, with the `descriptor` and the `body` as paths under `v1/` (most bodies are existing `sealed/` and `sealed/invalid/` files, used by reference), the one `content_type` value (or `null` for none), the carrier address the request came `via` (or `null` when the drop cannot tell), whether the drop has `room`, and the expected `status` and `code`. An accepted one (204) also gives the `profile` and the `ttl` (H11). Every row of the H6 reject table has at least one vector, except the rate limit (429 `busy`), which is the drop's own policy and not a function of the request.
@@ -188,11 +190,22 @@ The whole body is `--nightsideexample7d3f`, CR LF, the part's header lines each 
 
 Every `messages` vector is sent by each of the three forms (`paste-NAME`, `file-binary-NAME`, `file-armor-NAME`) and expects the same status and code, with the success page for a 204 (H18 step 6), except the `media-type-*` vectors (the CBOR `Content-Type` a form never sends; the form's own are below) and the `drop-offers-secret` vectors (a drop refuses to start with it). The other requests cover each step of H18 (wrong media type and the urlencoded form encoding, 415; no part, two parts, a named submit button, a wrong part name, `Content-Transfer-Encoding`, LF framing and a folded header line, 400; an empty file and an empty paste, 400; a body one byte over `A(C) + 4,096` and an armored envelope of `C + 1` bytes, 413, each next to the same at the cap), the page, `HEAD`, a query, 405 on each path, the preflight, and a drop that does not offer the paths (404 `not-found` in CBOR).
 
+### Uploads (0.3)
+
+`uploads`: one scenario per file, for `spec/carriers/http.md` H23 to H29: opening an upload (valid, every reject in step order, a repeat, the quota and the cap on open uploads), the `upload-state` (empty, partial, bitmaps of 8, 9 and 1,024 chunks and of several parts), chunks (valid, a repeat, a conflict, every wrong length, slots out of range and numbers that are not canonical or overflow, the media type, after expiry), commits (valid, incomplete, part 0 faults, over the message cap, a message already held, a retry, after an ack), reading by head and chunk (owner authentication first, out of range, `Range` ignored, a message posted whole), the inbox `size`, the expiry of an upload, an ack that deletes the upload and the open after it, the sweep, and a drop that takes no uploads, by its descriptor or by its operator. `same-message-compact` and `same-message-upload` send `xwing-three-chunk-part` both ways and must read the same (decision 58).
+
+Each file holds the `descriptor` (a path under `v1/`), the `message` the scenario sends (a sealed vector file, or `streamed:xwing-three-chunk-part`, the vector `sealed/index.json` defines by rule), whether the drop takes uploads (`uploads`), its `max_open_uploads` and `quota` (only 0, so every store answers alike), and the `steps`. A step is a request at the drop's clock `now`: its `method`, `target`, one `content_type`, a `range` field the drop must ignore, the `authorization` of an owner request (signed with the owner key of `signed/minimal.cbor` at `now`), the `body`, and the expected `status`, `code`, `allow` (on a 405), `methods` (`Access-Control-Allow-Methods` on a preflight) and `response` body. Or a step is a sweep at `now` (`"sweep": true`) after which the drop holds `chunks_left` chunk entries; a drop that sweeps when it starts runs it by starting at that time on the same store.
+
+Large bodies are defined by rule rather than stored. A `body` or `response` is `null` (none), `{"hex": ...}`, `{"chunk": [part, n]}` (that chunk of the scenario's message: for a file, of its compact envelope; for `xwing-three-chunk-part`, sealed again with ChaCha20-Poly1305 from its part key and plaintext rule in `sealed/index.json`, spec/sealing.md S5, and checked against the listed SHA-256), `{"fill": [byte, length]}`, or `{"envelope": true}` (the message's compact envelope). Every expected answer is built from the wire objects (the `upload-state`, the `inbox`, the envelope head, the chunk), not by running a drop. The new descriptors are `drop-huge` (compact cap 4,194,304, so the three-chunk message can be posted whole), `drop-message-cap` (compact 1,200, message 1,300) and `drop-no-uploads` (message equal to compact).
+
+Times start at 2026-12-10T10:00:42Z, in the hour of the H24 example: an upload opened then expires at 1796986800. A drop runs each step at its `now` (`nightside-drop --insecure-test-clock`, `serve.js --insecure-test-clock`, or the `now` option of `createDrop`), and must make every new upload's generation random, as the steps after an expiry or an ack show.
+
 ### What an implementation must do
 
 - A client signs owner requests that a drop verifies: the valid requests must verify against their descriptor at `now`, and signing with the listed seeds, `nonce`, `time` and `ml_dsa_87_rnd` must reproduce the token.
 - A drop must accept every valid owner request, reject every invalid one with 401 `auth`, and answer every message vector with its status and code. For `drop-offers-secret`, which a drop refuses to start with, the expected code is that of the H6 checks alone.
 - A drop that offers the no-script paths must answer every `noscript_requests` vector with its status, the exact bytes of its expected body, and, on a page, exactly the `noscript_headers` fields; and must store for each accepted one exactly what the same envelope stores through `POST /v1/messages`.
+- A drop that takes uploads must answer every step of every `uploads` scenario with its status and the exact bytes of its expected body, and hold the listed number of chunk entries after each sweep.
 
 ### Provenance
 
@@ -204,7 +217,7 @@ These vectors are produced by nightside-carriers and nightside-core with fixed s
 cargo run -p nightside-carriers --example http-vectors --features drop,client
 ```
 
-The inputs and seeds are defined in `crates/nightside-carriers/tests/support/http.rs`, and the no-script vectors in `tests/support/noscript.rs` next to it. Running the example twice writes identical files, and `cargo test -p nightside-carriers --all-features` regenerates every file in memory and compares it byte for byte with the one on disk.
+The inputs and seeds are defined in `crates/nightside-carriers/tests/support/http.rs`, the no-script vectors in `tests/support/noscript.rs` next to it, and the upload scenarios in `tests/support/uploads.rs`. Running the example twice writes identical files, and `cargo test -p nightside-carriers --all-features` regenerates every file in memory and compares it byte for byte with the one on disk.
 
 ## Armor vectors
 

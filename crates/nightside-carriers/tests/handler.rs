@@ -87,6 +87,7 @@ impl Fixture {
             body: &request.body,
             via: None,
             now,
+            random: [0; 16],
         };
         let response = self.drop.handle(&request, &mut self.store);
         check_fixed_headers(&response);
@@ -191,6 +192,7 @@ fn raw(fixture: &mut Fixture, method: &str, target: &str, body: &[u8], now: u64)
         body,
         via: None,
         now,
+        random: [0; 16],
     };
     let response = fixture.drop.handle(&request, &mut fixture.store);
     check_fixed_headers(&response);
@@ -487,7 +489,10 @@ fn cors_preflight() {
     ] {
         let r = raw(&mut f, "OPTIONS", &target, &[], NOW);
         assert_eq!((r.status, r.body.len()), (204, 0), "{target}");
-        assert_eq!(r.header("Access-Control-Allow-Methods"), Some("GET, POST"));
+        assert_eq!(
+            r.header("Access-Control-Allow-Methods"),
+            Some("GET, POST, PUT")
+        );
         assert_eq!(
             r.header("Access-Control-Allow-Headers"),
             Some("Authorization, Content-Type")
@@ -513,7 +518,7 @@ fn unknown_path_and_wrong_method() {
         "/v1/",
         "/v1/inbox/",
         "/v1/messages/",
-        "/v1/messages/x/0/1",
+        "/v1/messages/x/0",
         "/v1/receipts/x",
         "*",
     ] {
@@ -569,6 +574,7 @@ fn request_rules_after_authentication() {
         body: &[],
         via: None,
         now: NOW,
+        random: [0; 16],
     };
     assert_eq!(
         code(&f.drop.handle(&oversized, &mut f.store)),
@@ -600,6 +606,7 @@ fn request_rules_after_authentication() {
             body: &body,
             via: None,
             now: NOW,
+            random: [0; 16],
         };
         f.drop.handle(&request, &mut f.store)
     };
@@ -638,6 +645,7 @@ fn request_rules_after_authentication() {
             body: &[0x80],
             via: None,
             now: NOW,
+            random: [0; 16],
         },
         &mut f.store,
     );
@@ -693,6 +701,7 @@ fn reject_table_rows_through_the_handler() {
                 body: &body,
                 via: def.via,
                 now: NOW,
+                random: [0; 16],
             },
             &mut store,
         );
@@ -741,6 +750,7 @@ fn store_failure_and_step_api() {
         body: &xwing,
         via: None,
         now: NOW,
+        random: [0; 16],
     };
     let r = f.drop.handle(&request, &mut Broken);
     assert_eq!((r.status, r.body.len()), (500, 0));
@@ -789,6 +799,7 @@ fn carrier_max_through_via() {
                 body: &xwing,
                 via,
                 now: NOW,
+                random: [0; 16],
             },
             &mut store,
         )
@@ -905,6 +916,7 @@ fn inbox_at(f: &mut Fixture, request: &ClientRequest, store: &mut MemoryStore, n
             body: &[],
             via: None,
             now,
+            random: [0; 16],
         },
         store,
     );

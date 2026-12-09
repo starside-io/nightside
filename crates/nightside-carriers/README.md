@@ -6,12 +6,12 @@ The self-hosted drop server [`nightside-drop`](https://crates.io/crates/nightsid
 
 ## Features
 
-No feature is on by default. With none, the crate is the HTTP carrier's wire objects and pure rules: the error codes and `error` body, carrier addresses, `inbox` and `ack`, ttl and expiry, and the storage contract with its key layout and cursor rule. It depends on `nightside-core` with no feature.
+No feature is on by default. With none, the crate is the HTTP carrier's wire objects and pure rules: the error codes and `error` body, carrier addresses, `inbox`, `ack`, `upload-state` and `part-chunks`, ttl and expiry, and the storage contract with its key layout and cursor rule. It depends on `nightside-core` with no feature.
 
 | Feature | Adds |
 |---|---|
-| `drop` | The drop side: descriptor checks before a drop starts, the checks on `POST {addr}/messages`, owner request verification and the transport-free request handler, with the optional no-script paths (`multipart/form-data` parsing, armor unwrap through `nightside-armor`, the HTML pages) and form bundle. Enables `nightside-core/seal` |
-| `client` | The client side: building each request, signing owner requests and checking each response. Enables `nightside-core/open` |
+| `drop` | The drop side: descriptor checks before a drop starts, the checks on `POST {addr}/messages`, owner request verification and the transport-free request handler, with the optional no-script paths (`multipart/form-data` parsing, armor unwrap through `nightside-armor`, the HTML pages) and form bundle, the upload API and reading by head and chunk (0.3), and the sweep of dead chunks. The handler takes the time and 16 random bytes per request from its caller. Enables `nightside-core/seal` |
+| `client` | The client side: building each request, signing owner requests and checking each response, uploads (open, chunk, commit, the `upload-state` and what is missing) and reads by head and chunk included. Enables `nightside-core/open` |
 | `test-util` | An in-memory store, `http::MemoryStore`, for tests. Enables no dependency |
 
 Rate limiting, TLS and reading the request off the network are the caller's.

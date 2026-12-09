@@ -12,6 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { decode } from "./lib/cbor.mjs";
 import { freePort, hex, makeTemp, removeTemp, sameBytes, stopAll, utf8 } from "./lib/util.mjs";
+import { bodyOf, loadMessage } from "./lib/uploads.mjs";
 import { loadVectors } from "./lib/vectors.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -55,6 +56,7 @@ const CHECKS = {
   carrier: "4 cross carrier",
   armor: "5 armor",
   noscript: "6 no-script",
+  uploads: "7 uploads",
 };
 const results = [];
 
@@ -920,6 +922,249 @@ async function checkNoScript(adapters, v, maker) {
   }
 }
 
+// ---------------------------------------------------------------- check 7
+
+/**
+ * Runs one upload scenario against a drop binding over loopback HTTP, in a
+ * fresh store. The drop runs with its test clock at each step's `now`, and
+ * is started again (same store) whenever the time moves; a sweep step is a
+ * start at that time, since both drops sweep when they start, followed by
+ * a count of the chunk files left. Resolves every answer, for comparison
+ * across drops.
+ */
+async function runUpload(a, s, root) {
+  const dir = makeTemp("uploads");
+  const message = loadMessage(root, s.message);
+  const options = {
+    dir,
+    room: s.quota === null,
+    uploads: s.uploads,
+    ...(s.max_open_uploads === null ? {} : { maxOpenUploads: s.max_open_uploads }),
+  };
+  if (s.quota !== null && s.quota !== 0) {
+    throw new Error(`a quota of ${s.quota} has no drop option here`);
+  }
+  let server;
+  let clock;
+  const answers = [];
+  const startAt = async (now) => {
+    await server?.stop();
+    server = undefined;
+    server = await a.startDrop(s.descriptorPath, { ...options, clock: now });
+    clock = now;
+  };
+  try {
+    for (const [i, step] of s.steps.entries()) {
+      const at = `step ${i}`;
+      if (step.sweep) {
+        await startAt(step.now);
+        const left = a.chunkFiles(dir);
+        if (left !== step.chunks_left) {
+          throw new Error(`${at}: ${left} chunk files after the sweep, expected ${step.chunks_left}`);
+        }
+        answers.push({ sweep: left });
+        continue;
+      }
+      if (server === undefined || clock !== step.now) {
+        await startAt(step.now);
+      }
+      const headers = { Host: `127.0.0.1:${server.port}` };
+      for (const [field, value] of [
+        ["Content-Type", step.content_type],
+        ["Authorization", step.authorization],
+        ["Range", step.range],
+      ]) {
+        if (value !== null) {
+          headers[field] = value;
+        }
+      }
+      let body = bodyOf(step.body, message);
+      if (body === null && (step.method === "POST" || step.method === "PUT")) {
+        body = new Uint8Array(0);
+      }
+      // A refused body is sent five times, as in check 1; a signed request
+      // only once, since the replay cache refuses it after.
+      const times = step.status === 413 && step.authorization === null ? POSTS : 1;
+      for (let n = 1; n <= times; n++) {
+        let got;
+        try {
+          got = await exchange(server.port, step.method, step.target, headers, body);
+        } catch (e) {
+          throw new Error(`${at}: no answer read (${oneLine(e)})`);
+        }
+        if (got.status !== step.status) {
+          throw new Error(`${at} (${step.method} ${step.target.slice(0, 60)}): status ${got.status}, expected ${step.status}`);
+        }
+        sameBytes(`${at}: body`, got.body, bodyOf(step.response, message) ?? new Uint8Array(0));
+        const field = (name) =>
+          got.headers.find(([f]) => f.toLowerCase() === name)?.[1] ?? null;
+        if (field("allow") !== step.allow) {
+          throw new Error(`${at}: Allow ${field("allow")}, expected ${step.allow}`);
+        }
+        if (step.methods !== null && field("access-control-allow-methods") !== step.methods) {
+          throw new Error(`${at}: Access-Control-Allow-Methods ${field("access-control-allow-methods")}`);
+        }
+        if (n === 1) {
+          answers.push(got);
+        }
+      }
+    }
+  } finally {
+    await server?.stop();
+  }
+  return answers;
+}
+
+/**
+ * The state bitmap of the one part of an `upload-state` body
+ * (`{1: [h'..'], 2: expires}`), as a number.
+ */
+function firstBitmap(body) {
+  return decode(body).get(1)[0][0];
+}
+
+/**
+ * Check 7. Every upload scenario against every drop, with the exact status,
+ * body and the Allow and Access-Control-Allow-Methods fields; the drops must
+ * give each other byte-identical answers, header fields included. The same
+ * message posted whole and uploaded must read the same (decision 58). Then
+ * an upload of xwing-three-chunk-part interrupted at every chunk boundary,
+ * the drop stopped and started again, resumed through a fresh open, must
+ * complete to the same stored bytes.
+ */
+async function checkUploads(adapters, v, root) {
+  section(CHECKS.uploads);
+  const drops = adapters.filter(
+    (a) => typeof a.startDrop === "function" && typeof a.chunkFiles === "function",
+  );
+  const answers = new Map();
+  for (const a of drops) {
+    const mine = new Map();
+    answers.set(a.name, mine);
+    for (const s of v.uploads) {
+      await attempt("uploads", [a.name], `upload ${s.name}`, async () => {
+        mine.set(s.name, await runUpload(a, s, root));
+      });
+    }
+    // The same message both ways: every read answer is the same.
+    await attempt("uploads", [a.name], "same message posted whole and uploaded", () => {
+      const reads = (name) =>
+        (mine.get(name) ?? []).filter((g, i) => v.uploads.find((s) => s.name === name)?.steps[i]?.method === "GET");
+      const compact = reads("same-message-compact");
+      const upload = reads("same-message-upload");
+      if (compact.length === 0 || compact.length !== upload.length) {
+        throw new Error(`reads: ${compact.length} posted whole, ${upload.length} uploaded`);
+      }
+      compact.forEach((c, i) => {
+        if (c.status !== upload[i].status) {
+          throw new Error(`read ${i}: status ${c.status} and ${upload[i].status}`);
+        }
+        sameBytes(`read ${i}`, upload[i].body, c.body);
+      });
+      return `${compact.length} reads`;
+    });
+  }
+  if (drops.length > 1) {
+    const names = drops.map((a) => a.name);
+    for (const s of v.uploads) {
+      const got = names.map((n) => answers.get(n).get(s.name));
+      if (got.some((g) => g === undefined)) {
+        continue;
+      }
+      await attempt("uploads", names, `same answers, upload ${s.name}`, () => {
+        const [first, ...rest] = got;
+        for (const other of rest) {
+          if (first.length !== other.length) {
+            throw new Error(`${first.length} and ${other.length} answers`);
+          }
+          first.forEach((a, i) => {
+            if (a.sweep !== undefined || other[i].sweep !== undefined) {
+              if (a.sweep !== other[i].sweep) {
+                throw new Error(`step ${i}: ${a.sweep} and ${other[i].sweep} chunk files`);
+              }
+              return;
+            }
+            if (a.status !== other[i].status) {
+              throw new Error(`step ${i}: status ${a.status} and ${other[i].status}`);
+            }
+            sameFields(`step ${i}: header fields`, other[i].headers, a.headers);
+            sameBytes(`step ${i}: body`, other[i].body, a.body);
+          });
+        }
+      });
+    }
+  }
+
+  // Interrupted at every chunk boundary and resumed through a fresh open.
+  const upload = v.uploads.find((s) => s.name === "same-message-upload");
+  if (upload === undefined) {
+    return;
+  }
+  const message = loadMessage(root, upload.message);
+  const [openStep, ...rest] = upload.steps;
+  const puts = rest.filter((s) => s.method === "PUT");
+  const commitStep = rest.find((s) => s.target.endsWith("/commit"));
+  const reads = rest.filter((s) => s.method === "GET");
+  const send = (port, step) =>
+    exchange(
+      port,
+      step.method,
+      step.target,
+      {
+        Host: `127.0.0.1:${port}`,
+        ...(step.content_type === null ? {} : { "Content-Type": step.content_type }),
+        ...(step.authorization === null ? {} : { Authorization: step.authorization }),
+      },
+      bodyOf(step.body, message) ?? (step.method === "GET" ? null : new Uint8Array(0)),
+    );
+  for (const a of drops) {
+    for (let k = 0; k <= puts.length; k++) {
+      await attempt("uploads", [a.name], `interrupted after ${k} of ${puts.length} chunks, resumed`, async () => {
+        const dir = makeTemp("resume");
+        const start = () =>
+          a.startDrop(upload.descriptorPath, { dir, clock: openStep.now });
+        let server = await start();
+        try {
+          if ((await send(server.port, openStep)).status !== 200) {
+            throw new Error("the first open failed");
+          }
+          for (const put of puts.slice(0, k)) {
+            if ((await send(server.port, put)).status !== 204) {
+              throw new Error("a chunk before the interruption failed");
+            }
+          }
+          await server.stop();
+          server = await start();
+          const resumed = await send(server.port, openStep);
+          const bits = firstBitmap(resumed.body);
+          const want = (0xff00 >> k) & 0xe0;
+          if (resumed.status !== 200 || bits !== want) {
+            throw new Error(`fresh open: status ${resumed.status}, bitmap ${bits}, expected ${want}`);
+          }
+          for (const [i, put] of puts.entries()) {
+            if ((bits & (0x80 >> i)) === 0 && (await send(server.port, put)).status !== 204) {
+              throw new Error(`missing chunk ${i} was refused`);
+            }
+          }
+          const committed = await send(server.port, commitStep);
+          if (committed.status !== 204) {
+            throw new Error(`commit: status ${committed.status}`);
+          }
+          for (const read of reads) {
+            const got = await send(server.port, read);
+            if (got.status !== read.status) {
+              throw new Error(`${read.target}: status ${got.status}`);
+            }
+            sameBytes(read.target, got.body, bodyOf(read.response, message));
+          }
+        } finally {
+          await server.stop();
+        }
+      });
+    }
+  }
+}
+
 // ---------------------------------------------------------------- summary
 
 function summary(adapters) {
@@ -1060,6 +1305,7 @@ async function main() {
   if (maker !== undefined) {
     await checkNoScript(ready, v, maker);
   }
+  await checkUploads(ready, v, opts.vectors);
   const failed = summary(adapters);
   process.stdout.write(`\n  ${((Date.now() - started) / 1000).toFixed(1)} s\n`);
   return failed;

@@ -206,15 +206,26 @@
 //! state stays inside the module under a handle. `abort(handle)` forgets
 //! a waiting request; `pending()` counts them.
 //!
+//! `configure_uploads(uploads, max_open)` turns uploads off, or on when the
+//! descriptor allows them, and caps the uploads held at once (H23, H27);
+//! `takes_uploads()` says whether they are on. `sweep(after)` starts a
+//! sweep of dead chunks (H29) after a chunk key (empty for the first),
+//! driven by `resume` like a request until its `swept` step;
+//! `sweep_position(handle)` is the chunk key a waiting sweep has handled,
+//! for a host that stops a sweep part way and resumes it later.
+//!
 //! ```text
 //! request = text method, text target (exactly as received),
 //!           list Authorization values, list Content-Type values,
 //!           opt Content-Length (8 bytes, little-endian),
 //!           bytes body (at most body_limit + 1 bytes),
 //!           opt text via (the carrier address, when the host knows it),
-//!           u64 now
+//!           u64 now,
+//!           bytes random (16 fresh random bytes: the generation of an
+//!           upload this request opens, H29)
 //! step    = u32 0, u32 status, u32 n, n x (text name, text value), bytes body
 //!         | u32 1, u32 handle, op
+//!         | u32 2, u64 removed                          swept
 //! op      = u32 0, bytes key, bytes value, u64 expiry     put
 //!         | u32 1, bytes key                              get
 //!         | u32 2, bytes prefix, bytes start, u32 limit   list

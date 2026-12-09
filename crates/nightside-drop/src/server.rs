@@ -38,7 +38,8 @@ use std::time::{Duration, Instant};
 
 use nightside_carriers::http::addr::split_target;
 use nightside_carriers::http::{
-    ErrorCode, HttpDrop, MEDIA_TYPE, Request, Response, Route, encode_error, origin, route,
+    ErrorCode, GENERATION_LEN, HttpDrop, MEDIA_TYPE, Request, Response, Route, encode_error,
+    origin, route,
 };
 use nightside_core::owner_request::addr_path;
 
@@ -116,6 +117,11 @@ impl Context {
             Some((Route::Paste, _)) => "paste",
             Some((Route::File, _)) => "file",
             Some((Route::FormScript | Route::FormWasm, _)) => "form",
+            Some((Route::Uploads, _)) => "uploads",
+            Some((Route::UploadChunk { .. }, _)) => "chunk",
+            Some((Route::UploadCommit(_), _)) => "commit",
+            Some((Route::MessageHead(_), _)) => "head",
+            Some((Route::MessageChunk { .. }, _)) => "part",
             None => "unknown",
         }
     }
@@ -584,6 +590,12 @@ fn exchange(
     };
     let authorization: Vec<&str> = head.authorization.iter().map(String::as_str).collect();
     let content_type: Vec<&str> = head.content_type.iter().map(String::as_str).collect();
+    // The generation of an upload this request may open (H29): fresh OS
+    // randomness for every request, as the clock is read for every one.
+    let mut random = [0u8; GENERATION_LEN];
+    if getrandom::fill(&mut random).is_err() {
+        return Ok((context.endpoint(&head.target), false, bare(now, 500)));
+    }
     let request = Request {
         method: &head.method,
         target: &head.target,
@@ -593,6 +605,7 @@ fn exchange(
         body: &body,
         via,
         now: context.clock.now(),
+        random,
     };
     let mut store = context.store.clone();
     let response = context.drop.handle(&request, &mut store);
@@ -614,6 +627,7 @@ fn reason(status: u16) -> &'static str {
         200 => "OK",
         204 => "No Content",
         304 => "Not Modified",
+        409 => "Conflict",
         400 => "Bad Request",
         401 => "Unauthorized",
         404 => "Not Found",

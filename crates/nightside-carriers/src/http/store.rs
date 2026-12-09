@@ -19,14 +19,27 @@
 //! - **Replay cache** (H7) is one put per accepted owner request,
 //!   expiring at its `time + 301`, one past the last second at which the
 //!   time check still accepts it.
+//! - **Uploads** (H29) add entries, not operations. A chunk is put create
+//!   if absent at its slot and never rewritten. A commit puts the message
+//!   entry, which records the upload's generation, then the index entry,
+//!   still the commit point. An ack deletes the index, message and upload
+//!   entries and leaves the chunks to the sweep.
 //!
 //! # Layout
 //!
 //! | Key | Value | Expiry |
 //! |---|---|---|
 //! | `m/` and the 32-byte envelope id | `be(hour, 8)`, the profile id byte, the envelope | `hour + 3,600 + ttl` |
-//! | `i/`, `be(hour, 8)` and the envelope id | `be(size, 4)` | the same |
+//! | `m/` and the envelope id, for an upload | `be(hour, 8)`, the profile id byte, `0x00`, the generation, `be(size, 8)`, the envelope head | the same |
+//! | `i/`, `be(hour, 8)` and the envelope id | `be(size, 4)`, or `be(size, 8)` for a size over `u32::MAX` | the same |
 //! | `r/` and SHA-256 of a `request-to-sign` | empty | `time + 301` |
+//! | `u/` and the envelope id | `be(open hour, 8)`, the 16-byte generation, the header | `open hour + 3,600 + 86,400` |
+//! | `c/`, the envelope id, the generation, `be(part, 8)`, `be(n, 8)` | the chunk | `open hour + 90,000 + ttl` |
+//!
+//! The `0x00` after the profile tells the two message forms apart: an
+//! envelope starts with a CBOR array head, `0x80` or more. The index value
+//! of a store written before sizes could pass 4 GiB is 4 bytes, and reads
+//! the same.
 //!
 //! # Cursor
 //!
@@ -67,6 +80,25 @@ pub const INDEX_PREFIX: &[u8; 2] = b"i/";
 
 /// The key prefix of replay cache entries.
 pub const REPLAY_PREFIX: &[u8; 2] = b"r/";
+
+/// The key prefix of upload entries (H29).
+pub const UPLOAD_PREFIX: &[u8; 2] = b"u/";
+
+/// The key prefix of chunk entries (H29).
+pub const CHUNK_PREFIX: &[u8; 2] = b"c/";
+
+/// The length of an upload's generation: random bytes the drop chooses
+/// at open, so the chunks of an expired or acknowledged upload, still
+/// waiting for the sweep, are never taken for chunks of a new upload of
+/// the same id (H29). A label, not a key; never sent.
+pub const GENERATION_LEN: usize = 16;
+
+/// How long an upload lives after its open hour ends, in seconds (H27,
+/// decision 59).
+pub const UPLOAD_TTL: u64 = 86_400;
+
+/// The marker byte of a message entry whose message arrived as an upload.
+const UPLOAD_MARKER: u8 = 0x00;
 
 const ID_LEN: usize = 32;
 
@@ -235,6 +267,44 @@ pub fn message_value(hour: u64, profile: ProfileId, envelope: &[u8]) -> Vec<u8> 
     value
 }
 
+/// The message entry's value of a committed upload: `be(hour, 8)`, the
+/// profile id byte, `0x00`, the upload's generation, `be(size, 8)` (the
+/// compact envelope length), then the envelope head, `[header, part 0]`
+/// (H28), whose chunks of parts 1 to N are the upload's chunk entries.
+pub fn upload_message_value(
+    hour: u64,
+    profile: ProfileId,
+    generation: &[u8; GENERATION_LEN],
+    size: u64,
+    head: &[u8],
+) -> Vec<u8> {
+    let mut value = Vec::with_capacity(34 + head.len());
+    value.extend_from_slice(&hour.to_be_bytes());
+    value.push(profile.to_wire() as u8);
+    value.push(UPLOAD_MARKER);
+    value.extend_from_slice(generation);
+    value.extend_from_slice(&size.to_be_bytes());
+    value.extend_from_slice(head);
+    value
+}
+
+/// What a message entry holds of the message itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoredBody<'a> {
+    /// A message committed whole: the envelope bytes.
+    Envelope(&'a [u8]),
+    /// A committed upload: its generation, the compact envelope length,
+    /// and the envelope head; the chunks of parts 1 to N are chunk entries.
+    Upload {
+        /// The upload's generation.
+        generation: [u8; GENERATION_LEN],
+        /// The compact envelope length.
+        size: u64,
+        /// The envelope head, `[header, part 0]`, as stored.
+        head: &'a [u8],
+    },
+}
+
 /// A message entry's value, read back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StoredMessage<'a> {
@@ -242,21 +312,146 @@ pub struct StoredMessage<'a> {
     pub hour: u64,
     /// The header's profile.
     pub profile: ProfileId,
-    /// The envelope bytes.
-    pub envelope: &'a [u8],
+    /// The message.
+    pub body: StoredBody<'a>,
 }
 
 impl<'a> StoredMessage<'a> {
     /// Reads a message entry's value. `None` if it is not one.
     pub fn parse(value: &'a [u8]) -> Option<Self> {
         let (hour, rest) = value.split_first_chunk::<8>()?;
-        let (&profile, envelope) = rest.split_first()?;
+        let (&profile, rest) = rest.split_first()?;
+        let body = match rest.split_first() {
+            Some((&UPLOAD_MARKER, rest)) => {
+                let (generation, rest) = rest.split_first_chunk::<GENERATION_LEN>()?;
+                let (size, head) = rest.split_first_chunk::<8>()?;
+                StoredBody::Upload {
+                    generation: *generation,
+                    size: u64::from_be_bytes(*size),
+                    head,
+                }
+            }
+            _ => StoredBody::Envelope(rest),
+        };
         Some(Self {
             hour: u64::from_be_bytes(*hour),
             profile: ProfileId::from_wire(u64::from(profile)).ok()?,
-            envelope,
+            body,
         })
     }
+
+    /// The compact envelope length: the inbox `size` (H8, decision 58).
+    pub fn size(&self) -> u64 {
+        match self.body {
+            StoredBody::Envelope(envelope) => envelope.len() as u64,
+            StoredBody::Upload { size, .. } => size,
+        }
+    }
+}
+
+/// `u/` and the envelope id.
+pub fn upload_key(id: &[u8; ID_LEN]) -> Vec<u8> {
+    prefixed(UPLOAD_PREFIX, &[id])
+}
+
+/// The upload entry's value: `be(open hour, 8)`, the generation, then the
+/// header bytes exactly as received.
+pub fn upload_value(hour: u64, generation: &[u8; GENERATION_LEN], header: &[u8]) -> Vec<u8> {
+    let mut value = Vec::with_capacity(8 + GENERATION_LEN + header.len());
+    value.extend_from_slice(&hour.to_be_bytes());
+    value.extend_from_slice(generation);
+    value.extend_from_slice(header);
+    value
+}
+
+/// An upload entry's value, read back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StoredUpload<'a> {
+    /// The open hour.
+    pub hour: u64,
+    /// The generation.
+    pub generation: [u8; GENERATION_LEN],
+    /// The header bytes.
+    pub header: &'a [u8],
+}
+
+impl<'a> StoredUpload<'a> {
+    /// Reads an upload entry's value. `None` if it is not one.
+    pub fn parse(value: &'a [u8]) -> Option<Self> {
+        let (hour, rest) = value.split_first_chunk::<8>()?;
+        let (generation, header) = rest.split_first_chunk::<GENERATION_LEN>()?;
+        Some(Self {
+            hour: u64::from_be_bytes(*hour),
+            generation: *generation,
+            header,
+        })
+    }
+
+    /// When the upload expires: `open hour + 3,600 + 86,400` (H27).
+    pub fn expires(&self) -> u64 {
+        upload_expires_at(self.hour)
+    }
+}
+
+/// When an upload opened in `hour` expires: `hour + 3,600 + 86,400` (H27,
+/// decision 59). Saturates at `u64::MAX`.
+pub const fn upload_expires_at(hour: u64) -> u64 {
+    hour.saturating_add(super::expiry::HOUR)
+        .saturating_add(UPLOAD_TTL)
+}
+
+/// When the chunks of an upload opened in `hour`, for a message with
+/// `ttl`, expire: `hour + 90,000 + ttl`, the latest its message could
+/// expire (H29). The sweep removes them earlier once they are dead.
+pub const fn chunk_expires_at(hour: u64, ttl: u64) -> u64 {
+    upload_expires_at(hour).saturating_add(ttl)
+}
+
+/// `c/`, the envelope id and the generation: the prefix of every chunk
+/// entry of one upload.
+pub fn chunk_prefix(id: &[u8; ID_LEN], generation: &[u8; GENERATION_LEN]) -> Vec<u8> {
+    prefixed(CHUNK_PREFIX, &[id, generation])
+}
+
+/// `c/`, the envelope id, the generation, `be(part, 8)` and `be(n, 8)`.
+pub fn chunk_key(
+    id: &[u8; ID_LEN],
+    generation: &[u8; GENERATION_LEN],
+    part: u64,
+    index: u64,
+) -> Vec<u8> {
+    prefixed(
+        CHUNK_PREFIX,
+        &[id, generation, &part.to_be_bytes(), &index.to_be_bytes()],
+    )
+}
+
+/// A chunk entry's key, read back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChunkKey {
+    /// The envelope id.
+    pub id: [u8; ID_LEN],
+    /// The upload's generation.
+    pub generation: [u8; GENERATION_LEN],
+    /// The part, 1 to N.
+    pub part: u64,
+    /// The chunk index.
+    pub index: u64,
+}
+
+/// Reads a chunk entry's key. `None` if it is not one.
+pub fn parse_chunk_key(key: &[u8]) -> Option<ChunkKey> {
+    let rest = key.strip_prefix(CHUNK_PREFIX.as_slice())?;
+    let (id, rest) = rest.split_first_chunk::<ID_LEN>()?;
+    let (generation, rest) = rest.split_first_chunk::<GENERATION_LEN>()?;
+    let (part, rest) = rest.split_first_chunk::<8>()?;
+    let index = <[u8; 8]>::try_from(rest).ok()?;
+    Some(ChunkKey {
+        id: *id,
+        generation: *generation,
+        part: u64::from_be_bytes(*part),
+        index: u64::from_be_bytes(index),
+    })
 }
 
 /// `i/`, `be(hour, 8)` and the envelope id.
@@ -274,14 +469,26 @@ pub fn parse_index_key(key: &[u8]) -> Option<(u64, [u8; ID_LEN])> {
     ))
 }
 
-/// The index entry's value: `be(size, 4)`.
-pub fn index_value(size: u32) -> [u8; 4] {
-    size.to_be_bytes()
+/// The index entry's value: `be(size, 4)`, or `be(size, 8)` for a size
+/// over `u32::MAX` (a message of more than 4 GiB, H29). Sizes that fit 4
+/// bytes keep the 4-byte form, so a store written before stays the same.
+pub fn index_value(size: u64) -> Vec<u8> {
+    match u32::try_from(size) {
+        Ok(small) => small.to_be_bytes().to_vec(),
+        Err(_) => size.to_be_bytes().to_vec(),
+    }
 }
 
-/// The envelope size of an index entry's value. `None` if it is not one.
-pub fn parse_index_value(value: &[u8]) -> Option<u32> {
-    <[u8; 4]>::try_from(value).ok().map(u32::from_be_bytes)
+/// The envelope size of an index entry's value, 4 or 8 bytes. `None` if
+/// it is not one.
+pub fn parse_index_value(value: &[u8]) -> Option<u64> {
+    match value.len() {
+        4 => <[u8; 4]>::try_from(value)
+            .ok()
+            .map(|b| u64::from(u32::from_be_bytes(b))),
+        8 => <[u8; 8]>::try_from(value).ok().map(u64::from_be_bytes),
+        _ => None,
+    }
 }
 
 /// `r/` and SHA-256 of a `request-to-sign`.
@@ -477,10 +684,15 @@ impl Store for MemoryStore {
         now: u64,
     ) -> Result<Vec<Vec<u8>>, StoreError> {
         use core::ops::Bound;
+        // Keys with the prefix are one run in key order: the walk stops at
+        // its end, so a listing costs the keys it returns and the expired
+        // ones among them, whatever else the store holds.
         Ok(self
             .entries
             .range::<[u8], _>((Bound::Excluded(start), Bound::Unbounded))
-            .filter(|(key, (_, expiry))| key.starts_with(prefix) && *expiry > now)
+            .skip_while(|(key, _)| !key.starts_with(prefix) && key.as_slice() < prefix)
+            .take_while(|(key, _)| key.starts_with(prefix))
+            .filter(|(_, (_, expiry))| *expiry > now)
             .take(limit)
             .map(|(key, _)| key.clone())
             .collect())
@@ -515,17 +727,65 @@ mod tests {
         assert_eq!(parse_index_key(&key), Some((H, id)));
         assert_eq!(parse_index_key(&key[..41]), None);
         assert_eq!(replay_key(&[1; 32]).len(), 34);
-        let value = message_value(H, ProfileId::File, b"env");
+        let value = message_value(H, ProfileId::File, b"\x83env");
         assert_eq!(
             StoredMessage::parse(&value),
             Some(StoredMessage {
                 hour: H,
                 profile: ProfileId::File,
-                envelope: b"env",
+                body: StoredBody::Envelope(b"\x83env"),
             })
         );
+        assert_eq!(StoredMessage::parse(&value).unwrap().size(), 4);
         assert_eq!(StoredMessage::parse(&value[..8]), None);
+        let generation = [3u8; GENERATION_LEN];
+        let value = upload_message_value(H, ProfileId::Tip, &generation, 5_000_000_000, b"head");
+        let parsed = StoredMessage::parse(&value).unwrap();
+        assert_eq!(
+            parsed.body,
+            StoredBody::Upload {
+                generation,
+                size: 5_000_000_000,
+                head: b"head"
+            }
+        );
+        assert_eq!(parsed.size(), 5_000_000_000);
+        assert_eq!(StoredMessage::parse(&value[..20]), None);
+        // The index value: 4 bytes up to u32::MAX, 8 above; both read.
+        assert_eq!(index_value(1_332), 1_332u32.to_be_bytes());
         assert_eq!(parse_index_value(&index_value(1_332)), Some(1_332));
+        let big = u64::from(u32::MAX) + 1;
+        assert_eq!(index_value(big).len(), 8);
+        assert_eq!(parse_index_value(&index_value(big)), Some(big));
+        assert_eq!(parse_index_value(&index_value(u64::MAX)), Some(u64::MAX));
+        for len in [0, 3, 5, 7, 9] {
+            assert_eq!(parse_index_value(&alloc::vec![0; len]), None);
+        }
+        // Uploads and chunks.
+        let upload = upload_value(H, &generation, b"hdr");
+        let stored = StoredUpload::parse(&upload).unwrap();
+        assert_eq!(
+            (stored.hour, stored.generation, stored.header),
+            (H, generation, &b"hdr"[..])
+        );
+        assert_eq!(stored.expires(), H + 90_000);
+        assert_eq!(StoredUpload::parse(&upload[..23]), None);
+        let key = chunk_key(&id, &generation, 2, u64::MAX);
+        assert_eq!(key.len(), 66);
+        assert!(key.starts_with(&chunk_prefix(&id, &generation)));
+        assert_eq!(
+            parse_chunk_key(&key),
+            Some(ChunkKey {
+                id,
+                generation,
+                part: 2,
+                index: u64::MAX
+            })
+        );
+        assert_eq!(parse_chunk_key(&key[..65]), None);
+        assert_eq!(parse_chunk_key(&upload_key(&id)), None);
+        assert_eq!(chunk_expires_at(H, 60), H + 90_060);
+        assert_eq!(upload_expires_at(u64::MAX - 1), u64::MAX);
     }
 
     #[test]

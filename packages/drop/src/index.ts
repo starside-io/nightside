@@ -6,7 +6,9 @@
 // produced. It logs nothing, and never reads the client's address. The
 // no-script paths (H17 to H21) run there too: the raw multipart body and
 // Content-Type go into the handler like any other body, so this file never
-// parses a form.
+// parses a form. So do uploads and reading by pieces (H23 to H29): this file
+// adds 16 random bytes to every request, the generation of an upload it may
+// open, and drives the sweep of dead chunks.
 
 import { LayoutReader, LayoutWriter } from "./internal/layout.js";
 import { once, type WasmSource, wasmSource } from "./internal/load.js";
@@ -48,6 +50,11 @@ export interface Store {
   delete(key: Uint8Array): MaybePromise<void>;
   /** Whether storing `bytes` more stays within the quota (H6 step 10). Absent: always. */
   hasRoom?(bytes: number): MaybePromise<boolean>;
+  /**
+   * Removes the bytes of entries expired at `now`, for a store without its
+   * own expiry. `Drop.sweep` calls it after removing dead chunks.
+   */
+  sweep?(now: number): MaybePromise<unknown>;
 }
 
 export interface DropOptions {
@@ -84,6 +91,33 @@ export interface DropOptions {
    * and pass the module). Used by the first `createDrop` only.
    */
   wasm?: WebAssembly.Module | BufferSource;
+  /**
+   * Take uploads (spec/carriers/http.md H23 to H27) when the descriptor's
+   * `limits.message` is larger than its `limits.compact`. `false` turns them
+   * off whatever the descriptor says: every upload path answers 404. Reading
+   * by head and chunk (H28) stays on. Default: true.
+   */
+  uploads?: boolean;
+  /**
+   * The most uploads held at once; a new one over it gets 503 `full` (H27).
+   * An upload counts until it expires, committed or not. Default: no cap.
+   */
+  maxOpenUploads?: number;
+  /**
+   * Sweep dead chunks (H29) a little on each upload open, at most once an
+   * hour per instance and at most `LAZY_SWEEP_OPERATIONS` store operations
+   * each time, for a platform with no scheduler. Default: true. A host with
+   * a scheduler calls `sweep()` instead, at least once a day.
+   */
+  lazySweep?: boolean;
+}
+
+/** What one `sweep` did. */
+export interface SweepResult {
+  /** Dead chunk entries deleted. */
+  removed: number;
+  /** False when the sweep stopped at `maxOperations`; the next call goes on from there. */
+  done: boolean;
 }
 
 /** A request as a host adapter read it, for `handle`. */
@@ -127,6 +161,15 @@ export interface Drop {
   /** The same, for host adapters that do not build a `Request` (see `serve.js`). */
   handle(request: RawRequest): Promise<RawResponse>;
   /**
+   * Removes dead chunks (H29: of uploads that expired uncommitted, or whose
+   * message expired or was acknowledged), then calls the store's own
+   * `sweep(now)` if it has one. Run it from a scheduled trigger at least
+   * once a day. With `maxOperations`, stops after that many store
+   * operations; the next call continues where it stopped. Never rejects
+   * for a store failure: the sweep ends early and is run again later.
+   */
+  sweep(options?: { maxOperations?: number }): Promise<SweepResult>;
+  /**
    * The WebAssembly instance trapped. Every request now gets 500 and the
    * host should replace the process or isolate.
    */
@@ -134,6 +177,10 @@ export interface Drop {
 }
 
 const STEP_DONE = 0;
+const STEP_SWEPT = 2;
+/** Store operations of one lazy sweep (see `DropOptions.lazySweep`). */
+export const LAZY_SWEEP_OPERATIONS = 256;
+const SWEEP_INTERVAL = 3_600;
 const OP_PUT = 0;
 const OP_GET = 1;
 const OP_LIST = 2;
@@ -358,6 +405,10 @@ export async function createDrop(options: DropOptions): Promise<Drop> {
   if (options.onionLocation !== undefined && options.noScript !== true) {
     throw new Error("onionLocation needs noScript");
   }
+  const cap = options.maxOpenUploads;
+  if (cap !== undefined && !(Number.isInteger(cap) && cap >= 0 && cap <= 0xffff_ffff)) {
+    throw new RangeError("maxOpenUploads is a whole number from 0 to 4294967295");
+  }
   const handler: DropHandler = new glue.DropHandler(
     new Uint8Array(options.descriptor),
     options.retryAfter,
@@ -370,18 +421,108 @@ export async function createDrop(options: DropOptions): Promise<Drop> {
       bundle === undefined ? undefined : new Uint8Array(bundle.script),
       bundle === undefined ? undefined : new Uint8Array(bundle.wasm),
     );
+    handler.configure_uploads(options.uploads !== false, options.maxOpenUploads);
   } catch (e) {
     handler.free();
     throw e;
   }
   const { store } = options;
   const clock = options.now ?? (() => Date.now() / 1000);
+  const lazy = options.lazySweep !== false;
+  /** Where the last sweep that stopped early was (a chunk key), and when one last ran. */
+  let resumeAfter: Uint8Array = new Uint8Array(0);
+  let lastSweep = Number.NEGATIVE_INFINITY;
+  let sweeping: Promise<SweepResult> | undefined;
+
+  async function runSweep(max: number): Promise<SweepResult> {
+    const now = Math.max(0, Math.floor(clock()));
+    let waiting: number | undefined;
+    let removed = 0;
+    let operations = 0;
+    try {
+      let step = handler.sweep(resumeAfter);
+      for (;;) {
+        const r = new LayoutReader(step);
+        if (r.u32() === STEP_SWEPT) {
+          resumeAfter = new Uint8Array(0);
+          break;
+        }
+        waiting = r.u32();
+        if (operations >= max) {
+          resumeAfter = handler.sweep_position(waiting) ?? new Uint8Array(0);
+          return { removed, done: false };
+        }
+        // Every delete of a sweep removes one dead chunk entry.
+        const kind = new LayoutReader(step);
+        kind.u32();
+        kind.u32();
+        const deletes = kind.u32() === OP_DELETE;
+        const reply = await perform(store, r, waiting, now);
+        operations++;
+        if (deletes) {
+          removed++;
+        }
+        if (trapped) {
+          return { removed, done: false };
+        }
+        waiting = undefined;
+        step = handler.resume(reply);
+      }
+    } catch (e) {
+      if (isTrap(e)) {
+        trapped = true;
+      }
+      return { removed, done: false };
+    } finally {
+      if (waiting !== undefined && !trapped) {
+        try {
+          handler.abort(waiting);
+        } catch (e) {
+          if (isTrap(e)) {
+            trapped = true;
+          }
+        }
+      }
+    }
+    lastSweep = now;
+    try {
+      await store.sweep?.(now);
+    } catch {
+      // Run again at the next sweep.
+    }
+    return { removed, done: true };
+  }
+
+  /** One sweep at a time per drop. */
+  function sweep(max: number): Promise<SweepResult> {
+    sweeping ??= runSweep(max).finally(() => {
+      sweeping = undefined;
+    });
+    return sweeping;
+  }
+
+  /** On an upload open, a bounded sweep at most once an hour (`lazySweep`). */
+  async function lazySweep(request: RawRequest, now: number): Promise<void> {
+    if (
+      !lazy ||
+      trapped ||
+      request.method !== "POST" ||
+      !/\/uploads$/.test(request.target) ||
+      now - lastSweep < SWEEP_INTERVAL ||
+      sweeping !== undefined
+    ) {
+      return;
+    }
+    lastSweep = now;
+    await sweep(LAZY_SWEEP_OPERATIONS);
+  }
 
   async function handle(request: RawRequest): Promise<RawResponse> {
     const now = Math.max(0, Math.floor(clock()));
     if (trapped) {
       return failure(now);
     }
+    await lazySweep(request, now);
     let waiting: number | undefined;
     try {
       const limit = handler.body_limit(request.method, request.target, request.via);
@@ -412,6 +553,10 @@ export async function createDrop(options: DropOptions): Promise<Drop> {
       w.bytes(body);
       w.optText(request.via);
       w.u64(now);
+      // The generation of an upload this request may open (H29).
+      const random = new Uint8Array(16);
+      crypto.getRandomValues(random);
+      w.bytes(random);
       let step = handler.start(w.finish());
       for (;;) {
         const r = new LayoutReader(step);
@@ -447,6 +592,12 @@ export async function createDrop(options: DropOptions): Promise<Drop> {
 
   return {
     handle,
+    sweep(sweepOptions: { maxOperations?: number } = {}): Promise<SweepResult> {
+      if (trapped) {
+        return Promise.resolve({ removed: 0, done: false });
+      }
+      return sweep(sweepOptions.maxOperations ?? Number.POSITIVE_INFINITY);
+    },
     async fetch(request: Request, info: RequestInfo = {}): Promise<Response> {
       const authorization = request.headers.get("authorization");
       const contentType = request.headers.get("content-type");

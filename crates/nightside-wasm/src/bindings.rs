@@ -248,6 +248,30 @@ impl DropHandler {
             .map_err(|e| thrown(&e))
     }
 
+    /// Turns uploads off (`false`), or on when the descriptor allows them,
+    /// and caps the uploads held at once (absent for no cap).
+    pub fn configure_uploads(&mut self, uploads: bool, max_open: Option<u32>) {
+        self.inner.configure_uploads(uploads, max_open);
+    }
+
+    /// Whether the drop takes uploads.
+    pub fn takes_uploads(&self) -> bool {
+        self.inner.takes_uploads()
+    }
+
+    /// Starts a sweep of dead chunks after the chunk key `after` (empty
+    /// for the first); returns the first step.
+    pub fn sweep(&mut self, after: &[u8]) -> Result<Box<[u8]>, JsValue> {
+        boxed(self.inner.sweep(after))
+    }
+
+    /// The chunk key a waiting sweep has fully handled, or absent.
+    pub fn sweep_position(&self, handle: u32) -> Option<Box<[u8]>> {
+        self.inner
+            .sweep_position(handle)
+            .map(alloc::vec::Vec::into_boxed_slice)
+    }
+
     /// The most body bytes this request may carry, as a number (exact up
     /// to 2^53).
     pub fn body_limit(

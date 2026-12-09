@@ -3,19 +3,29 @@
 //!
 //! # Layout
 //!
-//! The handler writes keys with three prefixes (`m/`, `i/`, `r/`). Each
-//! prefix is one directory under the store root, and each entry is one
-//! file in it whose name is the rest of the key in lowercase hex:
+//! The handler writes keys with five prefixes (`m/`, `i/`, `r/`, `u/`,
+//! `c/`). Each prefix is one directory under the store root, and each entry
+//! is one file in it whose name is the rest of the key in lowercase hex;
+//! a chunk is one level deeper, in a directory per upload:
 //!
 //! ```text
 //! STORE/m/<64 hex digits>    message: m/ and the envelope id
 //! STORE/i/<80 hex digits>    index: i/, be(hour, 8) and the envelope id
 //! STORE/r/<64 hex digits>    replay cache: r/ and a request hash
+//! STORE/u/<64 hex digits>    upload: u/ and the envelope id
+//! STORE/c/<96 hex digits>/<32 hex digits>
+//!                            chunk: c/, the envelope id and the upload's
+//!                            generation, then be(part, 8) and be(n, 8)
 //! ```
 //!
 //! A file holds `be(expiry, 8)` followed by the entry's value. Lowercase
 //! hex sorts like the bytes it encodes, so listing sorts file names. Only
 //! the key becomes a path: nothing else from a request does.
+//!
+//! The directory per upload keeps a listing of one upload's chunks (to
+//! build its state at open and to check it at commit, H29) to that
+//! upload's own files, whatever else the store holds. Every value size
+//! is taken: a chunk entry is 1,048,600 bytes at most.
 //!
 //! # The five operations
 //!
@@ -55,7 +65,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, UNIX_EPOCH};
 
-use nightside_carriers::http::store::{INDEX_PREFIX, MESSAGE_PREFIX, REPLAY_PREFIX};
+use nightside_carriers::http::store::{
+    CHUNK_PREFIX, INDEX_PREFIX, MESSAGE_PREFIX, REPLAY_PREFIX, UPLOAD_PREFIX,
+};
 use nightside_carriers::http::{KEY_MAX_LEN, PutOutcome, Store, StoreError};
 
 use crate::time::{Clock, hour_of};
@@ -67,11 +79,23 @@ pub const SWEEP_INTERVAL: u64 = 3_600;
 pub const DEFAULT_QUOTA: u64 = 1 << 30;
 
 /// The prefixes the handler writes and their directory names.
-const PREFIXES: [(&[u8; 2], &str); 3] = [
+const PREFIXES: [(&[u8; 2], &str); 5] = [
     (MESSAGE_PREFIX, "m"),
     (INDEX_PREFIX, "i"),
     (REPLAY_PREFIX, "r"),
+    (UPLOAD_PREFIX, "u"),
+    (CHUNK_PREFIX, "c"),
 ];
+
+/// The directory of chunk entries.
+const CHUNK_DIR: &str = "c";
+
+/// Bytes of a chunk key after `c/` that name its upload's directory: the
+/// envelope id and the generation.
+const GROUP_LEN: usize = 48;
+
+/// Bytes of a chunk key after the group: `be(part, 8)` and `be(n, 8)`.
+const SLOT_LEN: usize = 16;
 
 /// Temporary files start with this, which is not a hex digit.
 const TMP_PREFIX: &str = ".tmp-";
@@ -204,6 +228,55 @@ fn read_expiry(path: &Path) -> io::Result<Option<u64>> {
     }
 }
 
+/// The upload directories under the chunk directory `dir`: the names of
+/// exactly the group's 96 lowercase hex digits.
+fn group_dirs(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let named = entry
+            .file_name()
+            .to_str()
+            .and_then(unhex)
+            .is_some_and(|g| g.len() == GROUP_LEN);
+        if named && entry.file_type().is_ok_and(|t| t.is_dir()) {
+            out.push(entry.path());
+        }
+    }
+    Ok(out)
+}
+
+/// The keys of the entry files in `dir`, each `head` followed by its
+/// decoded name, that start with `prefix` and sort after `start`, sorted.
+/// A missing directory has no keys.
+fn dir_keys(
+    dir: &Path,
+    head: &[u8],
+    prefix: &[u8],
+    start: &[u8],
+) -> Result<Vec<Vec<u8>>, StoreError> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err(StoreError),
+    };
+    let mut keys = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|_| StoreError)?;
+        let file_name = entry.file_name();
+        let Some(rest) = file_name.to_str().and_then(unhex) else {
+            continue;
+        };
+        let mut key = head.to_vec();
+        key.extend_from_slice(&rest);
+        if key.starts_with(prefix) && key.as_slice() > start {
+            keys.push(key);
+        }
+    }
+    keys.sort_unstable();
+    Ok(keys)
+}
+
 impl FolderStore {
     /// Opens the store at `root`, creating it (mode 0700) and its three
     /// directories if missing, with a storage quota of `quota` bytes.
@@ -242,17 +315,25 @@ impl FolderStore {
         for (_, name) in PREFIXES {
             let dir = root.join(name);
             create_dir(&dir).map_err(|e| OpenError(format!("cannot create {shown}: {e}")))?;
-            let entries =
-                fs::read_dir(&dir).map_err(|e| OpenError(format!("cannot read {shown}: {e}")))?;
-            for entry in entries {
-                let entry = entry.map_err(|e| OpenError(format!("cannot read {shown}: {e}")))?;
-                let file_name = entry.file_name();
-                if file_name.to_string_lossy().starts_with(TMP_PREFIX) {
-                    let _ = fs::remove_file(entry.path());
-                    continue;
-                }
-                if let Ok(meta) = entry.metadata() {
-                    used = used.saturating_add(meta.len());
+            let dirs = if name == CHUNK_DIR {
+                group_dirs(&dir).map_err(|e| OpenError(format!("cannot read {shown}: {e}")))?
+            } else {
+                vec![dir]
+            };
+            for dir in dirs {
+                let entries = fs::read_dir(&dir)
+                    .map_err(|e| OpenError(format!("cannot read {shown}: {e}")))?;
+                for entry in entries {
+                    let entry =
+                        entry.map_err(|e| OpenError(format!("cannot read {shown}: {e}")))?;
+                    let file_name = entry.file_name();
+                    if file_name.to_string_lossy().starts_with(TMP_PREFIX) {
+                        let _ = fs::remove_file(entry.path());
+                        continue;
+                    }
+                    if let Ok(meta) = entry.metadata() {
+                        used = used.saturating_add(meta.len());
+                    }
                 }
             }
         }
@@ -296,11 +377,20 @@ impl FolderStore {
         if key.len() > KEY_MAX_LEN {
             return Err(StoreError);
         }
-        let (dir, rest) = split_key(key).ok_or(StoreError)?;
+        let (dir_name, rest) = split_key(key).ok_or(StoreError)?;
         if rest.is_empty() {
             return Err(StoreError);
         }
-        let dir = self.inner.root.join(dir);
+        let dir = self.inner.root.join(dir_name);
+        if dir_name == CHUNK_DIR {
+            if rest.len() != GROUP_LEN + SLOT_LEN {
+                return Err(StoreError);
+            }
+            let (group, slot) = rest.split_at(GROUP_LEN);
+            let group = dir.join(hex(group));
+            let file = group.join(hex(slot));
+            return Ok((group, file));
+        }
         let file = dir.join(hex(rest));
         Ok((dir, file))
     }
@@ -395,25 +485,44 @@ impl FolderStore {
         let mut removed = 0;
         for (_, name) in PREFIXES {
             let dir = self.inner.root.join(name);
-            for entry in fs::read_dir(&dir)? {
-                let Ok(entry) = entry else { continue };
-                let file_name = entry.file_name();
-                let Some(file_name) = file_name.to_str() else {
-                    continue;
-                };
-                if unhex(file_name).is_none() {
-                    continue;
-                }
-                let path = entry.path();
+            if name != CHUNK_DIR {
+                removed += self.sweep_dir(&dir, now)?;
+                continue;
+            }
+            for group in group_dirs(&dir)? {
+                removed += self.sweep_dir(&group, now).unwrap_or(0);
+                // An upload's directory left empty goes too. A put into it
+                // that loses this race creates it again (see `put_io`).
                 let _guard = lock(&self.inner.replace);
-                let expired = match read_expiry(&path) {
-                    Ok(Some(expiry)) => expiry <= now,
-                    Ok(None) => true,
-                    Err(_) => false,
-                };
-                if expired && self.remove(&dir, &path, now).is_ok() {
-                    removed += 1;
+                if fs::remove_dir(&group).is_ok() {
+                    let _ = sync_dir(&dir, now);
                 }
+            }
+        }
+        Ok(removed)
+    }
+
+    /// Removes the expired entry files of one directory.
+    fn sweep_dir(&self, dir: &Path, now: u64) -> io::Result<usize> {
+        let mut removed = 0;
+        for entry in fs::read_dir(dir)? {
+            let Ok(entry) = entry else { continue };
+            let file_name = entry.file_name();
+            let Some(file_name) = file_name.to_str() else {
+                continue;
+            };
+            if unhex(file_name).is_none() {
+                continue;
+            }
+            let path = entry.path();
+            let _guard = lock(&self.inner.replace);
+            let expired = match read_expiry(&path) {
+                Ok(Some(expiry)) => expiry <= now,
+                Ok(None) => true,
+                Err(_) => false,
+            };
+            if expired && self.remove(dir, &path, now).is_ok() {
+                removed += 1;
             }
         }
         Ok(removed)
@@ -423,7 +532,19 @@ impl FolderStore {
         let (dir, path) = self
             .path(key)
             .map_err(|_| io::Error::other("key not stored by this store"))?;
-        let tmp = self.write_temp(&dir, expiry, value, now)?;
+        // A chunk's upload directory is created on its first chunk; a sweep
+        // may remove it again while empty, so a write that finds it gone
+        // creates it once more.
+        let tmp = match self.write_temp(&dir, expiry, value, now) {
+            Err(e)
+                if e.kind() == io::ErrorKind::NotFound
+                    && dir.parent() != Some(&self.inner.root) =>
+            {
+                create_dir(&dir)?;
+                self.write_temp(&dir, expiry, value, now)?
+            }
+            other => other?,
+        };
         let size = (EXPIRY_LEN + value.len()) as u64;
         let result = self.publish(&dir, &tmp, &path, size, now);
         let _ = fs::remove_file(&tmp);
@@ -452,21 +573,70 @@ impl FolderStore {
             return Ok(Vec::new());
         };
         let dir = self.inner.root.join(dir_name);
-        let mut keys = Vec::new();
+        let mut out = Vec::new();
+        if dir_name != CHUNK_DIR {
+            let keys = dir_keys(&dir, head.as_slice(), prefix, start)?;
+            self.live_keys(keys, limit, now, &mut out)?;
+            return Ok(out);
+        }
+        // Chunks: one directory per upload. A prefix that names an upload
+        // reads that directory only; a shorter one walks the uploads in
+        // order and stops once the page is full.
+        let group_prefix_len = CHUNK_PREFIX.len() + GROUP_LEN;
+        if let Some(group) = prefix.get(CHUNK_PREFIX.len()..group_prefix_len) {
+            let keys = dir_keys(
+                &dir.join(hex(group)),
+                &prefix[..group_prefix_len],
+                prefix,
+                start,
+            )?;
+            self.live_keys(keys, limit, now, &mut out)?;
+            return Ok(out);
+        }
+        let floor = start.get(..group_prefix_len).unwrap_or(start);
+        let mut groups: Vec<Vec<u8>> = Vec::new();
         for entry in fs::read_dir(&dir).map_err(|_| StoreError)? {
             let entry = entry.map_err(|_| StoreError)?;
-            let file_name = entry.file_name();
-            let Some(rest) = file_name.to_str().and_then(unhex) else {
+            let Some(group) = entry
+                .file_name()
+                .to_str()
+                .and_then(unhex)
+                .filter(|g| g.len() == GROUP_LEN)
+            else {
                 continue;
             };
-            let mut key = head.to_vec();
-            key.extend_from_slice(&rest);
-            if key.starts_with(prefix) && key.as_slice() > start {
-                keys.push(key);
+            let mut head = CHUNK_PREFIX.to_vec();
+            head.extend_from_slice(&group);
+            if head.starts_with(prefix) && head.as_slice() >= floor {
+                groups.push(head);
             }
         }
-        keys.sort_unstable();
-        let mut out = Vec::new();
+        groups.sort_unstable();
+        for head in groups {
+            if out.len() >= limit {
+                break;
+            }
+            let group_dir = dir.join(hex(&head[CHUNK_PREFIX.len()..]));
+            let keys = match dir_keys(&group_dir, &head, prefix, start) {
+                Ok(keys) => keys,
+                // Removed by a sweep since the listing: no keys.
+                Err(_) if !group_dir.exists() => continue,
+                Err(e) => return Err(e),
+            };
+            self.live_keys(keys, limit, now, &mut out)?;
+        }
+        Ok(out)
+    }
+
+    /// Appends to `out`, in order, the keys of `keys` whose entry is
+    /// unexpired at `now`, until `out` holds `limit`.
+    fn live_keys(
+        &self,
+        keys: Vec<Vec<u8>>,
+        limit: usize,
+        now: u64,
+        out: &mut Vec<Vec<u8>>,
+    ) -> Result<(), StoreError> {
         for key in keys {
             if out.len() >= limit {
                 break;
@@ -479,7 +649,7 @@ impl FolderStore {
                 Err(_) => return Err(StoreError),
             }
         }
-        Ok(out)
+        Ok(())
     }
 }
 
@@ -673,6 +843,90 @@ mod tests {
         // Keys this store does not hold.
         assert_eq!(f.put(b"x/1", b"", 1, 0), Err(StoreError));
         assert_eq!(f.put(&[b'i'; 200], b"", 1, 0), Err(StoreError));
+    }
+
+    fn chunk(group: u8, part: u64, index: u64) -> Vec<u8> {
+        let mut k = CHUNK_PREFIX.to_vec();
+        k.extend_from_slice(&[group; GROUP_LEN]);
+        k.extend_from_slice(&part.to_be_bytes());
+        k.extend_from_slice(&index.to_be_bytes());
+        k
+    }
+
+    /// Chunk keys live in a directory per upload and list in key order,
+    /// by upload prefix and across uploads, as the MemoryStore lists them.
+    #[test]
+    fn chunks_match_memory_store() {
+        let dir = Dir::new("chunks");
+        let mut f = open(&dir, u64::MAX);
+        let mut m = MemoryStore::new();
+        let big = vec![7u8; nightside_core::FULL];
+        for (group, part, index) in [(2, 1, 0), (1, 1, 1), (1, 1, 0), (2, 3, 9), (1, 2, 0)] {
+            assert_eq!(
+                both(&mut f, &mut m, |s| s.put(
+                    &chunk(group, part, index),
+                    &big,
+                    1_000,
+                    0
+                )),
+                Ok(PutOutcome::Created)
+            );
+        }
+        both(&mut f, &mut m, |s| s.put(&chunk(3, 1, 0), b"x", 50, 0)).unwrap();
+        assert_eq!(
+            both(&mut f, &mut m, |s| s.get(&chunk(1, 1, 1), 0)),
+            Ok(Some(big.clone()))
+        );
+        let group1 = &chunk(1, 0, 0)[..2 + GROUP_LEN];
+        assert_eq!(
+            both(&mut f, &mut m, |s| s.list(group1, group1, 10, 0)),
+            Ok(vec![chunk(1, 1, 0), chunk(1, 1, 1), chunk(1, 2, 0)])
+        );
+        assert_eq!(
+            both(&mut f, &mut m, |s| s.list(group1, &chunk(1, 1, 0), 1, 0)),
+            Ok(vec![chunk(1, 1, 1)])
+        );
+        assert_eq!(
+            both(&mut f, &mut m, |s| s.list(
+                CHUNK_PREFIX,
+                CHUNK_PREFIX,
+                10,
+                60
+            )),
+            Ok(vec![
+                chunk(1, 1, 0),
+                chunk(1, 1, 1),
+                chunk(1, 2, 0),
+                chunk(2, 1, 0),
+                chunk(2, 3, 9)
+            ])
+        );
+        assert_eq!(
+            both(&mut f, &mut m, |s| s.list(
+                CHUNK_PREFIX,
+                &chunk(1, 2, 0),
+                2,
+                0
+            )),
+            Ok(vec![chunk(2, 1, 0), chunk(2, 3, 9)])
+        );
+        assert!(dir.0.join("c").join(hex(&[1; GROUP_LEN])).is_dir());
+        // A key of another length under c/ is not one this store holds.
+        assert_eq!(f.put(b"c/short", b"", 1, 0), Err(StoreError));
+        // The sweep removes the expired chunk and its emptied directory.
+        assert_eq!(f.sweep(60).unwrap(), 1);
+        assert!(!dir.0.join("c").join(hex(&[3; GROUP_LEN])).exists());
+        for (group, part, index) in [(1, 1, 0), (1, 1, 1), (1, 2, 0)] {
+            f.delete(&chunk(group, part, index)).unwrap();
+        }
+        assert_eq!(f.sweep(60).unwrap(), 0);
+        assert!(!dir.0.join("c").join(hex(&[1; GROUP_LEN])).exists());
+        // A put after the sweep creates the directory again.
+        f.put(&chunk(1, 1, 0), b"y", 1_000, 60).unwrap();
+        assert_eq!(f.get(&chunk(1, 1, 0), 60), Ok(Some(b"y".to_vec())));
+        // Reopening counts the bytes of every directory.
+        let used = f.used();
+        assert_eq!(open(&dir, u64::MAX).used(), used);
     }
 
     #[test]

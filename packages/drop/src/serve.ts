@@ -3,13 +3,21 @@
 //
 //   node dist/serve.js --descriptor FILE --store DIR [--listen HOST:PORT]
 //     [--no-script [--onion-location ADDR]] [--form-script FILE --form-wasm FILE]
+//     [--quota BYTES] [--no-uploads | --max-open-uploads COUNT]
+//     [--insecure-test-clock SECONDS]
 //
 // Listens on 127.0.0.1:8787 by default (port 0 picks a free one). Prints one
 // line once it listens, with the address it listens on, and nothing per
 // request (H14). --no-script, --onion-location and --form-script with
-// --form-wasm are createDrop's noScript, onionLocation and formBundle; the
-// body cap of each path (A(C) + 4,096 on /paste and /file) is the handler's. Runs fileStore's sweep at start and every hour. TLS is not
-// here: put it in front, or use the onion carrier.
+// --form-wasm are createDrop's noScript, onionLocation and formBundle;
+// --no-uploads and --max-open-uploads its uploads and maxOpenUploads; --quota
+// is fileStore's quota (default: none). The body cap of each path (A(C) +
+// 4,096 on /paste and /file, one chunk of 1,048,592 bytes on a chunk PUT) is
+// the handler's: no body is read past it. Runs the drop's sweep (dead chunks,
+// then fileStore's expired entries) at start and every hour.
+// --insecure-test-clock answers every request as if the time were SECONDS,
+// for conformance tests only, as nightside-drop's option of that name. TLS is
+// not here: put it in front, or use the onion carrier.
 //
 // An answer to a request whose body was not read to its end (413 before the
 // body, or any answer to a body the handler stopped reading) carries
@@ -96,7 +104,8 @@ function linger(request: IncomingMessage, socket: LingerSocket, announced?: bigi
 function usage(problem: string): never {
   process.stderr.write(
     `serve: ${problem}\nusage: node serve.js --descriptor FILE --store DIR [--listen HOST:PORT]\n` +
-      "  [--no-script [--onion-location ADDR]] [--form-script FILE --form-wasm FILE]\n",
+      "  [--no-script [--onion-location ADDR]] [--form-script FILE --form-wasm FILE]\n" +
+      "  [--quota BYTES] [--no-uploads | --max-open-uploads COUNT] [--insecure-test-clock SECONDS]\n",
   );
   process.exitCode = 2;
   throw new Error(problem);
@@ -111,6 +120,10 @@ function options(argv: string[]): {
   onionLocation: string | undefined;
   formScript: string | undefined;
   formWasm: string | undefined;
+  quota: number | undefined;
+  uploads: boolean;
+  maxOpenUploads: number | undefined;
+  clock: number | undefined;
 } {
   let descriptor: string | undefined;
   let store: string | undefined;
@@ -119,6 +132,17 @@ function options(argv: string[]): {
   let onionLocation: string | undefined;
   let formScript: string | undefined;
   let formWasm: string | undefined;
+  let quota: number | undefined;
+  let uploads = true;
+  let maxOpenUploads: number | undefined;
+  let clock: number | undefined;
+  const whole = (name: string, value: string | undefined, max: number): number => {
+    const n = Number(value);
+    if (value === undefined || !/^[0-9]+$/.test(value) || !Number.isSafeInteger(n) || n > max) {
+      usage(`${name} must be a whole number up to ${max}`);
+    }
+    return n;
+  };
   for (let i = 0; i < argv.length; i++) {
     const value = argv[i + 1];
     switch (argv[i]) {
@@ -149,6 +173,21 @@ function options(argv: string[]): {
         formWasm = value;
         i++;
         break;
+      case "--quota":
+        quota = whole("--quota", value, Number.MAX_SAFE_INTEGER);
+        i++;
+        break;
+      case "--no-uploads":
+        uploads = false;
+        break;
+      case "--max-open-uploads":
+        maxOpenUploads = whole("--max-open-uploads", value, 0xffff_ffff);
+        i++;
+        break;
+      case "--insecure-test-clock":
+        clock = whole("--insecure-test-clock", value, Number.MAX_SAFE_INTEGER);
+        i++;
+        break;
       default:
         usage(`unknown argument ${argv[i]}`);
     }
@@ -162,22 +201,49 @@ function options(argv: string[]): {
   if ((formScript === undefined) !== (formWasm === undefined)) {
     usage("--form-script and --form-wasm go together");
   }
+  if (!uploads && maxOpenUploads !== undefined) {
+    usage("--max-open-uploads and --no-uploads exclude each other");
+  }
   const at = listen.lastIndexOf(":");
   const host = listen.slice(0, at).replace(/^\[(.*)\]$/, "$1");
   const port = Number(listen.slice(at + 1));
   if (at <= 0 || !Number.isInteger(port) || port < 0 || port > 65_535) {
     usage("--listen is HOST:PORT");
   }
-  return { descriptor, store, host, port, noScript, onionLocation, formScript, formWasm };
+  return {
+    descriptor,
+    store,
+    host,
+    port,
+    noScript,
+    onionLocation,
+    formScript,
+    formWasm,
+    quota,
+    uploads,
+    maxOpenUploads,
+    clock,
+  };
 }
 
 async function main(): Promise<void> {
   const args = options(process.argv.slice(2));
-  const store = fileStore(args.store);
+  const store = fileStore(args.store, args.quota === undefined ? {} : { quota: args.quota });
+  if (args.clock !== undefined) {
+    process.stderr.write(
+      `serve: warning: --insecure-test-clock is for tests only; every request is handled as if the time were ${args.clock}\n`,
+    );
+  }
+  const fixed = args.clock;
   const drop = await createDrop({
     descriptor: await readFile(args.descriptor),
     store,
     noScript: args.noScript,
+    uploads: args.uploads,
+    // The hourly sweep below bounds storage; no sweep on the request path.
+    lazySweep: false,
+    ...(fixed === undefined ? {} : { now: () => fixed }),
+    ...(args.maxOpenUploads === undefined ? {} : { maxOpenUploads: args.maxOpenUploads }),
     ...(args.onionLocation === undefined ? {} : { onionLocation: args.onionLocation }),
     ...(args.formScript === undefined || args.formWasm === undefined
       ? {}
@@ -188,10 +254,8 @@ async function main(): Promise<void> {
           },
         }),
   });
-  const sweep = () => {
-    store.sweep(Math.floor(Date.now() / 1000)).catch(() => {});
-  };
-  sweep();
+  const sweep = () => drop.sweep().catch(() => {});
+  await sweep();
   setInterval(sweep, HOUR_MS).unref();
 
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {

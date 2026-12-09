@@ -3,7 +3,7 @@
 // ports and temporary folders.
 
 import { execFile, spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -127,6 +127,17 @@ export function startServer(file, args) {
       reject(new Error(`exited with ${code}: ${output.trim()}`));
     });
   });
+}
+
+/** The chunk files of a drop store: STORE/c/GROUP/SLOT, in both drops' layouts. */
+export function chunkFiles(store) {
+  let groups;
+  try {
+    groups = readdirSync(join(store, "c"));
+  } catch {
+    return 0;
+  }
+  return groups.reduce((n, g) => n + readdirSync(join(store, "c", g)).length, 0);
 }
 
 export async function stopAll() {

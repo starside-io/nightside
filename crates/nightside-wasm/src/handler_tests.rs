@@ -91,6 +91,7 @@ impl<'a> Req<'a> {
         w.bytes(self.body).unwrap();
         w.u32(ABSENT);
         w.u64(self.now);
+        w.bytes(&[7; 16]).unwrap();
         w.finish()
     }
 }
@@ -428,4 +429,94 @@ fn no_script_paths() {
             .code(),
         Code::DescriptorInvalid
     );
+}
+
+/// The upload API through the layouts (spec/carriers/http.md H24 to H26),
+/// the random generation carried in the request, and a sweep driven
+/// through the same table of waiting handles (H29).
+#[test]
+fn uploads_and_sweep() {
+    use crate::handler::STEP_SWEPT;
+    use nightside_core::{Envelope, EnvelopeId};
+
+    let envelope = read("sealed/xwing-one-recipient.cbor");
+    let decoded = Envelope::decode(&envelope).unwrap();
+    let header = decoded.header_bytes().to_vec();
+    let chunk = decoded.parts()[1][0].to_vec();
+    let id = EnvelopeId::from_header_bytes(&header).unwrap().to_base32();
+    let now = 1_796_896_842;
+    let mut h = Handler::new(&read("http/descriptors/drop.cbor"), Some(3_600)).unwrap();
+    assert!(h.takes_uploads());
+    let mut store = MemoryStore::new();
+    let open = Req {
+        method: "POST",
+        content_type: Some("application/cbor"),
+        body: &header,
+        ..Req::get("/v1/uploads", now)
+    };
+    assert_eq!(
+        drive(&mut h, &open, &mut store),
+        (200, unhex("a201814100021a6b1bd7b0"))
+    );
+    let target = format!("/v1/uploads/{id}/1/0");
+    let put = Req {
+        method: "PUT",
+        content_type: Some("application/octet-stream"),
+        body: &chunk,
+        ..Req::get(&target, now)
+    };
+    assert_eq!(drive(&mut h, &put, &mut store).0, 204);
+    assert_eq!(
+        drive(&mut h, &open, &mut store),
+        (200, unhex("a201814180021a6b1bd7b0"))
+    );
+    // A request without its 16 random bytes is a layout error.
+    let mut short = open_layout_without_random(&open);
+    assert!(h.start(&short).is_err());
+    short.extend_from_slice(&[16, 0, 0, 0]);
+    short.extend_from_slice(&[1; 15]);
+    assert!(h.start(&short).is_err());
+
+    // The upload expires; a sweep then deletes its chunk, in steps.
+    let later = now + 90_000;
+    store.sweep(later);
+    let mut step = h.sweep(&[]).unwrap();
+    let removed = loop {
+        let mut r = Reader::new(&step);
+        match r.u32().unwrap() {
+            STEP_SWEPT => break r.u64().unwrap(),
+            _ => match parse_step(&step) {
+                Out::Store(handle, op) => {
+                    assert!(h.sweep_position(handle).is_some());
+                    let reply = apply(&mut store, &op, later);
+                    step = h.resume(&reply_layout(handle, &reply)).unwrap();
+                }
+                Out::Done(..) => panic!("a sweep has no response"),
+            },
+        }
+    };
+    assert_eq!(removed, 1);
+    assert_eq!(h.pending(), 0);
+    assert!(store.entries().next().is_none());
+
+    // Off: every upload path is 404.
+    h.configure_uploads(false, None);
+    assert!(!h.takes_uploads());
+    assert_eq!(drive(&mut h, &open, &mut store).0, 404);
+    let off = Handler::new(&read("http/descriptors/drop-no-uploads.cbor"), None).unwrap();
+    assert!(!off.takes_uploads());
+}
+
+/// The request layout of `req` without the trailing random bytes.
+fn open_layout_without_random(req: &Req<'_>) -> Vec<u8> {
+    let mut full = req.layout();
+    full.truncate(full.len() - 20);
+    full
+}
+
+fn unhex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+        .collect()
 }

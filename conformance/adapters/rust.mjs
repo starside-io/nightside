@@ -16,7 +16,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decode, encode } from "../lib/cbor.mjs";
-import { makeTemp, run, startServer, utf8 } from "../lib/util.mjs";
+import { chunkFiles, makeTemp, run, startServer, utf8 } from "../lib/util.mjs";
 
 const ARMOR_TOOL_BUILD = ["build", "-p", "nightside-armor", "--example", "armor-tool"];
 
@@ -322,7 +322,10 @@ export function create(root) {
       await server.stop();
     },
 
-    async startDrop(descriptorPath, { port = 0, room = true, dir, noScript = false }) {
+    async startDrop(
+      descriptorPath,
+      { port = 0, room = true, dir, noScript = false, clock, uploads = true, maxOpenUploads },
+    ) {
       return startServer(dropBin, [
         "--descriptor",
         descriptorPath,
@@ -330,10 +333,18 @@ export function create(root) {
         join(dir, "store"),
         "--listen",
         `127.0.0.1:${port}`,
-        ...(room ? [] : ["--quota", "0"]),
+        // No quota when the drop has room: the vectors assume none, and
+        // the default of 1 GiB is less than an upload of 1,024 chunks.
+        "--quota",
+        room ? "18446744073709551615" : "0",
         ...(noScript ? ["--no-script"] : []),
+        ...(clock === undefined ? [] : ["--insecure-test-clock", String(clock)]),
+        ...(uploads ? [] : ["--no-uploads"]),
+        ...(maxOpenUploads === undefined ? [] : ["--max-open-uploads", String(maxOpenUploads)]),
       ]);
     },
+    /** Chunk files of the drop's store in `dir` (the folder store: store/c/GROUP/SLOT). */
+    chunkFiles: (dir) => chunkFiles(join(dir, "store")),
 
     // Check 4, the client side. `inbox` signs with the key file's owner keys.
     client: {

@@ -75,6 +75,7 @@ nightside-drop: the Nightside drop server (HTTP carrier)
 Usage: nightside-drop --descriptor FILE --store DIR [--listen ADDR:PORT]
          [--quota BYTES] [--log] [--no-script [--onion-location ADDR]]
          [--form-script FILE --form-wasm FILE]
+         [--no-uploads | --max-open-uploads COUNT]
 
 Serve the owner's signed descriptor and take sealed envelopes for the
 owner, over plain HTTP. Put a TLS reverse proxy or an onion service in
@@ -88,11 +89,19 @@ not well formed. It then prints the owner fingerprint and the address it
 listens on. SIGTERM or SIGINT stops it: it stops accepting, lets requests in
 flight finish for up to 5 seconds, and exits 0.
 
+Uploads (spec/carriers/http.md H23 to H29): a message larger than the
+compact limit is sent in chunks of 1 MiB to {addr}/uploads and committed
+with its manifest. Every hour, and at start, the drop removes expired
+entries and the chunks of uploads that expired uncommitted or whose
+message is gone.
+
 Options:
   --descriptor FILE  The owner's signed descriptor
   --store DIR        The store directory, created (0700) if missing
   --listen ADDR:PORT Where to listen. Default: 127.0.0.1:8787
-  --quota BYTES      Storage quota; over it, new messages get 503 full.
+  --quota BYTES      Storage quota; over it, new messages, uploads and
+                     chunks get 503 full. Every byte stored counts,
+                     chunks of uploads not committed yet included.
                      Default: 1073741824 (1 GiB)
   --log              Print one line per request: the hour, the endpoint,
                      the status and the error code. Nothing else. Off by
@@ -111,6 +120,16 @@ Options:
                      {addr}/nightside-form.wasm. Both or neither. Refuses to
                      start unless SHA-256 of the script is the descriptor's
                      form hash. Off by default (404)
+  --no-uploads       Take no uploads: POST {addr}/uploads and every path
+                     under {addr}/uploads/ answer 404. Uploads are
+                     otherwise on when the descriptor's limits.message is
+                     larger than its limits.compact. Reading messages by
+                     head and chunk stays on either way
+  --max-open-uploads COUNT
+                     Hold at most COUNT uploads at once; a new upload over
+                     it gets 503 full. An upload counts until it expires,
+                     25 hours after its open hour at most, committed or
+                     not. Default: no cap
   -h, --help         Print this help
   -V, --version      Print the version
 
@@ -131,6 +150,11 @@ pub struct Options {
     pub log: bool,
     /// The clock.
     pub clock: Clock,
+    /// Whether to take uploads when the descriptor allows them
+    /// (`--no-uploads` turns this off).
+    pub uploads: bool,
+    /// `--max-open-uploads`: the most uploads held at once, if capped.
+    pub max_open_uploads: Option<u32>,
 }
 
 impl Default for Options {
@@ -139,6 +163,8 @@ impl Default for Options {
             quota: DEFAULT_QUOTA,
             log: false,
             clock: Clock::System,
+            uploads: true,
+            max_open_uploads: None,
         }
     }
 }
@@ -218,7 +244,7 @@ fn number(name: &str, value: &OsStr) -> Result<u64, Failure> {
 /// [`Failure::Usage`] for an unknown, repeated or malformed option, or a
 /// missing required one.
 pub fn parse_args(args: &[OsString]) -> Result<Command, Failure> {
-    const VALUED: [&str; 8] = [
+    const VALUED: [&str; 9] = [
         "descriptor",
         "store",
         "listen",
@@ -227,8 +253,9 @@ pub fn parse_args(args: &[OsString]) -> Result<Command, Failure> {
         "onion-location",
         "form-script",
         "form-wasm",
+        "max-open-uploads",
     ];
-    const FLAGS: [&str; 2] = ["log", "no-script"];
+    const FLAGS: [&str; 3] = ["log", "no-script", "no-uploads"];
     let mut values: Vec<(&'static str, Option<OsString>)> = Vec::new();
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -294,6 +321,19 @@ pub fn parse_args(args: &[OsString]) -> Result<Command, Failure> {
         Some(v) => Clock::Fixed(number("insecure-test-clock", v)?),
         None => Clock::System,
     };
+    let uploads = !values.iter().any(|(n, _)| *n == "no-uploads");
+    let max_open_uploads = match value("max-open-uploads") {
+        Some(_) if !uploads => {
+            return Err(usage(
+                "--max-open-uploads and --no-uploads exclude each other",
+            ));
+        }
+        Some(v) => Some(
+            u32::try_from(number("max-open-uploads", v)?)
+                .map_err(|_| usage("--max-open-uploads is at most 4294967295"))?,
+        ),
+        None => None,
+    };
     let no_script = values.iter().any(|(n, _)| *n == "no-script");
     let onion_location = match value("onion-location") {
         Some(v) if no_script => Some(
@@ -317,6 +357,8 @@ pub fn parse_args(args: &[OsString]) -> Result<Command, Failure> {
             quota,
             log: values.iter().any(|(n, _)| *n == "log"),
             clock,
+            uploads,
+            max_open_uploads,
         },
         pages: Pages {
             no_script,
@@ -369,8 +411,9 @@ pub fn configure(drop: &mut HttpDrop, pages: &Pages) -> Result<(), Failure> {
 }
 
 /// The start-up checks: the descriptor (decode, both signatures, the
-/// profiles a 0.1 drop takes, the addresses; `HttpDrop::new`) and the
-/// store, opened and swept once.
+/// profiles a 0.1 drop takes, the addresses; `HttpDrop::new`) with the
+/// upload options, and the store, opened and swept once: expired entries,
+/// then dead chunks (H29).
 ///
 /// # Errors
 ///
@@ -380,14 +423,28 @@ pub fn prepare(
     store_dir: &Path,
     options: &Options,
 ) -> Result<(HttpDrop, FolderStore), Failure> {
-    let drop =
+    let mut drop =
         HttpDrop::new(descriptor).map_err(|e| Failure::Start(format!("refusing to start: {e}")))?;
+    drop.set_uploads(options.uploads);
+    drop.set_max_open_uploads(options.max_open_uploads);
     let store = FolderStore::open_with_clock(store_dir, options.quota, options.clock)
         .map_err(|e| Failure::Start(e.0))?;
-    store
-        .sweep(options.clock.now())
+    sweep(&store, options.clock.now())
         .map_err(|e| Failure::Start(format!("cannot sweep {}: {e}", store_dir.display())))?;
     Ok((drop, store))
+}
+
+/// One sweep: the chunks no upload or message holds any more (H29), then
+/// the store's expired entries and the upload directories left empty.
+/// Returns how many entries it removed.
+///
+/// # Errors
+///
+/// A store directory cannot be read.
+pub fn sweep(store: &FolderStore, now: u64) -> std::io::Result<u64> {
+    let dead = nightside_carriers::http::sweep_sync(&mut store.clone(), now).removed;
+    let expired = store.sweep(now)?;
+    Ok(expired as u64 + dead)
 }
 
 /// Prints the owner fingerprint and the listen address to `out`, then
@@ -431,7 +488,7 @@ pub fn run_server(
                         std::thread::sleep(Duration::from_secs(1));
                     }
                     // A failed sweep is retried at the next interval.
-                    let _ = store.sweep(clock.now());
+                    let _ = sweep(&store, clock.now());
                 }
             })
             .map_err(|e| Failure::Start(format!("cannot start the sweep thread: {e}")))?
@@ -558,7 +615,9 @@ mod tests {
             Options {
                 quota: 10,
                 log: true,
-                clock: Clock::System
+                clock: Clock::System,
+                uploads: true,
+                max_open_uploads: None,
             }
         );
         assert_eq!(parse_args(&os(&["--help"])), Ok(Command::Help));
@@ -576,6 +635,29 @@ mod tests {
         assert_eq!(a.options.clock, Clock::Fixed(1_796_637_642));
         assert_eq!(a.options.quota, DEFAULT_QUOTA);
         assert_eq!(a.pages, Pages::default());
+        let Ok(Command::Serve(a)) = parse_args(&os(&[
+            "--descriptor",
+            "d",
+            "--store",
+            "s",
+            "--max-open-uploads",
+            "100",
+        ])) else {
+            panic!("did not parse");
+        };
+        assert_eq!(
+            (a.options.uploads, a.options.max_open_uploads),
+            (true, Some(100))
+        );
+        let Ok(Command::Serve(a)) =
+            parse_args(&os(&["--descriptor", "d", "--store", "s", "--no-uploads"]))
+        else {
+            panic!("did not parse");
+        };
+        assert_eq!(
+            (a.options.uploads, a.options.max_open_uploads),
+            (false, None)
+        );
         let Ok(Command::Serve(a)) = parse_args(&os(&[
             "--descriptor",
             "d",
@@ -616,6 +698,32 @@ mod tests {
             &["--descriptor", "d", "--store", "s", "--onion-location", "x"],
             &["--descriptor", "d", "--store", "s", "--form-script", "f"],
             &["--descriptor", "d", "--store", "s", "--form-wasm", "f"],
+            &["--descriptor", "d", "--store", "s", "--no-uploads=yes"],
+            &[
+                "--descriptor",
+                "d",
+                "--store",
+                "s",
+                "--max-open-uploads",
+                "-1",
+            ],
+            &[
+                "--descriptor",
+                "d",
+                "--store",
+                "s",
+                "--max-open-uploads",
+                "4294967296",
+            ],
+            &[
+                "--descriptor",
+                "d",
+                "--store",
+                "s",
+                "--no-uploads",
+                "--max-open-uploads",
+                "1",
+            ],
             &[
                 "--descriptor",
                 "d",

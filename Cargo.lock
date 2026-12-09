@@ -1016,6 +1016,7 @@ version = "0.2.0"
 name = "nightside-drop"
 version = "0.2.0"
 dependencies = [
+ "getrandom 0.4.3",
  "libc",
  "nightside-carriers",
  "nightside-core",

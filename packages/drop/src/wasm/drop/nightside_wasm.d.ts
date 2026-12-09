@@ -8,6 +8,10 @@ export default init;
 export class DropHandler {
   constructor(descriptor: Uint8Array, retryAfter?: number);
   configure(noScript: boolean, onion?: string, script?: Uint8Array, wasm?: Uint8Array): void;
+  configure_uploads(uploads: boolean, maxOpen?: number): void;
+  takes_uploads(): boolean;
+  sweep(after: Uint8Array): Uint8Array;
+  sweep_position(handle: number): Uint8Array | undefined;
   body_limit(method: string, target: string, via?: string): number;
   start(request: Uint8Array): Uint8Array;
   resume(reply: Uint8Array): Uint8Array;

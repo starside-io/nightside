@@ -203,6 +203,185 @@ impl Ack {
     }
 }
 
+/// The length in bytes of the `upload-state` bitmap of a part of `chunks`
+/// chunks: `ceil(chunks / 8)` (H24, decision 67).
+pub const fn bitmap_len(chunks: u64) -> u64 {
+    chunks.div_ceil(8)
+}
+
+/// The `upload-state` rule (H24, decision 67): which chunks of parts 1 to
+/// N an upload holds, and when it expires.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UploadState {
+    /// Key 1, `have`: one bitmap per part 1 to N, in part order. Chunk `i`
+    /// of a part is present when bit `7 - (i mod 8)` of byte `floor(i / 8)`
+    /// is 1, the first chunk the high bit of the first byte; unused bits
+    /// are 0.
+    pub have: Vec<Vec<u8>>,
+    /// Key 2, `expires`: when the upload expires (H27), Unix time.
+    pub expires: u64,
+}
+
+impl UploadState {
+    /// The state of an upload with no chunk stored, for padded part sizes
+    /// `sizes` (the header's `sizes`): every bitmap all zero.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutOfRange`] if a bitmap does not fit in memory.
+    pub fn empty(sizes: &[u64], expires: u64) -> Result<Self, Error> {
+        let mut have = Vec::with_capacity(sizes.len());
+        for &padded in sizes {
+            let len = usize::try_from(bitmap_len(nightside_core::chunk_count(padded)))
+                .map_err(|_| Error::OutOfRange)?;
+            have.push(alloc::vec![0; len]);
+        }
+        Ok(Self { have, expires })
+    }
+
+    /// Marks chunk `index` of part `part` (1 to N) present. Returns `false`,
+    /// and changes nothing, for a part or an index outside the bitmaps.
+    pub fn set(&mut self, part: u64, index: u64) -> bool {
+        let Some(map) = part
+            .checked_sub(1)
+            .and_then(|p| usize::try_from(p).ok())
+            .and_then(|p| self.have.get_mut(p))
+        else {
+            return false;
+        };
+        let Some(byte) = usize::try_from(index / 8).ok().and_then(|b| map.get_mut(b)) else {
+            return false;
+        };
+        *byte |= 0x80 >> (index % 8);
+        true
+    }
+
+    /// Whether chunk `index` of part `part` (1 to N) is present. `false`
+    /// outside the bitmaps.
+    pub fn has(&self, part: u64, index: u64) -> bool {
+        part.checked_sub(1)
+            .and_then(|p| usize::try_from(p).ok())
+            .and_then(|p| self.have.get(p))
+            .and_then(|map| usize::try_from(index / 8).ok().and_then(|b| map.get(b)))
+            .is_some_and(|byte| byte & (0x80 >> (index % 8)) != 0)
+    }
+
+    /// Checks the bitmaps against the padded part sizes of the upload's
+    /// header: one bitmap per part, each `ceil(k / 8)` bytes for the
+    /// part's `k` chunks (spec/sealing.md S5), with its unused bits 0.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ItemCount`] for another number of bitmaps,
+    /// [`Error::InvalidLength`] for a bitmap of another length, and
+    /// [`Error::OutOfRange`] for an unused bit set.
+    pub fn check(&self, sizes: &[u64]) -> Result<(), Error> {
+        if self.have.len() != sizes.len() {
+            return Err(Error::ItemCount);
+        }
+        for (map, &padded) in self.have.iter().zip(sizes) {
+            let chunks = nightside_core::chunk_count(padded);
+            if map.len() as u64 != bitmap_len(chunks) {
+                return Err(Error::InvalidLength);
+            }
+            let used = chunks % 8;
+            if used != 0 && map.last().is_some_and(|last| last & (0xff >> used) != 0) {
+                return Err(Error::OutOfRange);
+            }
+        }
+        Ok(())
+    }
+
+    /// The chunks the upload does not hold yet, as `(part, index)` in part
+    /// then index order, for the padded part sizes `sizes` of its header.
+    /// Call [`UploadState::check`] first; a part without a bitmap counts as
+    /// holding nothing.
+    pub fn missing<'s>(&'s self, sizes: &'s [u64]) -> impl Iterator<Item = (u64, u64)> + 's {
+        sizes.iter().zip(1u64..).flat_map(move |(&padded, part)| {
+            (0..nightside_core::chunk_count(padded))
+                .filter(move |&index| !self.has(part, index))
+                .map(move |index| (part, index))
+        })
+    }
+
+    /// Whether every chunk of every part is present, for the padded part
+    /// sizes `sizes` of the upload's header.
+    pub fn is_complete(&self, sizes: &[u64]) -> bool {
+        self.missing(sizes).next().is_none()
+    }
+
+    /// The deterministic CBOR of this `upload-state`.
+    ///
+    /// # Errors
+    ///
+    /// Any encoding error.
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        cbor::encode(|e| {
+            e.map(|m| {
+                m.entry(1, |e| {
+                    e.array(|e| {
+                        for map in &self.have {
+                            e.bytes(map);
+                        }
+                        Ok(())
+                    })
+                })?;
+                m.uint(2, self.expires)
+            })
+        })
+    }
+
+    /// Strictly decodes an `upload-state`. The bitmaps are not checked
+    /// against a header: see [`UploadState::check`].
+    ///
+    /// # Errors
+    ///
+    /// Any codec error.
+    pub fn decode(input: &[u8]) -> Result<Self, Error> {
+        cbor::decode(input, |d| {
+            d.map(|m| {
+                let have = m.required(1, |d| d.array_of(|d| d.bytes().map(<[u8]>::to_vec)))?;
+                let expires = m.required(2, |d| d.uint())?;
+                Ok(Self { have, expires })
+            })
+        })
+    }
+}
+
+/// The deterministic CBOR of `part-chunks`, `[+ chunk]`: the body of `POST
+/// {addr}/uploads/{id}/commit` (H26) for part 0.
+///
+/// # Errors
+///
+/// [`Error::Empty`] for no chunk.
+pub fn encode_part_chunks<C: AsRef<[u8]>>(chunks: &[C]) -> Result<Vec<u8>, Error> {
+    if chunks.is_empty() {
+        return Err(Error::Empty);
+    }
+    cbor::encode(|e| {
+        e.array(|e| {
+            for chunk in chunks {
+                e.bytes(chunk.as_ref());
+            }
+            Ok(())
+        })
+    })
+}
+
+/// Strictly decodes `part-chunks`, `[+ chunk]`: an array of at least one
+/// byte string, nothing after it (H26 step 5). Chunks are borrowed.
+///
+/// # Errors
+///
+/// Any codec error, and [`Error::Empty`] for no chunk.
+pub fn decode_part_chunks(input: &[u8]) -> Result<Vec<&[u8]>, Error> {
+    let chunks = cbor::decode(input, |d| d.array_of(|d| d.bytes()))?;
+    if chunks.is_empty() {
+        return Err(Error::Empty);
+    }
+    Ok(chunks)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -87,6 +87,14 @@ export function loadVectors(root) {
     errorBody: (code) => join(root, "http/examples", `error-${code}.cbor`),
   };
 
+  // The upload scenarios: each a JSON file under http/uploads/, whose
+  // descriptor path is relative to the vectors root.
+  const uploads = (httpIndex.uploads ?? []).map((v) => ({
+    ...v,
+    path: name(`http/${v.file}`, "http/index.json (uploads)"),
+    descriptorPath: name(v.descriptor, `http/index.json (upload ${v.name})`),
+  }));
+
   // The no-script paths: every path is relative to the vectors root.
   const nameOpt = (rel, by) => (rel === null ? undefined : name(rel, by));
   const noscript = {
@@ -163,10 +171,12 @@ export function loadVectors(root) {
   http.descriptors = present(http.descriptors);
   http.messages = present(http.messages);
   noscript.pages = present(noscript.pages);
+  // Each scenario's own file: its message, options and steps.
+  const presentUploads = present(uploads).map((v) => ({ ...readJson(v.path), ...v }));
   noscript.requests = present(noscript.requests);
   for (const list of ["encode", "decode", "file"]) {
     armor[list] = present(armor[list]);
   }
 
-  return { encoding, signed, sealed, http, noscript, armor, problems };
+  return { encoding, signed, sealed, http, noscript, armor, uploads: presentUploads, problems };
 }

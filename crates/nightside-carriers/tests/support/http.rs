@@ -31,6 +31,9 @@ use nightside_core::{
 #[path = "noscript.rs"]
 pub mod noscript;
 
+#[path = "uploads.rs"]
+pub mod uploads;
+
 // ---- small helpers ----
 
 /// Lowercase hex.
@@ -267,6 +270,21 @@ pub fn descriptor_defs() -> Vec<DescriptorDef> {
             "drop whose http carrier has max 1,024 and whose onion carrier has none.",
         ),
         def(
+            "drop-message-cap",
+            None,
+            "drop with a compact limit of 1,200 and a message limit of 1,300 bytes: it takes uploads (H23), and the 1,332-byte sealed/xwing-one-recipient opens as an upload but is over the message cap at commit.",
+        ),
+        def(
+            "drop-no-uploads",
+            None,
+            "drop with a message limit equal to its compact limit, 262,144: it takes no uploads (H23, decision 51).",
+        ),
+        def(
+            "drop-huge",
+            None,
+            "drop with a compact limit of 4,194,304 bytes, so the 2,164,071-byte xwing-three-chunk-part can be posted whole.",
+        ),
+        def(
             "drop-mlkem-only",
             None,
             "drop with suites [81] (mlkem1024-p384) only.",
@@ -342,6 +360,12 @@ pub fn unsigned_descriptor(name: &str, owner: nightside_core::OwnerKey) -> Unsig
         "drop" => {}
         "drop-large" => d.limits.compact = 2_097_152,
         "drop-max" => d.carriers[0].max = Some(1_024),
+        "drop-message-cap" => {
+            d.limits.compact = 1_200;
+            d.limits.message = 1_300;
+        }
+        "drop-no-uploads" => d.limits.message = d.limits.compact,
+        "drop-huge" => d.limits.compact = 4_194_304,
         "drop-mlkem-only" => d.suites = vec![SuiteId::MlKem1024P384],
         "drop-offers-secret" => {
             profiles.insert(ProfileId::Secret, rules(None, false));
@@ -1426,7 +1450,9 @@ pub fn message_defs() -> Vec<MessageDef> {
 
 /// index.json.
 pub fn index_json() -> String {
-    let mut out = String::from("{\n  \"examples\": [\n");
+    let mut out = String::from("{\n");
+    out.push_str(&uploads::index_list());
+    out.push_str("  \"examples\": [\n");
     let examples = example_defs();
     for (i, d) in examples.iter().enumerate() {
         writeln!(
@@ -1547,6 +1573,7 @@ pub fn all_files() -> Vec<(String, Vec<u8>)> {
         ));
     }
     files.extend(noscript::files());
+    files.extend(uploads::files());
     files.push(("index.json".into(), index_json().into_bytes()));
     files.sort();
     files

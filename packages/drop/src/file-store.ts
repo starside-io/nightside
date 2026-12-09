@@ -8,9 +8,26 @@
 //                  NAME is the key in base32hex (RFC 4648 section 7) in lower
 //                  case without padding: it keeps bytewise order, and is safe
 //                  on case-insensitive file systems.
+//   DIR/c/GROUP/SLOT
+//                  a chunk entry of an upload (spec/carriers/http.md H29): a
+//                  key of 66 bytes starting `c/`, its first 50 bytes (`c/`,
+//                  the envelope id and the upload's generation) as GROUP and
+//                  the last 16 (the part and index) as SLOT, both base32hex.
+//                  A listing of one upload's chunks reads its own directory
+//                  only, whatever else the store holds.
 //   DIR/.tmp/...   files being written, and entries being removed.
 
-import { link, mkdir, open, readdir, readFile, rename, stat, unlink } from "node:fs/promises";
+import {
+  link,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rmdir,
+  stat,
+  unlink,
+} from "node:fs/promises";
 import { join } from "node:path";
 import type { PutOutcome, Store } from "./index.js";
 import { compareBytes } from "./memory-store.js";
@@ -18,6 +35,10 @@ import { compareBytes } from "./memory-store.js";
 const ALPHABET = "0123456789abcdefghijklmnopqrstuv";
 const KEY_MAX = 128;
 const TMP = ".tmp";
+const CHUNKS = "c";
+/** A chunk key: `c/`, 48 bytes of group, 16 of slot. */
+const CHUNK_KEY = 66;
+const GROUP = 50;
 /** A file left in .tmp by a crash is removed by `sweep` once this old. */
 const STALE_TMP_MS = 3_600_000;
 
@@ -26,13 +47,20 @@ export interface FileStore extends Store {
   get(key: Uint8Array, now: number): Promise<Uint8Array | undefined>;
   list(prefix: Uint8Array, start: Uint8Array, limit: number, now: number): Promise<Uint8Array[]>;
   delete(key: Uint8Array): Promise<void>;
+  /** Whether storing `bytes` more stays within the quota; always true without one. */
+  hasRoom(bytes: number): Promise<boolean>;
   /**
    * Removes every entry whose expiry is at or before `now`, and files a
    * crash left half written. Returns how many entries it removed. Run it at
    * least once a day (H13: bytes go within 86,400 seconds of expiry);
-   * `serve.js` runs it every hour.
+   * `serve.js` runs it every hour, through the drop's `sweep`.
    */
   sweep(now: number): Promise<number>;
+}
+
+/** Whether a key is a chunk key, kept in a directory per upload. */
+function isChunk(key: Uint8Array): boolean {
+  return key.length === CHUNK_KEY && key[0] === 0x63 && key[1] === 0x2f;
 }
 
 function encodeKey(key: Uint8Array): string {
@@ -82,6 +110,18 @@ function code(e: unknown): string | undefined {
   return (e as { code?: string } | null)?.code;
 }
 
+/** The names in a directory; none when it does not exist. */
+async function names(at: string): Promise<string[]> {
+  try {
+    return await readdir(at);
+  } catch (e) {
+    if (code(e) === "ENOENT") {
+      return [];
+    }
+    throw e;
+  }
+}
+
 function random(): string {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
@@ -97,9 +137,41 @@ function expiryOf(header: Uint8Array): number {
  * file and links it into place, so a reader never sees half a value, and
  * the link fails if the name exists: create if absent, also between
  * processes.
+ *
+ * With `quota`, `hasRoom` is false once the files it holds and the new bytes
+ * would exceed that many bytes. The count starts from the files on disk and
+ * follows this process's writes; several processes on one directory each
+ * keep their own count.
  */
-export function fileStore(dir: string): FileStore {
+export function fileStore(dir: string, options: { quota?: number } = {}): FileStore {
   const tmpDir = join(dir, TMP);
+  const chunkDir = join(dir, CHUNKS);
+  let used: Promise<number> | undefined;
+  let delta = 0;
+  /** The bytes of every entry file, counted once. */
+  const count = async (): Promise<number> => {
+    let total = 0;
+    const add = async (path: string) => {
+      for (const name of await names(path)) {
+        if (decodeKey(name) !== undefined) {
+          total += await stat(join(path, name)).then(
+            (s) => s.size,
+            () => 0,
+          );
+        }
+      }
+    };
+    await add(dir);
+    for (const group of await names(chunkDir)) {
+      if (decodeKey(group) !== undefined) {
+        await add(join(chunkDir, group));
+      }
+    }
+    return total;
+  };
+  const track = (bytes: number) => {
+    delta += bytes;
+  };
   let ready: Promise<unknown> | undefined;
   const prepare = () => {
     ready ??= mkdir(tmpDir, { recursive: true, mode: 0o700 }).catch((e) => {
@@ -109,10 +181,19 @@ export function fileStore(dir: string): FileStore {
     return ready;
   };
 
+  /** The path of an entry, and its directory. */
+  function pathOf(key: Uint8Array): { path: string; parent: string } {
+    if (isChunk(key)) {
+      const parent = join(chunkDir, encodeKey(key.subarray(0, GROUP)));
+      return { path: join(parent, encodeKey(key.subarray(GROUP))), parent };
+    }
+    return { path: join(dir, encodeKey(key)), parent: dir };
+  }
+
   /** Makes a directory entry durable, where the platform allows it. */
-  async function syncDir(): Promise<void> {
+  async function syncDir(at: string = dir): Promise<void> {
     try {
-      const handle = await open(dir, "r");
+      const handle = await open(at, "r");
       try {
         await handle.sync();
       } finally {
@@ -171,6 +252,12 @@ export function fileStore(dir: string): FileStore {
         });
         return false;
       }
+      track(
+        -(await stat(aside).then(
+          (s) => s.size,
+          () => 0,
+        )),
+      );
       return true;
     } finally {
       await unlink(aside).catch(() => {});
@@ -179,7 +266,7 @@ export function fileStore(dir: string): FileStore {
 
   return {
     async put(key, value, expiry, now) {
-      const path = join(dir, encodeKey(key));
+      const { path, parent } = pathOf(key);
       await prepare();
       const tmp = join(tmpDir, `w${random()}`);
       const handle = await open(tmp, "wx", 0o600);
@@ -196,9 +283,16 @@ export function fileStore(dir: string): FileStore {
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
             await link(tmp, path);
-            await syncDir();
+            await syncDir(parent);
+            track(8 + value.length);
             return "created";
           } catch (e) {
+            if (code(e) === "ENOENT" && parent !== dir) {
+              // An upload's first chunk, or its directory just swept away
+              // while empty: make it and try again.
+              await mkdir(parent, { recursive: true, mode: 0o700 });
+              continue;
+            }
             if (code(e) !== "EEXIST") {
               throw e;
             }
@@ -220,7 +314,7 @@ export function fileStore(dir: string): FileStore {
     async get(key, now) {
       let bytes: Uint8Array;
       try {
-        bytes = await readFile(join(dir, encodeKey(key)));
+        bytes = await readFile(pathOf(key).path);
       } catch (e) {
         if (code(e) === "ENOENT") {
           return undefined;
@@ -234,41 +328,75 @@ export function fileStore(dir: string): FileStore {
     },
 
     async list(prefix, start, limit, now) {
-      let names: string[];
-      try {
-        names = await readdir(dir);
-      } catch (e) {
-        if (code(e) === "ENOENT") {
-          return [];
-        }
-        throw e;
-      }
-      const keys = names
-        .map((name) => ({ name, key: decodeKey(name) }))
-        .filter(
-          (e): e is { name: string; key: Uint8Array } =>
-            e.key !== undefined &&
-            e.key.length >= prefix.length &&
-            prefix.every((b, i) => e.key?.[i] === b) &&
-            compareBytes(e.key, start) > 0,
-        )
-        .sort((a, b) => compareBytes(a.key, b.key));
       const out: Uint8Array[] = [];
-      for (const { name, key } of keys) {
+      const starts = (key: Uint8Array, head: Uint8Array) =>
+        key.length >= head.length && head.every((b, i) => key[i] === b);
+      /** Adds the live keys of one directory, `head` before each decoded name. */
+      const take = async (at: string, head: Uint8Array) => {
+        const keys: { name: string; key: Uint8Array }[] = [];
+        for (const name of await names(at)) {
+          const rest = decodeKey(name);
+          if (rest === undefined) {
+            continue;
+          }
+          const key = new Uint8Array(head.length + rest.length);
+          key.set(head);
+          key.set(rest, head.length);
+          if (starts(key, prefix) && compareBytes(key, start) > 0) {
+            keys.push({ name, key });
+          }
+        }
+        keys.sort((a, b) => compareBytes(a.key, b.key));
+        for (const { name, key } of keys) {
+          if (out.length >= limit) {
+            break;
+          }
+          const expiry = await readExpiry(join(at, name));
+          if (expiry !== undefined && expiry > now) {
+            out.push(key);
+          }
+        }
+      };
+      const chunks = prefix.length >= 2 && prefix[0] === 0x63 && prefix[1] === 0x2f;
+      if (!chunks) {
+        await take(dir, new Uint8Array(0));
+        return out;
+      }
+      if (prefix.length >= GROUP) {
+        const group = prefix.subarray(0, GROUP);
+        await take(join(chunkDir, encodeKey(group)), group);
+        return out;
+      }
+      // Every upload, in order, until the page is full.
+      const floor = start.subarray(0, GROUP);
+      const groups: { name: string; group: Uint8Array }[] = [];
+      for (const name of await names(chunkDir)) {
+        const group = decodeKey(name);
+        if (
+          group !== undefined &&
+          group.length === GROUP &&
+          starts(group, prefix) &&
+          compareBytes(group, floor) >= 0
+        ) {
+          groups.push({ name, group });
+        }
+      }
+      groups.sort((a, b) => compareBytes(a.group, b.group));
+      for (const { name, group } of groups) {
         if (out.length >= limit) {
           break;
         }
-        const expiry = await readExpiry(join(dir, name));
-        if (expiry !== undefined && expiry > now) {
-          out.push(key);
-        }
+        await take(join(chunkDir, name), group);
       }
       return out;
     },
 
     async delete(key) {
+      const { path } = pathOf(key);
       try {
-        await unlink(join(dir, encodeKey(key)));
+        const size = await stat(path).then((s) => s.size);
+        await unlink(path);
+        track(-size);
       } catch (e) {
         if (code(e) !== "ENOENT") {
           throw e;
@@ -276,26 +404,40 @@ export function fileStore(dir: string): FileStore {
       }
     },
 
+    async hasRoom(bytes) {
+      if (options.quota === undefined) {
+        return true;
+      }
+      used ??= count().catch((e) => {
+        used = undefined;
+        throw e;
+      });
+      return (await used) + delta + bytes <= options.quota;
+    },
+
     async sweep(now) {
       let removed = 0;
-      let names: string[] = [];
-      try {
-        names = await readdir(dir);
-      } catch (e) {
-        if (code(e) === "ENOENT") {
-          return 0;
+      const sweepDir = async (at: string) => {
+        for (const name of await names(at)) {
+          if (decodeKey(name) === undefined) {
+            continue;
+          }
+          const path = join(at, name);
+          const expiry = await readExpiry(path).catch(() => undefined);
+          if (expiry !== undefined && expiry <= now && (await removeIfExpired(path, now))) {
+            removed++;
+          }
         }
-        throw e;
-      }
-      for (const name of names) {
-        if (decodeKey(name) === undefined) {
+      };
+      await sweepDir(dir);
+      for (const group of await names(chunkDir)) {
+        if (decodeKey(group) === undefined) {
           continue;
         }
-        const path = join(dir, name);
-        const expiry = await readExpiry(path);
-        if (expiry !== undefined && expiry <= now && (await removeIfExpired(path, now))) {
-          removed++;
-        }
+        await sweepDir(join(chunkDir, group));
+        // An upload's directory left empty goes too; a put that loses this
+        // race makes it again.
+        await rmdir(join(chunkDir, group)).catch(() => {});
       }
       let leftovers: string[] = [];
       try {

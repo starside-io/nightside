@@ -24,7 +24,8 @@ declare module "node:fs/promises" {
     path: string,
     options: { recursive: boolean; mode?: number },
   ): Promise<unknown>;
-  export function stat(path: string): Promise<{ mtimeMs: number }>;
+  export function stat(path: string): Promise<{ mtimeMs: number; size: number }>;
+  export function rmdir(path: string): Promise<void>;
 }
 
 declare module "node:path" {

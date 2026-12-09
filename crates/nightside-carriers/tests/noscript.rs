@@ -43,6 +43,7 @@ fn post<'a>(
         body,
         via,
         now: NOW,
+        random: [0; 16],
     }
 }
 
@@ -83,6 +84,7 @@ fn every_vector() {
             body: &body,
             via: def.via,
             now: NOW,
+            random: [0; 16],
         };
         // The body cap the caller reads up to.
         if def.method == "POST" && def.no_script {
@@ -243,6 +245,7 @@ fn off_by_default() {
             body: &[],
             via: None,
             now: NOW,
+            random: [0; 16],
         };
         let response = drop.handle(&r, &mut store);
         assert_eq!(
@@ -319,6 +322,7 @@ fn onion_location() {
         body: &[],
         via,
         now: NOW,
+        random: [0; 16],
     };
     // Through the clearnet address only.
     let page = drop.handle(&get(Some(ADDR)), &mut store);
@@ -432,6 +436,7 @@ fn form_bundle() {
                 body: &[],
                 via: None,
                 now: NOW,
+                random: [0; 16],
             };
             let response = drop.handle(&r, &mut store);
             assert_eq!(response.status, 200);
@@ -453,6 +458,7 @@ fn form_bundle() {
             body: &[],
             via: None,
             now: NOW,
+            random: [0; 16],
         };
         let response = drop.handle(&r, &mut store);
         assert_eq!(response.status, 405);
@@ -465,6 +471,7 @@ fn form_bundle() {
             body: &[],
             via: None,
             now: NOW,
+            random: [0; 16],
         };
         assert_eq!(drop.handle(&r, &mut store).status, 400);
     }
@@ -479,6 +486,7 @@ fn form_bundle() {
         body: &[],
         via: None,
         now: NOW,
+        random: [0; 16],
     };
     let page = String::from_utf8(drop.handle(&r, &mut store).body).unwrap();
     assert!(!page.contains("nightside-form"));
@@ -506,6 +514,7 @@ fn hostile_address_path_cannot_inject_markup() {
         body: &[],
         via: None,
         now: NOW,
+        random: [0; 16],
     };
     let page = drop.handle(&r, &mut store);
     assert_eq!(page.status, 200);

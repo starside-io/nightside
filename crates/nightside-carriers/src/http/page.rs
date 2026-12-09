@@ -124,7 +124,11 @@ fn advice(code: ErrorCode) -> &'static str {
         }
         ErrorCode::Busy => "The drop is busy. Try again later.",
         ErrorCode::Full => "The drop has no room now. Try again later.",
-        ErrorCode::Auth | ErrorCode::NotFound | ErrorCode::Method => "The request was refused.",
+        ErrorCode::Auth
+        | ErrorCode::NotFound
+        | ErrorCode::Method
+        | ErrorCode::Conflict
+        | ErrorCode::Incomplete => "The request was refused.",
     }
 }
 

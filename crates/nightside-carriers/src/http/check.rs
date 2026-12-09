@@ -9,8 +9,8 @@
 use core::fmt;
 
 use nightside_core::{
-    Carrier, CarrierKind, Descriptor, Envelope, EnvelopeId, Error, FULL, ProfileId, TAG,
-    WRAPPED_KEY_LEN, chunk_count, enc_len, sealed_chunk_len,
+    Carrier, CarrierKind, Descriptor, Envelope, EnvelopeId, Error, FULL, Header, ProfileId, TAG,
+    WRAPPED_KEY_LEN, chunk_count, compact_envelope_len, enc_len, sealed_chunk_len,
 };
 
 use super::addr::{AddrError, check_addr};
@@ -99,6 +99,135 @@ pub fn compact_cap(descriptor: &Descriptor, carrier: Option<&Carrier>) -> u64 {
     max.map_or(compact, |m| m.min(compact))
 }
 
+/// The message cap `M` of H23 (decision 51): the smaller of
+/// `limits.message` and the `max` of the carrier entry the request came
+/// through, if it has one; with `carrier` `None`, the smallest `max` of
+/// the `http` and `onion` entries, as [`compact_cap`] does.
+pub fn message_cap(descriptor: &Descriptor, carrier: Option<&Carrier>) -> u64 {
+    let max = match carrier {
+        Some(c) => c.max,
+        None => api_carriers(descriptor).filter_map(|c| c.max).min(),
+    };
+    let message = descriptor.limits.message;
+    max.map_or(message, |m| m.min(message))
+}
+
+/// Whether the descriptor lets a drop take uploads: its `limits.message`
+/// is larger than its `limits.compact` (H23, decision 51). A drop whose
+/// descriptor sets them equal takes no uploads.
+pub fn descriptor_takes_uploads(descriptor: &Descriptor) -> bool {
+    descriptor.limits.message > descriptor.limits.compact
+}
+
+/// The most chunks of parts 1 to N one upload may declare. The drop's own
+/// bound, under any message cap a descriptor sets: 1,048,576 chunks, a
+/// message of 1 TiB, an `upload-state` of 128 KiB of bitmaps. A header
+/// over it gets 413 `too-large` at open (H24 step 6), as a message over
+/// `M` does.
+pub const MAX_UPLOAD_CHUNKS: u64 = 1 << 20;
+
+/// The number of chunks of parts 1 to N of a header, or `None` past
+/// `u64::MAX`.
+pub fn declared_chunks(header: &Header) -> Option<u64> {
+    header
+        .sizes
+        .iter()
+        .try_fold(0u64, |sum, &p| sum.checked_add(chunk_count(p)))
+}
+
+/// The bytes of the chunks of parts 1 to N of a header (the sum of every
+/// sealed chunk length), or `None` past `u64::MAX`.
+pub fn declared_bytes(header: &Header) -> Option<u64> {
+    header.sizes.iter().try_fold(0u64, |sum, &p| {
+        sum.checked_add(nightside_core::sealed_part_len(p).ok()?)
+    })
+}
+
+/// What a drop learns from a header that passes H24 steps 3 to 6.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcceptedHeader {
+    /// The decoded header.
+    pub header: Header,
+    /// SHA-256 of the exact header bytes as received (S3).
+    pub envelope_id: EnvelopeId,
+    /// The message's ttl in seconds (H11).
+    pub ttl: u64,
+}
+
+/// H24 steps 3 to 6 on a `POST {addr}/uploads` body, in that order,
+/// returning the code of the first that fails:
+///
+/// - 3, size: at most [`compact_cap`], or `too-large`.
+/// - 4, decode: strictly one `header`, version 1, unique kids, or
+///   `malformed`.
+/// - 5, H6 steps 5 to 8: `suite`, `profile`, `sealed` or `recipient`.
+/// - 6, message size: the compact envelope length with part 0 at its
+///   smallest (one chunk of 17 bytes) is at most [`message_cap`], and the
+///   header declares at most [`MAX_UPLOAD_CHUNKS`] chunks, or `too-large`.
+///
+/// # Errors
+///
+/// The [`ErrorCode`] of the first failing step.
+pub fn check_upload_header(
+    descriptor: &Descriptor,
+    carrier: Option<&Carrier>,
+    body: &[u8],
+) -> Result<AcceptedHeader, ErrorCode> {
+    if body.len() as u64 > compact_cap(descriptor, carrier) {
+        return Err(ErrorCode::TooLarge);
+    }
+    let header = Header::decode(body).map_err(|_| ErrorCode::Malformed)?;
+    let ttl = check_header(descriptor, &header)?;
+    let smallest = compact_envelope_len(&header, &[TAG + 1]).map_err(|_| ErrorCode::TooLarge)?;
+    let chunks = declared_chunks(&header).ok_or(ErrorCode::TooLarge)?;
+    if smallest > message_cap(descriptor, carrier) || chunks > MAX_UPLOAD_CHUNKS {
+        return Err(ErrorCode::TooLarge);
+    }
+    let envelope_id = EnvelopeId::from_header_bytes(body).map_err(|_| ErrorCode::Malformed)?;
+    Ok(AcceptedHeader {
+        header,
+        envelope_id,
+        ttl,
+    })
+}
+
+/// H6 steps 5 to 8 on a decoded header: suite, profile, sealing marker
+/// and recipients. Returns the message's ttl.
+fn check_header(descriptor: &Descriptor, header: &Header) -> Result<u64, ErrorCode> {
+    if !descriptor.suites.contains(&header.suite) {
+        return Err(ErrorCode::Suite);
+    }
+    let ttl = ttl(&descriptor.profiles, header.profile).ok_or(ErrorCode::Profile)?;
+    if header.sealed.is_some() {
+        return Err(ErrorCode::Sealed);
+    }
+    for wrap in &header.wraps {
+        let has_key = descriptor
+            .recipients
+            .iter()
+            .find(|r| r.kid == wrap.kid)
+            .is_some_and(|r| r.keys.contains_key(header.suite));
+        if !has_key || wrap.enc.len() != enc_len(header.suite) || wrap.key.len() != WRAPPED_KEY_LEN
+        {
+            return Err(ErrorCode::Recipient);
+        }
+    }
+    Ok(ttl)
+}
+
+/// H6 step 9 for part 0 alone (H26 step 6): every chunk but the last is
+/// exactly 1,048,592 bytes and the last is from 17 to 1,048,592 bytes.
+/// `false` for no chunk.
+pub fn part0_layout_ok<C: AsRef<[u8]>>(part0: &[C]) -> bool {
+    match part0.split_last() {
+        Some((last, full)) => {
+            full.iter().all(|c| c.as_ref().len() == FULL)
+                && (TAG + 1..=FULL).contains(&last.as_ref().len())
+        }
+        None => false,
+    }
+}
+
 /// What a drop learns from a body that passes H6 steps 3 to 9.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Accepted {
@@ -156,24 +285,7 @@ pub fn check_message_via(
     }
     let envelope = Envelope::decode(body).map_err(|_| ErrorCode::Malformed)?;
     let header = envelope.header();
-    if !descriptor.suites.contains(&header.suite) {
-        return Err(ErrorCode::Suite);
-    }
-    let ttl = ttl(&descriptor.profiles, header.profile).ok_or(ErrorCode::Profile)?;
-    if header.sealed.is_some() {
-        return Err(ErrorCode::Sealed);
-    }
-    for wrap in &header.wraps {
-        let has_key = descriptor
-            .recipients
-            .iter()
-            .find(|r| r.kid == wrap.kid)
-            .is_some_and(|r| r.keys.contains_key(header.suite));
-        if !has_key || wrap.enc.len() != enc_len(header.suite) || wrap.key.len() != WRAPPED_KEY_LEN
-        {
-            return Err(ErrorCode::Recipient);
-        }
-    }
+    let ttl = check_header(descriptor, header)?;
     check_layout(&envelope).map_err(|()| ErrorCode::Layout)?;
     let envelope_id =
         EnvelopeId::from_header_bytes(envelope.header_bytes()).map_err(|_| ErrorCode::Malformed)?;
@@ -202,8 +314,7 @@ fn check_layout(envelope: &Envelope<'_>) -> Result<(), ()> {
             }
         }
     }
-    let (last, full) = part0.split_last().ok_or(())?;
-    if full.iter().any(|c| c.len() != FULL) || !(TAG + 1..=FULL).contains(&last.len()) {
+    if !part0_layout_ok(part0) {
         return Err(());
     }
     Ok(())

@@ -101,7 +101,7 @@ fn examples_round_trip() {
         .iter()
         .map(|c| fs::read(http_dir().join(format!("examples/error-{}.cbor", c.name()))).unwrap()[2])
         .collect();
-    assert_eq!(codes, (1..=13).collect::<Vec<u8>>());
+    assert_eq!(codes, (1..=15).collect::<Vec<u8>>());
 }
 
 #[test]
@@ -184,6 +184,7 @@ fn owner_requests() {
             body: &body,
             via: None,
             now: NOW,
+            random: [0; 16],
         };
         let response = owner_drop().handle(&request, &mut MemoryStore::new());
         if def.base.is_none() {
@@ -268,6 +269,7 @@ fn messages() {
                     body: &body,
                     via: def.via,
                     now: NOW,
+                    random: [0; 16],
                 };
                 let response = drop.handle(&request, &mut store);
                 assert_eq!(status_and_code(&response), expected, "{}", def.name);

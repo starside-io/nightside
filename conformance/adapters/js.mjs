@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { startServer } from "../lib/util.mjs";
+import { chunkFiles, startServer } from "../lib/util.mjs";
 
 export function create(root) {
   const jsDist = join(root, "packages/js/dist/index.js");
@@ -148,10 +148,10 @@ export function create(root) {
       });
     },
 
-    async startDrop(descriptorPath, { port = 0, room = true, dir, noScript = false }) {
-      if (!room) {
-        throw new Error("serve.js has no quota option");
-      }
+    async startDrop(
+      descriptorPath,
+      { port = 0, room = true, dir, noScript = false, clock, uploads = true, maxOpenUploads },
+    ) {
       return startServer(process.execPath, [
         serveJs,
         "--descriptor",
@@ -160,10 +160,15 @@ export function create(root) {
         join(dir, "store"),
         "--listen",
         `127.0.0.1:${port}`,
+        ...(room ? [] : ["--quota", "0"]),
         ...(noScript ? ["--no-script"] : []),
+        ...(clock === undefined ? [] : ["--insecure-test-clock", String(clock)]),
+        ...(uploads ? [] : ["--no-uploads"]),
+        ...(maxOpenUploads === undefined ? [] : ["--max-open-uploads", String(maxOpenUploads)]),
       ]);
     },
-    dropNoRoom: "serve.js has no quota option, so a full store cannot be set up over HTTP",
+    /** Chunk files of the drop's store in `dir` (fileStore: store/c/GROUP/SLOT). */
+    chunkFiles: (dir) => chunkFiles(join(dir, "store")),
     dropVia: "serve.js passes no carrier address to the drop, so a request cannot come `via` one",
 
     client: {

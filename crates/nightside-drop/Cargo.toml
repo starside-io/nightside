@@ -20,11 +20,14 @@ name = "nightside-drop"
 path = "src/main.rs"
 
 # The HTTP/1.1 server is written on the standard library: no dependency
-# beyond the carriers crate (see README.md, "HTTP server"), and libc on
-# Unix for the stop on SIGTERM below.
+# beyond the carriers crate (see README.md, "HTTP server"), getrandom for
+# the random generation of each upload (spec/carriers/http.md H29, the
+# workspace version the CLI already uses), and libc on Unix for the stop
+# on SIGTERM below.
 [dependencies]
 nightside-carriers = { workspace = true, features = ["drop"] }
 nightside-core = { workspace = true, features = ["seal"] }
+getrandom.workspace = true
 
 # SIGTERM and SIGINT as a clean stop (src/signal.rs): sigwait through the
 # POSIX bindings, which are already in the dependency tree. Unix only.

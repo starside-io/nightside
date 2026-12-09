@@ -44,6 +44,8 @@ Measured on 2026-12-09 with Rust 1.94, when the armor entry point was added, and
 
 On 2026-12-09 the `nightside-wasm/drop` budget was reset from 115,712 to 122,880 bytes for the 0.2 no-script paths (its row above is that day's measurement): the module grew from 351,992 raw and 112,333 gzip to 367,511 raw and 119,844 gzip, made of the HTML page text, the `multipart/form-data` parser, the handler's no-script and HTML page parts, the fingerprint and base32 code the page needs, and the `configure` binding.
 
+On 2026-12-10 the `nightside-wasm/drop` budget was reset from 122,880 to 134,144 bytes for the 0.3 upload API and reading by pieces: the module grew from 367,757 raw and 119,904 gzip to 399,168 raw and 132,004 gzip, made of the handler's upload, chunk, commit, head and chunk-read flows, the sweep of dead chunks, the `upload-state` and `part-chunks` codecs, the envelope head and compact envelope length of nightside-core, the header encoder they need, and the `configure_uploads`, `sweep` and `sweep_position` bindings. `@starside-io/nightside-drop` grew from 10,025 to 11,645 gzip bytes and `@starside-io/nightside-drop/file-store` from 3,742 to 5,490, both within their budgets.
+
 Most of each WebAssembly build is post-quantum code: ML-DSA-87 verification (descriptor signatures), ML-KEM encapsulation and SHA-3. The HPKE provider (hpke-rs-libcrux) also links P-256, AES-GCM and ML-KEM-512, which the launch suites never use: it selects algorithms at run time and its dependencies enable them unconditionally, so no Cargo feature removes them.
 
 Measured on 2026-12-07, after the HTTP carrier (`send`, `inbox`, `fetchMessage`, `ack`) and the drop build, not a budget (bytes; the JavaScript is not minified):

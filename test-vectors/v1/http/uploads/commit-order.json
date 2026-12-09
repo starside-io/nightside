@@ -1,0 +1,17 @@
+{
+  "name": "commit-order",
+  "descriptor": "http/descriptors/drop.cbor",
+  "message": "sealed/xwing-one-recipient.cbor",
+  "uploads": true,
+  "max_open_uploads": null,
+  "quota": null,
+  "description": "Steps 2 to 4 in order: 415 media-type before 413, 413 too-large (part 0 over the compact cap) before 404, and 404 not-found for an upload the drop does not hold before the body is decoded; a query is 400; GET is 405.",
+  "steps": [
+    {"now": 1796896842, "method": "POST", "target": "/v1/uploads/frqlngvmqrkidulnlg7tvcvykyvbr6de2ginyhssmjzxj4doxosq/commit", "content_type": "text/plain", "range": null, "authorization": null, "body": {"fill": [0, 262145]}, "status": 415, "code": "media-type", "allow": null, "methods": null, "response": {"hex": "a10103"}},
+    {"now": 1796896842, "method": "POST", "target": "/v1/uploads/frqlngvmqrkidulnlg7tvcvykyvbr6de2ginyhssmjzxj4doxosq/commit", "content_type": "application/cbor", "range": null, "authorization": null, "body": {"fill": [0, 262145]}, "status": 413, "code": "too-large", "allow": null, "methods": null, "response": {"hex": "a10102"}},
+    {"now": 1796896842, "method": "POST", "target": "/v1/uploads/frqlngvmqrkidulnlg7tvcvykyvbr6de2ginyhssmjzxj4doxosq/commit", "content_type": "application/cbor", "range": null, "authorization": null, "body": {"hex": "ff"}, "status": 404, "code": "not-found", "allow": null, "methods": null, "response": {"hex": "a1010a"}},
+    {"now": 1796896842, "method": "POST", "target": "/v1/uploads/nope/commit", "content_type": "application/cbor", "range": null, "authorization": null, "body": {"hex": "815852a6696fb092e031250ba19eb76d93b13d9fae68bf44d71a71508a570c7f037ce0a8b28f1ba827d74fb68140f966947b61030e796563d00d2de6540665ba0ae51ce32eb0f8643f66e49bc8c1f7b9b16b4827c2"}, "status": 404, "code": "not-found", "allow": null, "methods": null, "response": {"hex": "a1010a"}},
+    {"now": 1796896842, "method": "POST", "target": "/v1/uploads/frqlngvmqrkidulnlg7tvcvykyvbr6de2ginyhssmjzxj4doxosq/commit?x", "content_type": "application/cbor", "range": null, "authorization": null, "body": {"hex": "815852a6696fb092e031250ba19eb76d93b13d9fae68bf44d71a71508a570c7f037ce0a8b28f1ba827d74fb68140f966947b61030e796563d00d2de6540665ba0ae51ce32eb0f8643f66e49bc8c1f7b9b16b4827c2"}, "status": 400, "code": "malformed", "allow": null, "methods": null, "response": {"hex": "a10101"}},
+    {"now": 1796896842, "method": "GET", "target": "/v1/uploads/frqlngvmqrkidulnlg7tvcvykyvbr6de2ginyhssmjzxj4doxosq/commit", "content_type": null, "range": null, "authorization": null, "body": null, "status": 405, "code": "method", "allow": "POST, OPTIONS", "methods": null, "response": {"hex": "a1010b"}}
+  ]
+}

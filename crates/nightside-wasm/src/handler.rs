@@ -26,13 +26,18 @@
 //!   resume a request of another drop in the same instance.
 //! - The JavaScript wrapper resumes or [`Handler::abort`]s every handle,
 //!   in a `finally`, so a failed store call leaves nothing behind.
+//!
+//! A sweep of dead chunks (spec/carriers/http.md H29) waits in the same
+//! table: [`Handler::sweep`] starts one and [`Handler::resume`] drives it
+//! like a request, until a step of kind [`STEP_SWEPT`].
 
 use alloc::collections::BTreeMap;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
 use nightside_carriers::http::{
-    HttpDrop, Pending, PutOutcome, Request, Response, Step, StoreOp, StoreReply,
+    GENERATION_LEN, HttpDrop, Pending, PutOutcome, Request, Response, Step, StoreOp, StoreReply,
+    SweepPending, SweepStep,
 };
 
 use crate::error::{Code, Error};
@@ -42,6 +47,9 @@ use crate::layout::{Reader, Writer};
 pub const STEP_DONE: u32 = 0;
 /// First `u32` of a step: a store operation to perform.
 pub const STEP_STORE: u32 = 1;
+/// First `u32` of a step: a sweep is done; a `u64` count of the chunk
+/// entries it deleted follows.
+pub const STEP_SWEPT: u32 = 2;
 
 /// Operation and reply kind: `put`.
 pub const OP_PUT: u32 = 0;
@@ -56,10 +64,16 @@ pub const OP_HAS_ROOM: u32 = 4;
 /// Reply kind only: the store operation failed (the handler answers 500).
 pub const REPLY_FAILED: u32 = 5;
 
+/// A request or a sweep waiting for a store reply.
+enum Waiting {
+    Request(Pending),
+    Sweep(SweepPending),
+}
+
 /// A drop and its requests waiting for the store.
 pub struct Handler {
     drop: HttpDrop,
-    pending: BTreeMap<u32, Pending>,
+    pending: BTreeMap<u32, Waiting>,
     next: u32,
 }
 
@@ -107,6 +121,35 @@ impl Handler {
         Ok(())
     }
 
+    /// Turns uploads off, or back on when the descriptor allows them
+    /// (spec/carriers/http.md H23, decision 51), and caps the number of
+    /// uploads held at once (`None` for no cap, H27).
+    pub fn configure_uploads(&mut self, uploads: bool, max_open: Option<u32>) {
+        self.drop.set_uploads(uploads);
+        self.drop.set_max_open_uploads(max_open);
+    }
+
+    /// Whether the drop takes uploads.
+    pub fn takes_uploads(&self) -> bool {
+        self.drop.takes_uploads()
+    }
+
+    /// Starts a sweep of dead chunks (H29) after the chunk key `after`
+    /// (empty for the first). Returns the first step.
+    pub fn sweep(&mut self, after: &[u8]) -> Result<Vec<u8>, Error> {
+        let step = nightside_carriers::http::sweep(after);
+        self.sweep_step(step)
+    }
+
+    /// The chunk key a waiting sweep has fully handled, to start a later
+    /// sweep after it; `None` for a handle that is not a waiting sweep.
+    pub fn sweep_position(&self, handle: u32) -> Option<Vec<u8>> {
+        match self.pending.get(&handle) {
+            Some(Waiting::Sweep(sweep)) => Some(sweep.position().to_vec()),
+            _ => None,
+        }
+    }
+
     /// The most body bytes the handler takes for this request (read at
     /// most one more).
     pub fn body_limit(&self, method: &str, target: &str, via: Option<&str>) -> u64 {
@@ -135,6 +178,7 @@ impl Handler {
         let body = r.bytes()?;
         let via = r.opt_text()?;
         let now = r.u64()?;
+        let random = <[u8; GENERATION_LEN]>::try_from(r.bytes()?).map_err(|_| Error::Layout)?;
         r.finish()?;
         let step = self.drop.start(&Request {
             method,
@@ -145,6 +189,7 @@ impl Handler {
             body,
             via,
             now,
+            random,
         });
         self.step(step)
     }
@@ -155,13 +200,15 @@ impl Handler {
     pub fn resume(&mut self, reply: &[u8]) -> Result<Vec<u8>, Error> {
         let mut r = Reader::new(reply);
         let handle = r.u32()?;
-        let pending = self.pending.remove(&handle).ok_or_else(|| {
+        let waiting = self.pending.remove(&handle).ok_or_else(|| {
             Error::Rule(Code::Internal, "no request waits with this handle".into())
         })?;
         let reply = read_reply(&mut r)?;
         r.finish()?;
-        let step = pending.resume(reply);
-        self.step(step)
+        match waiting {
+            Waiting::Request(pending) => self.step(pending.resume(reply)),
+            Waiting::Sweep(sweep) => self.sweep_step(sweep.resume(reply)),
+        }
     }
 
     /// Forgets a waiting request. A handle not in the table is ignored.
@@ -182,15 +229,29 @@ impl Handler {
     fn step(&mut self, step: Step) -> Result<Vec<u8>, Error> {
         match step {
             Step::Done(response) => write_done(&response),
-            Step::Store(op, pending) => {
-                let handle = self.fresh_handle();
-                let out = write_store(handle, &op)?;
-                // Kept only once the step is written, so an error above
-                // leaves nothing in the table.
-                self.pending.insert(handle, pending);
-                Ok(out)
-            }
+            Step::Store(op, pending) => self.wait(&op, Waiting::Request(pending)),
         }
+    }
+
+    fn sweep_step(&mut self, step: SweepStep) -> Result<Vec<u8>, Error> {
+        match step {
+            SweepStep::Done(done) => {
+                let mut w = Writer::with_capacity(12);
+                w.u32(STEP_SWEPT);
+                w.u64(done.removed);
+                Ok(w.finish())
+            }
+            SweepStep::Store(op, pending) => self.wait(&op, Waiting::Sweep(pending)),
+        }
+    }
+
+    fn wait(&mut self, op: &StoreOp, waiting: Waiting) -> Result<Vec<u8>, Error> {
+        let handle = self.fresh_handle();
+        let out = write_store(handle, op)?;
+        // Kept only once the step is written, so an error above leaves
+        // nothing in the table.
+        self.pending.insert(handle, waiting);
+        Ok(out)
     }
 }
 
