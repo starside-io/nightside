@@ -500,7 +500,7 @@ The signed `owner-request` has `2: "POST"`, `3: "/inbox/ack"` and `4: h'b85fa513
 
 ## Sender gate in 0.1 (H12)
 
-spec/schema.md defers the proof of work algorithm, the gate bytes and the descriptor's `abuse` field to 0.1 for the `contact` profile. This document does not design a proof of work. The options for 0.1:
+spec/schema.md defers the proof of work algorithm, the gate bytes and the descriptor's `abuse` field to a gate specification, needed before `contact` requires proof of work; none of them is in 0.1 (decision 19). This document does not design a proof of work. The options for 0.1:
 
 | Option | What it costs | What it risks |
 |---|---|---|
@@ -697,21 +697,6 @@ Spec/schema.md is not edited by this document. No new field is needed in any obj
 | Deferred, row "Owner request signatures for inbox, ack and reply calls" | Inbox, fetch and ack resolved by H7 of this document; reply stays with 0.4 and reuses H7 |
 | Deferred, row "Proof of work algorithm and gate bytes, and the descriptor's `abuse` field (difficulty)" | Not in 0.1 (decision 19); needed by a gate specification before `contact` requires proof of work. If difficulty is fixed per profile by that specification, the `abuse` field is not needed at all |
 | Descriptor, carrier `addrs` comment "URLs, or the zone for dns" | For kinds `http` and `onion`, each entry is an API base address as H2 of this document defines it (no trailing `/`, no query or fragment, `https` unless the host is `.onion`) |
-
-## Conflicts with existing spec text
-
-| File | Heading | Current text | This draft |
-|---|---|---|---|
-| spec/nightside.md | API over HTTP-like carriers | Paths written from the root, such as `/v1/inbox/ack` | Paths are relative to the carrier address, which by convention ends in `/v1` (H2) |
-| spec/nightside.md | API over HTTP-like carriers | `GET /v1/messages/{id}/{part}/{n}` is the only owner fetch | 0.1 adds `GET {addr}/messages/{id}` for the whole envelope; the part path follows at 0.3 (decision 11) |
-| spec/nightside.md | Profiles | `contact`: sender "Anyone, proof of work" | A 0.1 drop takes `contact` with no proof of work (decision 19) |
-| spec/nightside.md | Profiles | `secret`, `report`, `hook`, `agent` listed as available | A 0.1 drop refuses them (decision 18) |
-| spec/nightside.md | Roles and objects, Descriptor row | The descriptor carries "abuse rules" | No abuse field (decision 19; already deferred by spec/schema.md) |
-| spec/carriers/onion.md | Abuse control native to Tor | "message proof of work runs in the browser when scripts are on, and in the CLI when they are off" | No message proof of work in 0.1 (decision 19) |
-| spec/armor.md | What the relay checks | The relay checks that the block "carries enough proof of work" | No proof of work check until a gate specification exists (decision 19) |
-| THREAT_MODEL.md | Threats, "Spam and floods" | "Proof of work computed on the sender's device, Tor's own onion proof of work, invite tokens, quotas" | 0.1 has quotas, size caps and rate limits only (decision 19) |
-| THREAT_MODEL.md | Threats, "Third parties" | "The form script, fonts and proof of work ship from the drop itself" | In 0.1 the embedding website serves the form script; a drop serving it is 0.2 (decision 34) |
-| spec/carriers/README.md | HTTP drops: functions and storage | Five storage operations, put, get, list, delete, expire, with no further contract | `put` is create if absent, expiry is absolute and hour-based, `list` is ordered (H13); a refinement rather than a contradiction |
 
 ## Sources
 

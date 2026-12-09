@@ -2,6 +2,8 @@
 
 Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design/nightside-protocol.html`).
 
+This is the overview. The normative wire version 1 rules are in [spec/schema.md](schema.md), [spec/sealing.md](sealing.md), [spec/carriers/http.md](carriers/http.md) and [spec/suites.md](suites.md); where this page and those differ, they win. Receipts, replies, the multi-part upload API, the armor text block, the DNS and relay carriers and the no-JavaScript paths are not built in 0.1: what this page says about them is design intent and may change.
+
 ## Principles, in order of priority
 
 When two of these conflict, the higher one wins.
@@ -53,15 +55,15 @@ Moves or holds sealed bytes: a drop, a relay, a DNS server, a file. Can be one o
 
 ### Owner
 
-Holds device keys and a signing key. Collects, decrypts, acknowledges, replies.
+Holds device keys and the owner signing keys (Ed25519 and ML-DSA-87, both required: [spec/schema.md, decision 7](schema.md#owner-key-signature-and-fingerprint)). Collects, decrypts, acknowledges, replies.
 
 | Object | Who can read it | What it carries |
 |---|---|---|
-| **Descriptor** | Public | Version, owner signing key, recipient keys, carriers with addresses, limits, accepted types, profiles, abuse rules. Signed by the owner. |
-| **Header** | Carrier and owner | Message id, suite id, profile, padded part sizes, content key wrapped per recipient, proof of work or invite token. |
+| **Descriptor** | Public | Version, owner signing keys, suites, recipient keys, carriers with addresses, limits, accepted types, profiles, optional form hash. Signed by the owner with both owner keys. |
+| **Header** | Carrier and owner | Version, suite id, optional receipt id, profile, content key wrapped per recipient, padded part sizes, optional proof of work or invite token, optional sealing marker. The envelope id is never carried: it is SHA-256 of the header ([spec/schema.md, Header](schema.md#header), decision 20). |
 | **Manifest** | Owner only | Type, optional sender details, body, reply key, and the list of parts with name, media type, size and hash. |
 | **Part** | Owner only | One piece of the message: text, JSON, file, secret or a reference. Split into fixed-size chunks. |
-| **Receipt** | Sender only | A short passphrase that derives the message id and the reply key. Lets the sender check delivery and read a reply. |
+| **Receipt** | Sender only | A short passphrase that lets the sender check delivery and read a reply. The header carries only an opaque receipt id; how the passphrase, the receipt id and the reply key relate is deferred to 0.4 ([spec/schema.md, Receipt](schema.md#receipt-deferred)). Not built in 0.1. |
 
 ### Encoding: CBOR
 
@@ -80,49 +82,30 @@ Measured on an Apple Silicon Mac, Rust release build, December 2026. The DNS TXT
 
 ### Descriptor
 
-```
-{
-  "nightside": "1",
-  "owner": { "sign": "ed25519+mldsa87:4fQk…" },
-  "suites": ["mlkem1024-p384", "xwing"],
-  "recipients": [
-    { "kid": "desk",   "hpke": "mlkem1024-p384:9aLm…" },
-    { "kid": "backup", "hpke": "mlkem1024-p384:Qe7v…" }
-  ],
-  "carriers": [
-    { "kind": "http",  "url": "https://drop.example.com/v1" },
-    { "kind": "onion", "url": "http://exampleabc…xyz.onion/v1" },
-    { "kind": "dns",   "zone": "in.drop.example.com", "max": "2KiB" },
-    { "kind": "relay", "urls": ["wss://relay-one.example", "wss://relay-two.example"] }
-  ],
-  "limits": { "compact": "256KiB", "message": "2GiB", "chunk": "1MiB" },
-  "accepts": ["contact/v1", "tip/v1", "secret/v1"],
-  "profiles": { "tip": { "ttl": "90d", "archive": true, "thirdParty": false } },
-  "abuse": { "pow": 18 },
-  "form": { "sha256": "b51e…", "noscript": "paste" },
-  "sig": "ed25519+mldsa87:Hk2c…"
-}
-```
+The descriptor is a CBOR map with integer keys, public keys and signatures as raw bytes, two independent owner signatures (Ed25519 and ML-DSA-87), and sizes and durations as plain integers; its fields and a full example are in [spec/schema.md, Descriptor](schema.md#descriptor).
 
 ### API over HTTP-like carriers
 
-HTTP, onion and I2P carriers share this API. DNS, relays and files map the same operations onto their own medium.
+HTTP and onion carriers share this API ([spec/carriers/http.md](carriers/http.md)); I2P is a later carrier kind. DNS, relays and files map the same operations onto their own medium.
+
+`{addr}` is one carrier address from the descriptor, which by convention ends in `/v1`; the descriptor sits at `/.well-known/nightside` on its origin ([spec/carriers/http.md, H2](carriers/http.md#addresses-and-versioning-h2)). Only the descriptor, `POST {addr}/messages`, `GET {addr}/inbox`, `GET {addr}/messages/{id}` and `POST {addr}/inbox/ack` are built in 0.1, as [spec/carriers/http.md, H1](carriers/http.md#endpoints-h1) specifies them; the other rows are design intent and may change ([spec/carriers/http.md, Deferred](carriers/http.md#deferred)).
 
 | Call | Who | Does |
 |---|---|---|
 | `GET /.well-known/nightside` | Anyone | The signed descriptor. |
-| `POST /v1/messages` | Sender | Compact mode: the whole sealed message in one request. |
-| `POST /v1/paste` | Sender | No-JavaScript path: a plain textarea that takes a sealed text block from the CLI. The drop checks the format and proof of work, never the content. |
-| `POST /v1/file` | Sender | No-JavaScript path: a plain file input that takes a `.nightside` file. |
-| `POST /v1/form` | Sender | Service sealed form. Only allowed on an onion service running on the owner's own machine. |
-| `POST /v1/uploads` | Sender | Opens a multi-part upload with the header. Returns chunk slots. |
-| `PUT /v1/uploads/{id}/{part}/{n}` | Sender | One sealed chunk. Safe to retry. |
-| `POST /v1/uploads/{id}/seal` | Sender | Adds the sealed manifest and commits. Only now is the message visible. |
-| `GET /v1/inbox?after=cursor` | Owner, signed | Lists committed messages. |
-| `GET /v1/messages/{id}/{part}/{n}` | Owner, signed | Manifest (part 0) or any chunk, on demand. |
-| `POST /v1/inbox/ack` | Owner, signed | Confirms receipt. Deletes, unless the profile archives. |
-| `POST /v1/messages/{id}/reply` | Owner, signed | Leaves a reply sealed to the sender's one-time reply key. |
-| `GET /v1/receipts/{id}` | Sender, receipt | Delivery status and any sealed reply. |
+| `POST {addr}/messages` | Sender | Compact mode: the whole sealed message in one request. |
+| `POST {addr}/paste` | Sender | No-JavaScript path: a plain textarea that takes a sealed text block from the CLI. The drop checks the format and proof of work, never the content. |
+| `POST {addr}/file` | Sender | No-JavaScript path: a plain file input that takes a `.nightside` file. |
+| `POST {addr}/form` | Sender | Service sealed form. Only allowed on an onion service running on the owner's own machine. |
+| `POST {addr}/uploads` | Sender | Opens a multi-part upload with the header. Returns chunk slots. |
+| `PUT {addr}/uploads/{id}/{part}/{n}` | Sender | One sealed chunk. Safe to retry. |
+| `POST {addr}/uploads/{id}/seal` | Sender | Adds the sealed manifest and commits. Only now is the message visible. |
+| `GET {addr}/inbox?after={cursor}` | Owner, signed | Lists committed messages. |
+| `GET {addr}/messages/{id}` | Owner, signed | The whole compact envelope. |
+| `GET {addr}/messages/{id}/{part}/{n}` | Owner, signed | Manifest (part 0) or any chunk, on demand. |
+| `POST {addr}/inbox/ack` | Owner, signed | Confirms receipt. Deletes, unless the profile archives. |
+| `POST {addr}/messages/{id}/reply` | Owner, signed | Leaves a reply sealed to the sender's one-time reply key. |
+| `GET {addr}/receipts/{id}` | Sender, receipt | Delivery status and any sealed reply. |
 
 ### Profiles
 
@@ -136,7 +119,11 @@ HTTP, onion and I2P carriers share this API. DNS, relays and files map the same 
 | `hook` | Known service, edge sealed | 7 days | No | No | No | Allowed |
 | `agent` | Signed agent key | 7 days | No | Yes | No | Allowed |
 
+In 0.1 a drop takes `tip`, `contact` and `file` only, and refuses `secret`, `report`, `hook` and `agent` ([spec/carriers/http.md, H11](carriers/http.md#profiles-expiry-and-archive-h11), decision 18). `contact` is taken without proof of work ([H12](carriers/http.md#sender-gate-in-01-h12), decision 19). Only the `tip` entry of a descriptor may set archive ([spec/schema.md](schema.md#descriptor), decision 37). Read once for `file` has no wire field yet ([spec/schema.md](schema.md#open-decisions), decision 36). Replies are not built in 0.1.
+
 ## Multi-part messages
+
+The message shape (header, manifest as part 0, numbered parts 1 to N, 1 MiB chunks) is normative in [spec/schema.md, Part and chunks](schema.md#part-and-chunks). The multi-part upload API, part and chunk fetch, resuming and splitting across carriers are not built in 0.1: in 0.1 every message travels whole as one compact envelope.
 
 Every message has the same shape, whether it is one line or a tip with forty documents. Small messages travel whole. Large ones move in chunks, resume after a dropped connection, and can be split across several carriers.
 
@@ -148,8 +135,8 @@ Every message has the same shape, whether it is one line or a tip with forty doc
 
 - The sender makes a random 32-byte content key for the message.
 - It wraps that key once for each recipient key with HPKE. Two editors, two devices and an offline backup all work the same way.
-- Each part gets a key derived from the content key and its part id. Each chunk is sealed with that key and its index, and the final chunk is marked, so chunks can't be reordered, swapped or truncated.
-- The manifest is sealed last and lists the SHA-256 of every part, so the whole message is checked after reassembly.
+- Each part gets a key derived from the content key, the envelope id and its part number ([spec/sealing.md, S4](sealing.md#part-keys-s4)). Each chunk is sealed with that key and its index, and the final chunk is marked, so chunks can't be reordered, swapped or truncated.
+- The manifest is part 0 and lists the SHA-256 of every part, so the whole message is checked after reassembly. It can be sealed any time after the part keys exist ([spec/sealing.md, S7](sealing.md#sealing-a-message-s7)).
 
 ### Part kinds
 
@@ -163,19 +150,7 @@ Every message has the same shape, whether it is one line or a tip with forty doc
 
 ### A manifest, decrypted
 
-```
-{
-  "type": "tip/v1",
-  "from": null,
-  "body": { "part": "p1" },
-  "reply": { "hpke": "mlkem1024-p384:one-time…" },
-  "parts": [
-    { "id": "p1", "kind": "text", "media": "text/markdown", "size": 2048, "chunks": 1, "sha256": "a91f…" },
-    { "id": "p2", "kind": "file", "name": "invoices-q3.pdf", "media": "application/pdf", "size": 3565158, "chunks": 4, "sha256": "07cc…" },
-    { "id": "p3", "kind": "secret", "label": "Staging API key", "chunks": 1, "readOnce": true }
-  ]
-}
-```
+The manifest is a CBOR map with integer keys: parts are numbered by position, absent fields are left out rather than null, and every part entry carries its kind, size and SHA-256; its fields and a full example are in [spec/schema.md, Manifest](schema.md#manifest).
 
 #### Lazy download
 
@@ -191,4 +166,4 @@ The manifest can go by DNS or a relay while big chunks go by HTTP or onion. Each
 
 #### Fixed sizes
 
-Chunks are one fixed size, and part sizes in the header are rounded up to buckets, so size reveals as little as possible.
+Chunks are one fixed size, and each part is padded to Padme of its plaintext size, the size the header lists ([spec/sealing.md, S6](sealing.md#padding-s6)), so size reveals as little as possible.

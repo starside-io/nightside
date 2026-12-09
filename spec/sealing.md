@@ -255,26 +255,6 @@ The sealer needs randomness for the CEK (32 bytes) and for each HPKE encapsulati
 | S14 | Cover padding | None in wire version 1; Padme on each part is the only padding | Nightside | Keeps version 1 to one padding rule |
 | S15 | Releasing plaintext | Per chunk only after its tag verifies; a part is accepted only after all its checks; earlier output is provisional; `secret` parts and the manifest are released only whole | age specification, "Payload"; age(1) | Streams large parts without holding them in memory, without acting on unverified output |
 | S16 | Text parts | A part of kind `text` is valid UTF-8 before padding; a sealer refuses one that is not, an opener rejects the message | RFC 3629; Nightside | The kind promises text, and both sides enforce it, so no client has to guess at bytes it shows as text |
-## Changes this implies for spec/schema.md
-
-Spec/schema.md is not edited by this document. The edits below are for a later change to it.
-
-| Where in spec/schema.md | Change |
-|---|---|
-| Deferred, row "Part key derivation, chunk nonces, AAD, final-chunk marker" | Resolved by S4 and S5 |
-| Deferred, row "HPKE mode, KDF, AEAD, `info` and `aad` for each suite, and how the content key is wrapped" | Resolved by S1 and S2 |
-| Deferred, row "Padding scheme and size bucket ladder, including whether and how the manifest (part 0) is padded" | Resolved by S6, S11 and S14: Padme replaces the bucket ladder, with `Padme(0) = 0` and `Padme(1) = 1`; the manifest is not padded and there is no cover padding in version 1 |
-| Header, `wraps`, and Descriptor, `recipients` | Add the S13 rule: kids are unique within a header's `wraps` and within a descriptor's `recipients`, and a decoder rejects a duplicate. Spec/schema.md does not say this today |
-| Manifest, or Part and chunks | Add the S12 rule: part 0's plaintext is exactly one manifest, with no bytes after it |
-| Scope, "Out of scope ... every piece of cryptographic behavior ... the size bucket ladder" | Now covered here |
-| Part and chunks, "The chunk count of a part is its padded size divided by the chunk size, rounded up" | Contradicts S5 for padded size 0, which is one empty final chunk, not zero chunks. Read as `max(1, ceil(P / CHUNK))`, which also matches `part-chunks = [+ chunk]` |
-| Part and chunks, "Each part is padded to its size in the header, then split into chunks of one fixed size" | Consistent; S6 names the padding (zeros, to Padme of the plaintext length) and applies it to parts 1 to N only |
-| Part and chunks, "this draft does not pad it ... Manifest padding is deferred with the padding scheme" | No longer deferred: not padded in version 1 (S6) |
-| Part and chunks, "How the part key, nonce, AAD and final-chunk marker are derived is cryptographic behavior and is deferred" | Resolved by S4 and S5 |
-| Header example `6: [4096, 4194304, 4096]` beside the manifest example sizes 2048, 3565158 and 40 | The header `sizes` are not Padme of the manifest sizes. Under S6 they should be `6: [2048, 3604480, 40]` |
-
-Spec/nightside.md ("How sealing works") says each part key comes from "the content key and its part id" and that the manifest is sealed last. Under S4 the key comes from the CEK, the envelope id and the part number. The manifest is still sent last on the upload API, though it can be sealed any time after step 6.
-
 ## Library mapping (informative)
 
 Project rule: cryptography only through libcrux, and HPKE only through hpke-rs on its libcrux backend. Versions and licenses below are as resolved by a scratch Cargo build on crates.io in December 2026 (rustc 1.89.0), for the host (aarch64-apple-darwin) and for `wasm32-unknown-unknown` with the library `no_std`.

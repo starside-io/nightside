@@ -414,7 +414,7 @@ The owner accepted every decision below as proposed for wire version 1.
 | 17 | Per-profile overrides | Only `ttl` and `archive` | Full override set; none | `thirdParty` is fixed by the profile table and loosening it in a descriptor weakens a privacy rule. |
 | 18 | Form pin | Kept as one SHA-256; `noscript` dropped | Drop `form` until the form ships | THREAT_MODEL relies on the pinned form hash; which no-JS path a page offers is not a wire concern. It covers the bytes of the one published form script file, which checks the WebAssembly module it loads (spec/carriers/http.md, H16, decision 31). |
 | 19 | Descriptor freshness | No serial or expiry | Add a serial number or an expiry | Left out for size. A hostile host can replay an older signed descriptor with a revoked key until one is added. |
-| 20 | Envelope id | Computed: SHA-256 of the header | Hash of the whole ciphertext | `POST /v1/uploads` returns the id before any chunk exists, so only the header can be hashed. Resolves the conflict between nightside.md (Receipt row) and archive.md (item 1); those files are not edited yet. |
+| 20 | Envelope id | Computed: SHA-256 of the header | Hash of the whole ciphertext | `POST /v1/uploads` returns the id before any chunk exists, so only the header can be hashed. Resolves the conflict between nightside.md (Receipt row) and archive.md (item 1). |
 | 21 | Receipt id presence | Optional in the header | Required | Profiles without receipts (hook, secret) have nothing to put there. |
 | 22 | Part numbering | Manifest is part 0; parts 1 to N by position; no text part id | Keep text ids such as `p1` | The API already addresses parts by number; ids would be a second name for the same thing. |
 | 23 | Header sizes | Padded part sizes only; manifest size not listed and manifest not padded | Also list the manifest size; pad the manifest to a bucket | The manifest is added at seal time and needs no slot in advance. Trade-off: its unpadded length is visible to the carrier at seal time; manifest padding is not in wire version 1 (spec/sealing.md, S6). |
@@ -456,19 +456,3 @@ Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE
 | SLH-DSA for witness logs and release signatures | 0.6 and the release process |
 | Descriptor serial or expiry (decision 19) | Before 1.0 |
 | Test vectors | From code, in `test-vectors/` |
-
-## Conflicts with existing spec text
-
-| File | Heading | Current text | This draft |
-|---|---|---|---|
-| spec/nightside.md | Roles and objects (Header row) | Header carries a message id | The id is computed from the header, never carried |
-| spec/nightside.md | Roles and objects (Receipt row) | The passphrase derives the message id | The receipt id is its own header field; the envelope id is the header hash |
-| spec/archive.md | How it works, item 1 | Id is the hash of the ciphertext | Id is the hash of the header and does not cover chunks |
-| spec/nightside.md | Descriptor | Text keys, `alg:` prefixes, `256KiB`, `90d`; `limits.chunk`, `abuse`, `form.noscript`, `thirdParty` | Integer keys, raw bytes, separate ids; those fields dropped or deferred |
-| spec/nightside.md | Descriptor | `ed25519+mldsa87` reads as one composite | Two independent signatures (decision 7) |
-| spec/nightside.md | A manifest, decrypted | Text part ids, `chunks`, `label`, `readOnce`, `"from": null`; the secret part has no size or hash | Numbered parts, `name` only, absent instead of null, size and hash on every part |
-| spec/nightside.md | Profiles | `file` has "Read once: Optional" | No way to express it yet; deferred (decision 36) |
-| spec/nightside.md | How sealing works | Each part gets a key "derived from the content key and its part id" | Part keys come from the content key, the envelope id and the part number (spec/sealing.md, S4); parts have numbers, not ids (decision 22) |
-| spec/nightside.md | How sealing works | "The manifest is sealed last" | The manifest can be sealed any time after the part keys exist (spec/sealing.md, S7); it is still sent last on the upload API |
-| spec/nightside.md | Fixed sizes | Part sizes in the header "are rounded up to buckets" | Padded to Padme of the plaintext size (spec/sealing.md, S6); there is no bucket ladder |
-| spec/discovery.md | Setting it up: one record | `k=ed25519:4fQk…` pins the Ed25519 key alone | `k=` is the SHA-256 fingerprint of both owner keys |

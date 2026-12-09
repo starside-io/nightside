@@ -2,6 +2,8 @@
 
 Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design/nightside-protocol.html`).
 
+In 0.1 only the `http` and `onion` carriers are built, as one HTTP API carrying one compact envelope per message ([http.md](http.md)), and a `.nightside` file holds the same bytes ([spec/schema.md, Compact envelope](../schema.md#compact-envelope)). The DNS (0.5), relay (0.6), file, QR and folder carriers, the multi-part upload API (0.3) and the text block (0.2) are not built in 0.1 ([spec/schema.md, Deferred](../schema.md#deferred)); what this document says about them is design intent and may change.
+
 ## Carriers: anything that can hold bytes
 
 The protocol is the sealed envelope. How it moves is a separate choice, and a message can use several carriers at once. Pick by size and risk.
@@ -12,7 +14,7 @@ The protocol is the sealed envelope. How it moves is a separate choice, and a me
 |---|---|---|---|
 | **DNS queries and TXT** | up to ~2 KiB | An authoritative name server | Tiny secrets, signals, restricted networks where only DNS gets out |
 | **QR codes** | ~2 KiB per code | None | Handing a key or password across a table, offline |
-| **HTTP compact** | 256 KiB | Any function | Forms, reports, webhooks |
+| **HTTP compact** | The smaller of the descriptor's `limits.compact` and the carrier's `max` ([http.md, H6](http.md#sending-post-addrmessages-h6)); 256 KiB in the schema example | Any function | Forms, reports, webhooks |
 | **Relays** | 64 KiB per event, chunked | Someone else's relays | Resilience, no host of your own |
 | **HTTP or onion multi-part** | GiB | A function or server plus storage | Documents, footage, tips |
 | **File envelope** | any | None | USB, email attachment, AirDrop, any chat app |
@@ -21,7 +23,7 @@ The protocol is the sealed envelope. How it moves is a separate choice, and a me
 
 The HTTP API that `http` and `onion` drops serve is specified in [http.md](http.md).
 
-The drop needs only five storage operations: put, get, list, delete, expire. Anything that can do that works.
+The drop needs only five storage operations: put, get, list, delete, expire, with the contract in [http.md, H13](http.md#storage-h13) (put creates if absent, expiry is absolute, list is ordered). Anything that can do that works.
 
 | Where it runs | Where it stores | Notes |
 |---|---|---|

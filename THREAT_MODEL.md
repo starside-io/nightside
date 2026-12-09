@@ -10,12 +10,12 @@ Encryption hides what is said. Anonymity also hides who said it, when, from wher
 |---|---|---|
 | **Content** | The message, files, secrets | Sealed on the sender's device with the owner's keys. Hybrid post-quantum keys for tip and archive profiles, so ciphertext stored today can't be opened by a future quantum computer. |
 | **Identity** | Who the sender is | No accounts. A fresh one-time key per message. The sender's name exists only inside the sealed manifest, and only if they type it. |
-| **Network** | IP address, location | Carriers must not log IPs. Onion, I2P and other overlay carriers are first-class. Tip profiles warn senders who arrive over the clearnet. |
-| **Third parties** | Calls to CDNs, font hosts, captcha vendors, analytics | Privacy profiles forbid them. The form script, fonts and proof of work ship from the drop itself. No Cloudflare Turnstile, no reCAPTCHA in tip or secret profiles. |
-| **Size** | The size of a document can identify it | Fixed-size chunks and part sizes rounded up to buckets. Optional cover padding to a fixed message size. |
-| **Timing** | When it was sent, matched to who was online | Coarse timestamps. Relays and drops can hold messages for a random delay. Owners pull on a schedule, not on push. |
-| **Device** | Traces left on the sender's computer | The form keeps nothing in browser storage. The receipt is a passphrase to memorise or write down, not a cookie. Works in Tor Browser at its safest setting. |
-| **Files themselves** | Author names, GPS, printer dots inside documents | Owner-side scrubbing plugins, and a sender-side warning with a scrub option for common formats before sealing. |
+| **Network** | IP address, location | Carriers must not log IPs ([spec/carriers/http.md, H14](spec/carriers/http.md#what-a-drop-stores-and-logs-h14)). Onion, I2P and other overlay carriers are first-class. Tip profiles warn senders who arrive over the clearnet. Not built in 0.1: I2P and other overlay carriers, and the clearnet warning. |
+| **Third parties** | Calls to CDNs, font hosts, captcha vendors, analytics | Privacy profiles forbid them. In 0.1 the website that embeds the form serves the form script from the npm package, and the form contacts no origin but the drop's, the addresses in its verified descriptor and the script's own ([spec/carriers/http.md, H16](spec/carriers/http.md#browser-form-in-01-h16), decision 34). A drop serving the form itself is 0.2, and there is no proof of work in 0.1 (decision 19). No Cloudflare Turnstile, no reCAPTCHA in tip or secret profiles. |
+| **Size** | The size of a document can identify it | Fixed-size chunks, and each part padded to Padme of its size ([spec/sealing.md, S6](spec/sealing.md#padding-s6)). Optional cover padding to a fixed message size. Not in wire version 1: cover padding (S14). |
+| **Timing** | When it was sent, matched to who was online | Coarse timestamps: a drop keeps only the commit hour ([spec/carriers/http.md, H14](spec/carriers/http.md#what-a-drop-stores-and-logs-h14)). Relays and drops can hold messages for a random delay. Owners pull on a schedule, not on push. Not built in 0.1: relays, and the random delay on a drop (H14 sets no number). |
+| **Device** | Traces left on the sender's computer | The form keeps nothing in browser storage (H16). The receipt is a passphrase to memorise or write down, not a cookie. Works in Tor Browser at its safest setting: with scripts off the form shows a note to seal with the `nightside` CLI (H16, decision 33). Not built in 0.1: receipts (0.4). |
+| **Files themselves** | Author names, GPS, printer dots inside documents | Owner-side scrubbing plugins, and a sender-side warning with a scrub option for common formats before sealing. Not built in 0.1. |
 
 ### Four sealing modes
 
@@ -25,15 +25,15 @@ The default when scripts run. The drop page seals in the browser, so any relay s
 
 #### Locally sealed
 
-For Tor users with JavaScript off, and anyone who won't trust a page's script. The `nightside` CLI or desktop app seals on the sender's own machine, offline. The sender pastes the sealed text block into a plain form, uploads the `.nightside` file, or lets the CLI send it over Tor itself.
+For Tor users with JavaScript off, and anyone who won't trust a page's script. The `nightside` CLI or desktop app seals on the sender's own machine, offline. The sender pastes the sealed text block into a plain form, uploads the `.nightside` file, or lets the CLI send it over Tor itself. In 0.1 the CLI seals and posts to the drop or writes a `.nightside` file; the text block, the paste and file upload paths and the CLI's own Tor are not built in 0.1.
 
 #### Service sealed
 
-Only for an onion service the owner runs on their own machine. The onion connection is end to end to that machine, so the owner is the one sealing. A shared or third-party relay must never offer this: it would receive plaintext.
+Only for an onion service the owner runs on their own machine. The onion connection is end to end to that machine, so the owner is the one sealing. A shared or third-party relay must never offer this: it would receive plaintext. Not built in 0.1 (0.2, [spec/carriers/http.md, Deferred](spec/carriers/http.md#deferred)).
 
 #### Edge sealed
 
-For machines that only speak plain HTTP, such as webhooks or email gateways. The drop seals on arrival. The header says so, and privacy profiles refuse it.
+For machines that only speak plain HTTP, such as webhooks or email gateways. The drop seals on arrival. The header says so, and privacy profiles refuse it. Not built in 0.1: a 0.1 drop has no edge sealing and refuses any message with the sealing marker ([spec/carriers/http.md, H6](spec/carriers/http.md#sending-post-addrmessages-h6), decision 21).
 
 #### Fixed in draft 2
 
@@ -44,12 +44,12 @@ Draft 1 sent no-JavaScript senders to a service-sealed form. That only works whe
 | Threat | Mitigation |
 |---|---|
 | A host or relay is seized | It holds ciphertext and public keys only. No tokens, no passwords, no IP logs. |
-| A hostile host swaps in its own keys | The descriptor is signed by the owner key, which senders pin from DNS, a QR code, a printed fingerprint or a self-authenticating onion address. |
-| A hostile host serves a modified form | The form is versioned and its hash is pinned in the signed descriptor. Senders who distrust any page script seal with the CLI, which they verify once against a signed release, and paste the result. |
-| Spam and floods | Proof of work computed on the sender's device, Tor's own onion proof of work, invite tokens, quotas. All checked without reading content and without third parties. |
-| Replay of owner requests | Signatures cover method, path, body hash and a timestamp, with a nonce. |
-| A device key leaks | Revoke and rotate in the descriptor. Secret profiles use one-time keys, so a leak can't open older secrets. |
-| Correlating relays | Random delays per relay, the same padded envelope everywhere, and no sender key reused across messages. |
+| A hostile host swaps in its own keys | The descriptor is signed by both owner keys, whose fingerprint senders pin from DNS, a QR code, a printed fingerprint or a self-authenticating onion address. In 0.1 the pin is the 52-character fingerprint given to the form's `fingerprint` attribute or the CLI's `--fingerprint` ([spec/carriers/http.md, H16](spec/carriers/http.md#browser-form-in-01-h16)); pinning from DNS, key addresses and QR codes is not built in 0.1, and an onion address authenticates the host, not the owner keys ([H5](spec/carriers/http.md#descriptor-get-well-knownnightside-h5), [H15](spec/carriers/http.md#transport-h15)). |
+| A hostile host serves a modified form | The form is versioned and its hash is pinned in the signed descriptor ([spec/schema.md, field 9](spec/schema.md#descriptor); H16). Senders who distrust any page script seal with the CLI, which they verify once against a signed release, and paste the result. Not built in 0.1: the paste path (0.2); in 0.1 the CLI posts the envelope itself or writes a `.nightside` file. |
+| Spam and floods | Proof of work computed on the sender's device, Tor's own onion proof of work, invite tokens, quotas. All checked without reading content and without third parties. Not built in 0.1: proof of work, Tor's onion proof of work and invite tokens. A 0.1 drop has a size cap, an optional rate limit, a storage quota and expiry ([spec/carriers/http.md, H12](spec/carriers/http.md#sender-gate-in-01-h12), decision 19). |
+| Replay of owner requests | Signatures cover the carrier address, method, path and query, body hash and a timestamp, with a nonce ([spec/carriers/http.md, H7](spec/carriers/http.md#owner-request-authentication-h7)). |
+| A device key leaks | Revoke and rotate in the descriptor. Secret profiles use one-time keys, so a leak can't open older secrets. Not built in 0.1: the `secret` profile. In 0.1 the content key is wrapped to long-term recipient keys with no forward secrecy ([spec/sealing.md, S9](spec/sealing.md#what-this-does-not-give-s9)), and the descriptor has no serial or expiry, so a hostile host can serve an older signed descriptor that still lists a revoked key ([spec/schema.md, decision 19](spec/schema.md#open-decisions)). |
+| Correlating relays | Random delays per relay, the same padded envelope everywhere, and no sender key reused across messages. Not built in 0.1: relays (0.6). |
 
 #### Rule zero
 
