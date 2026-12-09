@@ -46,6 +46,7 @@ The descriptor is decoded and its owner signatures verified before anything is s
 - Suite: `--suite`, else the first entry of the descriptor's `suites`.
 - `--type` and `--profile`: required unless the descriptor offers exactly one. A type, profile or suite the descriptor does not list is refused.
 - `--message FILE` becomes part 1, of kind `text`, and the manifest `body`. Each `--file PATH` becomes the next part, of kind `file`, with `name` set to the last component of PATH (standard input gives no name). No `media` is set. `size` and `sha256` are computed by the core.
+- `--from TEXT` sets the manifest `from`, the sender details, free text sealed for the owner only. An empty or blank value sets nothing, so the manifest has a `from` only when the sender typed one. The spec sets no length limit, and none is added. `open` and `inbox` show it in the printed manifest (`/ from / 2: "..."`).
 - The descriptor's `limits` are not enforced.
 
 ### open
@@ -54,7 +55,7 @@ All parts are opened and verified in memory before any file is written, so a mes
 
 ### send
 
-`nightside send --to WHERE [--fingerprint FP] [--type T] [--profile P] [--suite S] [--message FILE] [--file PATH]... [--out FILE]`
+`nightside send --to WHERE [--fingerprint FP] [--type T] [--profile P] [--suite S] [--from TEXT] [--message FILE] [--file PATH]... [--out FILE]`
 
 - WHERE is a carrier address or an origin (`https://drop.example.com/v1`), from whose origin the descriptor is fetched at `/.well-known/nightside` (H2, H5); or a local descriptor file (`-` for standard input). Only `https` URLs are taken; an `http://...onion` URL is refused because this build has no Tor.
 - The descriptor's owner signatures are verified, and its fingerprint checked against `--fingerprint` (or printed unchecked, as `seal` does), before any address, key or limit in it is used.

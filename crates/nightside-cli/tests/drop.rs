@@ -341,6 +341,8 @@ fn send_list_receive_ack() {
             &base,
             "--fingerprint",
             fp,
+            "--from",
+            "Ada, ada@example.com",
             "--message",
             "m.txt",
             "--file",
@@ -460,6 +462,16 @@ fn send_list_receive_ack() {
             .contains(&format!("/ message {id}: part n is written to part-n"))
     );
     assert!(out.stdout.contains("/ name / 2: \"a.bin\""));
+    // --from on the first message only.
+    assert_eq!(
+        out.stdout
+            .matches("/ from / 2: \"Ada, ada@example.com\"")
+            .count(),
+        1,
+        "{}",
+        out.stdout
+    );
+    assert_eq!(out.stdout.matches("/ from /").count(), 1);
     assert!(out.stderr.contains("acknowledged 2 message(s)"));
 
     // Empty now.

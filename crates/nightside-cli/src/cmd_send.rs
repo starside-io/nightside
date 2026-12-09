@@ -18,8 +18,8 @@ const CMD: &str = "send";
 
 pub(crate) const HELP: &str = "\
 Usage: nightside send --to WHERE [--fingerprint FP] [--type TYPE]
-         [--profile NAME] [--suite NAME] [--message FILE] [--file PATH]...
-         [--out FILE]
+         [--profile NAME] [--suite NAME] [--from TEXT] [--message FILE]
+         [--file PATH]... [--out FILE]
 
 Fetch and verify the owner's descriptor, seal the message and files to it
 exactly as 'seal' does, and post the envelope to the drop. Print the
@@ -44,6 +44,9 @@ Options:
   --profile NAME     Profile, one the descriptor offers. Required unless the
                      descriptor offers exactly one
   --suite NAME       Suite, one the descriptor lists. Default: its first
+  --from TEXT        Your contact details, free text, sealed in the
+                     manifest for the owner only. Empty or only spaces:
+                     none are sent
   --message FILE     The message text ('-' for standard input)
   --file PATH        A file to attach ('-' for standard input, unnamed).
                      Repeat for more
@@ -65,6 +68,7 @@ const OPTS: &[Opt] = &[
     Opt::value("type"),
     Opt::value("profile"),
     Opt::value("suite"),
+    Opt::value("from"),
     Opt::value("message"),
     Opt::many("file"),
     Opt::flag(PLAIN_LOOPBACK),

@@ -20,7 +20,7 @@ const CMD: &str = "seal";
 
 pub(crate) const HELP: &str = "\
 Usage: nightside seal --to DESCRIPTOR --out FILE [--fingerprint FP]
-         [--type TYPE] [--profile NAME] [--suite NAME]
+         [--type TYPE] [--profile NAME] [--suite NAME] [--from TEXT]
          [--message FILE] [--file PATH]...
 
 Verify the descriptor's owner signatures, then seal the message and files to
@@ -29,7 +29,7 @@ envelope to FILE ('-' for standard output). FILE is never overwritten.
 
 The message becomes part 1, of kind text, and the manifest body. Each
 --file becomes the next part, of kind file, named after the file's last path
-component. No media type is set.
+component. No media type is set. --from sets the manifest's sender details.
 
 Options:
   --to DESCRIPTOR    The owner's signed descriptor ('-' for standard input)
@@ -42,6 +42,9 @@ Options:
   --profile NAME     Profile, one the descriptor offers. Required unless the
                      descriptor offers exactly one
   --suite NAME       Suite, one the descriptor lists. Default: its first
+  --from TEXT        Your contact details, free text, sealed in the
+                     manifest for the owner only. Empty or only spaces:
+                     none are sent
   --message FILE     The message text ('-' for standard input)
   --file PATH        A file to attach ('-' for standard input, unnamed).
                      Repeat for more
@@ -54,6 +57,7 @@ const OPTS: &[Opt] = &[
     Opt::value("type"),
     Opt::value("profile"),
     Opt::value("suite"),
+    Opt::value("from"),
     Opt::value("message"),
     Opt::many("file"),
 ];
@@ -87,12 +91,13 @@ pub(crate) struct SealPlan<'a> {
     type_arg: Option<&'a str>,
     profile_arg: Option<ProfileId>,
     suite_arg: Option<SuiteId>,
+    from: Option<&'a str>,
     message: Option<&'a OsStr>,
     files: Vec<(&'a OsStr, Option<String>)>,
 }
 
 impl<'a> SealPlan<'a> {
-    /// Reads `--fingerprint`, `--type`, `--profile`, `--suite`,
+    /// Reads `--fingerprint`, `--type`, `--profile`, `--suite`, `--from`,
     /// `--message` and `--file` from `parsed`. `inputs` are the other
     /// arguments of `cmd` that may read standard input.
     pub(crate) fn from_args(
@@ -128,6 +133,12 @@ impl<'a> SealPlan<'a> {
             .value("suite")
             .map(|v| args::suite(cmd, "suite", v))
             .transpose()?;
+        // Sender details only if typed: empty or blank means none.
+        let from = parsed
+            .value("from")
+            .map(|v| args::text(cmd, "from", v))
+            .transpose()?
+            .filter(|t| !t.trim().is_empty());
         let files = files
             .into_iter()
             .map(|path| Ok((path, file_name(cmd, path)?)))
@@ -137,6 +148,7 @@ impl<'a> SealPlan<'a> {
             type_arg,
             profile_arg,
             suite_arg,
+            from,
             message: parsed.value("message"),
             files,
         })
@@ -220,7 +232,7 @@ impl<'a> SealPlan<'a> {
             gate: None,
             sealed: None,
             msg_type,
-            from: None,
+            from: self.from.map(str::to_owned),
             body: self.message.and_then(|_| PartNo::new(1)),
             reply: None,
             parts: &parts,

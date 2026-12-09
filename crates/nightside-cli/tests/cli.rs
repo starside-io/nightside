@@ -427,6 +427,39 @@ fn seal_refuses_what_the_descriptor_does_not_list() {
     env.run(&args).ok();
 }
 
+#[test]
+fn from_is_sealed_only_when_typed_and_shown_on_open() {
+    let mut env = Env::new("from");
+    env.init("keys");
+    env.descriptor("keys", "d.cbor", &[]).ok();
+    let d = env.dir.s("d.cbor");
+    let m = env.write("m.txt", b"hello");
+    let key = env.dir.s("keys/key.cbor");
+    for (i, from) in [Some("Ada, ada@example.com"), Some("  \t "), Some(""), None]
+        .into_iter()
+        .enumerate()
+    {
+        let out = env.dir.s(&format!("e{i}.nightside"));
+        let mut args = vec!["seal", "--to", &d, "--out", &out, "--message", &m];
+        if let Some(from) = from {
+            args.extend(["--from", from]);
+        }
+        env.run(&args).ok();
+        let out_dir = env.dir.s(&format!("out{i}"));
+        let opened = env
+            .run(&["open", &out, "--out-dir", &out_dir, "--key", &key])
+            .ok()
+            .text();
+        match from {
+            Some(text) if !text.trim().is_empty() => assert!(
+                opened.contains(&format!("/ from / 2: \"{text}\"")),
+                "{opened}"
+            ),
+            _ => assert!(!opened.contains("/ from /"), "{opened}"),
+        }
+    }
+}
+
 /// Seals `message` plus one file through `nightside seal`.
 fn sealed_envelope(env: &mut Env) -> String {
     env.init("keys");
