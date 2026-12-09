@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# dist (formerly cargo-dist) builds the release archives of the nightside
+# CLI. It lives at the repository root because dist finds its config by
+# walking up from the directory it runs in, next to the Cargo workspace; it
+# has no option to read it from packaging/. See packaging/README.md.
+#
+# dist is used as a build tool only: `dist build --artifacts=local` per
+# target, from .github/workflows/release.yml and reproduce.yml. No `ci` key
+# is set, on purpose: the workflow dist would generate publishes the GitHub
+# release at its end, and ours must stay a draft until the offline minisign
+# signature of SHA256SUMS exists. With no `ci`, `dist generate` has nothing
+# to write.
+
+[workspace]
+members = ["cargo:."]
+
+[dist]
+# Exact version. The workflows read it from this line and install the same
+# release with `cargo install --locked`.
+cargo-dist-version = "0.34.0"
+# Only nightside-cli is packaged; it opts back in from its own Cargo.toml.
+dist = false
+# Build `-p nightside-cli` alone, so workspace feature unification cannot
+# change the shipped binary (the same build as `cargo build -p nightside-cli`).
+precise-builds = true
+# macOS, Linux (static musl: runs on Tails and from a USB stick) and Windows,
+# x64 and arm64. Keep in step with the matrices in release.yml and
+# reproduce.yml.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "aarch64-unknown-linux-musl",
+    "x86_64-unknown-linux-musl",
+    "aarch64-pc-windows-msvc",
+    "x86_64-pc-windows-msvc",
+]
+unix-archive = ".tar.gz"
+windows-archive = ".zip"
+# GitHub already attaches the source archives of the tag.
+source-tarball = false
+# Archives only. The Homebrew formula comes from packaging/homebrew (dist's
+# formula covers glibc Linux builds only, and ours are musl) and the npm
+# packages from packaging/npm (dist's npm installer downloads at install
+# time, which docs/install.md rules out).
+installers = []
+hosting = ["github"]

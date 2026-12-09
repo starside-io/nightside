@@ -53,3 +53,9 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The profile `dist` builds the release archives with (packaging/README.md).
+# It only inherits release, so the shipped binary has exactly the size
+# settings above. Nothing may be added here.
+[profile.dist]
+inherits = "release"

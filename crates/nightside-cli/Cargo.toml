@@ -31,3 +31,8 @@ zeroize.workspace = true
 # The end-to-end tests run the drop server in process, on a real socket.
 [dev-dependencies]
 nightside-drop = { workspace = true }
+
+# The only crate dist packages (dist-workspace.toml sets dist = false for the
+# rest of the workspace, nightside-drop's binary included).
+[package.metadata.dist]
+dist = true
