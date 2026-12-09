@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // The JS binding: nightside-core compiled to WebAssembly, through the built
-// @nightside/js (packages/js/dist) and @nightside/drop (packages/drop/dist),
+// @starside-io/nightside (packages/js/dist) and @starside-io/nightside-drop (packages/drop/dist),
 // imported by path (run `pnpm install` and `pnpm build` first). The drop
 // runs as a child process from its own dist/serve.js.
 
@@ -71,7 +71,7 @@ export function create(root) {
     },
 
     decode:
-      "@nightside/js has no decode-only call: readDescriptor also verifies both signatures, " +
+      "@starside-io/nightside has no decode-only call: readDescriptor also verifies both signatures, " +
       "which the placeholder signatures of the encoding vectors cannot pass, and there is no " +
       "header, manifest or envelope decoder",
 

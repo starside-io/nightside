@@ -1,5 +1,5 @@
 {
-  "name": "@nightside/carrier-dns",
+  "name": "@starside-io/nightside-carrier-dns",
   "version": "0.0.0",
   "private": true,
   "description": "DNS carrier for Nightside.",

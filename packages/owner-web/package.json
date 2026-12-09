@@ -1,5 +1,5 @@
 {
-  "name": "@nightside/owner-web",
+  "name": "@starside-io/nightside-owner-web",
   "version": "0.0.0",
   "private": true,
   "description": "Nightside owner inbox in a browser tab.",

@@ -15,7 +15,7 @@ import {
   readDescriptor,
   seal,
   send,
-} from "@nightside/js";
+} from "@starside-io/nightside";
 import { read, readJson, vectors } from "./helpers.js";
 
 const minimal = read(`${vectors}/signed/minimal.cbor`);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // dist/serve.js on a real socket (127.0.0.1, a port the OS picks), driven
-// by the @nightside/js client through the onion address of
+// by the @starside-io/nightside client through the onion address of
 // test-vectors/v1/http/descriptors/drop.cbor. An onion address may be plain
 // http (H15), so no check is weakened: a fetch wrapper only resolves the
 // .onion host to the loopback port, as Tor would resolve it to the service.
@@ -21,7 +21,7 @@ import {
   open,
   seal,
   send,
-} from "@nightside/js";
+} from "@starside-io/nightside";
 import { dropKeys, ONION, ownerKey, serveJs, toHex, vectors } from "./helpers.js";
 
 const base = mkdtempSync(join(tmpdir(), "nightside-serve-"));

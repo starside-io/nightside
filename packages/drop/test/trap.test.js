@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createDrop, memoryStore } from "@nightside/drop";
+import { createDrop, memoryStore } from "@starside-io/nightside-drop";
 import { read } from "./helpers.js";
 
 test("after a trap every request gets 500, and createDrop refuses", async () => {

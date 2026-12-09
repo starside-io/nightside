@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CarrierError, NightsideError } from "@nightside/js/seal";
+import { CarrierError, NightsideError } from "@starside-io/nightside/seal";
 import {
   checkDrop,
   checkSize,

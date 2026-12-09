@@ -5,8 +5,8 @@
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { test } from "node:test";
-import { NightsideError, open } from "@nightside/js/open";
-import { readDescriptor } from "@nightside/js/seal";
+import { NightsideError, open } from "@starside-io/nightside/open";
+import { readDescriptor } from "@starside-io/nightside/seal";
 import { hex, read, readJson, ruleBytes, sha256, toHex, vectors } from "./helpers.js";
 
 const signed = readJson(`${vectors}/signed/index.json`);

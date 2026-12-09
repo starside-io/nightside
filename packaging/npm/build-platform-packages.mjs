@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Builds the npm packages of one release from its binaries: one package per
-// platform (@nightside/cli-darwin-arm64 and so on) holding the binary, and
-// the @nightside/cli wrapper with those packages as exact optional
+// platform (@starside-io/nightside-cli-darwin-arm64 and so on) holding the binary, and
+// the @starside-io/nightside-cli wrapper with those packages as exact optional
 // dependencies. Nothing here touches the network; publishing is a separate
 // step (the npm job of .github/workflows/release.yml).
 //
@@ -12,7 +12,7 @@
 // DIR for --binaries holds the extracted release archives, so each binary is
 // at DIR/nightside-cli-<target>/nightside (nightside.exe on Windows). The
 // platform table comes from packages/cli/dist/platforms.js, so run
-// `pnpm --filter @nightside/cli build` first. Prints the package
+// `pnpm --filter @starside-io/nightside-cli build` first. Prints the package
 // directories in publish order: platform packages first, the wrapper last.
 //
 // The repository's packages/cli stays private at version 0.0.0; only the
@@ -33,13 +33,13 @@ const REPOSITORY = {
   directory: "packages/cli",
 };
 
-/** The platform table of the launcher, from the built @nightside/cli. */
+/** The platform table of the launcher, from the built @starside-io/nightside-cli. */
 export async function loadPlatforms() {
   const built = join(WRAPPER, "dist/platforms.js");
   try {
     await stat(built);
   } catch {
-    throw new Error(`${built} is missing: run pnpm --filter @nightside/cli build first`);
+    throw new Error(`${built} is missing: run pnpm --filter @starside-io/nightside-cli build first`);
   }
   const { PLATFORMS } = await import(pathToFileURL(built).href);
   return PLATFORMS;
@@ -79,14 +79,14 @@ export async function buildPlatformPackage({ platform, binary, version, outDir }
     `# ${platform.packageName}\n\n` +
       `The \`nightside\` binary for ${platform.os}-${platform.cpu} (${platform.target}), ` +
       "built from the same release tag as every other channel. Install " +
-      "[@nightside/cli](https://www.npmjs.com/package/@nightside/cli) instead: it " +
+      "[@starside-io/nightside-cli](https://www.npmjs.com/package/@starside-io/nightside-cli) instead: it " +
       "depends on this package on this platform only, and runs the binary.\n",
   );
   // No "bin" here: the wrapper owns the `nightside` command. No scripts.
   await writeJson(join(dir, "package.json"), {
     name: platform.packageName,
     version,
-    description: `The nightside binary for ${platform.os}-${platform.cpu}, used by @nightside/cli.`,
+    description: `The nightside binary for ${platform.os}-${platform.cpu}, used by @starside-io/nightside-cli.`,
     license: "Apache-2.0 OR MIT",
     repository: REPOSITORY,
     homepage: "https://github.com/starside-io/nightside",
@@ -99,7 +99,7 @@ export async function buildPlatformPackage({ platform, binary, version, outDir }
 }
 
 /**
- * Writes the publishable copy of @nightside/cli into outDir/cli and returns
+ * Writes the publishable copy of @starside-io/nightside-cli into outDir/cli and returns
  * that directory: not private, at `version`, with every platform in
  * `platforms` as an exact optional dependency.
  */

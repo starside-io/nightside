@@ -1,5 +1,5 @@
 {
-  "name": "@nightside/form",
+  "name": "@starside-io/nightside-form",
   "version": "0.0.0",
   "description": "Nightside web component: <nightside-form> seals in the browser and sends to a drop.",
   "license": "Apache-2.0 OR MIT",
@@ -45,10 +45,10 @@
     "test": "node --test test/*.test.js"
   },
   "dependencies": {
-    "@nightside/js": "workspace:*"
+    "@starside-io/nightside": "workspace:*"
   },
   "devDependencies": {
-    "@nightside/drop": "workspace:*",
+    "@starside-io/nightside-drop": "workspace:*",
     "esbuild": "0.28.2"
   }
 }

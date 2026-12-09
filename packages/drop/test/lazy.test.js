@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-// @nightside/drop loads the drop WebAssembly build only, and only once a
+// @starside-io/nightside-drop loads the drop WebAssembly build only, and only once a
 // drop is created; it never references the sender or owner build.
 
 import assert from "node:assert/strict";
@@ -51,7 +51,7 @@ const seen = [];
 const readFile = fs.readFile;
 fs.readFile = function (path, ...rest) { seen.push(String(path)); return readFile.call(this, path, ...rest); };
 registerHooks({ resolve(specifier, context, next) { const r = next(specifier, context); seen.push(r.url); return r; } });
-const { createDrop, memoryStore } = await import("@nightside/drop");
+const { createDrop, memoryStore } = await import("@starside-io/nightside-drop");
 const atImport = [...seen];
 const descriptor = new Uint8Array(process.getBuiltinModule("node:fs").readFileSync(process.argv[1]));
 const drop = await createDrop({ descriptor, store: memoryStore() });
@@ -59,7 +59,7 @@ await drop.fetch(new Request("https://drop.example.com/.well-known/nightside"));
 console.log(JSON.stringify({ atImport, all: seen }));
 `;
 
-test("importing and using @nightside/drop loads the drop build only", () => {
+test("importing and using @starside-io/nightside-drop loads the drop build only", () => {
   const out = execFileSync(
     process.execPath,
     ["--input-type=module", "-e", probe, `${vectors}/signed/minimal.cbor`],

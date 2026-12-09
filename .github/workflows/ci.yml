@@ -135,7 +135,7 @@ jobs:
           persist-credentials: false
 
       # pnpm build compiles both WebAssembly builds of nightside-wasm, and
-      # the @nightside/js tests run the native CLI (cargo build -p
+      # the @starside-io/nightside tests run the native CLI (cargo build -p
       # nightside-cli). rustup is preinstalled; this installs what
       # rust-toolchain.toml pins, the wasm32-unknown-unknown target included.
       - name: Install toolchain
@@ -173,7 +173,7 @@ jobs:
         run: pnpm lint
 
       # Before the typecheck: carrier-http, drop and form typecheck against
-      # the built dist types of @nightside/js, and the form build reads the
+      # the built dist types of @starside-io/nightside, and the form build reads the
       # sender module from packages/js/dist.
       - name: Build
         run: pnpm build

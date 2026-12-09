@@ -8,7 +8,7 @@
 //   copy of the sender module next to the one-file form script in
 //   packages/form/dist.
 // - A JS entry point is its dist file plus every module it imports,
-//   statically or dynamically, other @nightside packages included (the
+//   statically or dynamically, other Nightside packages under the @starside-io scope included (the
 //   wasm-bindgen glue included, not the .wasm; node: built-ins excluded).
 //   raw is the sum of the file sizes; gzip is the sum of each file gzipped
 //   at level 9 on its own, as an unbundled page fetches them.
@@ -19,16 +19,16 @@ import { gzipSync } from "node:zlib";
 const root = new URL("../", import.meta.url);
 /** The dist directory of each measured package. */
 const dists = {
-  "@nightside/js": new URL("packages/js/dist/", root),
-  "@nightside/drop": new URL("packages/drop/dist/", root),
-  "@nightside/carrier-http": new URL("packages/carrier-http/dist/", root),
-  "@nightside/form": new URL("packages/form/dist/", root),
+  "@starside-io/nightside": new URL("packages/js/dist/", root),
+  "@starside-io/nightside-drop": new URL("packages/drop/dist/", root),
+  "@starside-io/nightside-carrier-http": new URL("packages/carrier-http/dist/", root),
+  "@starside-io/nightside-form": new URL("packages/form/dist/", root),
 };
 const wasmBuilds = {
-  sender: new URL("wasm/sender/nightside_wasm_bg.wasm", dists["@nightside/js"]),
-  owner: new URL("wasm/owner/nightside_wasm_bg.wasm", dists["@nightside/js"]),
-  drop: new URL("wasm/drop/nightside_wasm_bg.wasm", dists["@nightside/drop"]),
-  form: new URL("nightside-form.wasm", dists["@nightside/form"]),
+  sender: new URL("wasm/sender/nightside_wasm_bg.wasm", dists["@starside-io/nightside"]),
+  owner: new URL("wasm/owner/nightside_wasm_bg.wasm", dists["@starside-io/nightside"]),
+  drop: new URL("wasm/drop/nightside_wasm_bg.wasm", dists["@starside-io/nightside-drop"]),
+  form: new URL("nightside-form.wasm", dists["@starside-io/nightside-form"]),
 };
 const { budgets } = JSON.parse(readFileSync(new URL("size/budgets.json", root), "utf8"));
 
@@ -45,7 +45,7 @@ function gzip(bytes) {
   return gzipSync(bytes, { level: 9 }).length;
 }
 
-/** The dist file of a package entry point such as @nightside/js/seal. */
+/** The dist file of a package entry point such as @starside-io/nightside/seal. */
 function entryUrl(id) {
   const name = Object.keys(dists).find((p) => id === p || id.startsWith(`${p}/`));
   if (name === undefined) {
@@ -68,7 +68,7 @@ function graph(entry) {
     for (const m of bytes.toString("utf8").matchAll(/(?:from|import\()\s*["']([^"']+)["']/g)) {
       if (m[1].startsWith(".")) {
         visit(new URL(m[1], url));
-      } else if (m[1].startsWith("@nightside/")) {
+      } else if (m[1].startsWith("@starside-io/nightside")) {
         visit(entryUrl(m[1]));
       }
     }

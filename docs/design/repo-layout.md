@@ -14,7 +14,7 @@ All the cryptography and the envelope format are written once, in Rust, and audi
 
 ```
 // A UI in any framework. No Rust toolchain, no build config.
-import { resolve, seal, send } from "@nightside/js";
+import { resolve, seal, send } from "@starside-io/nightside";
 
 const drop = await resolve("tips@example.com");
 const sealed = await seal(drop, { message: text, files: [file] });
@@ -39,10 +39,10 @@ Every package is split by job, and every job is opt-in. A contact form that only
 
 | Where | How it stays small |
 |---|---|
-| **JavaScript entry points** | `@nightside/js/seal`, `/open`, `/discovery`, `/armor` as separate exports. ESM only, `"sideEffects": false`, so bundlers drop what isn't imported. The bare `@nightside/js` import is a convenience that re-exports them. |
+| **JavaScript entry points** | `@starside-io/nightside/seal`, `/open`, `/discovery`, `/armor` as separate exports. ESM only, `"sideEffects": false`, so bundlers drop what isn't imported. The bare `@starside-io/nightside` import is a convenience that re-exports them. |
 | **WebAssembly** | Two builds: a sender build with sealing only, and an owner build that also opens. Each is loaded lazily on the first call, compiled with size settings (`opt-level = "z"`, LTO, one codegen unit, `panic = "abort"`, stripped) and shrunk again with `wasm-opt -Oz`. |
 | **JS dependencies** | None at runtime. The glue code is generated, the rest is ours, minified in the published build with source maps alongside. |
-| **Carriers** | Their own packages: `@nightside/carrier-http`, `-dns`, `-relay`. HTTP is the default inside `send`; the others are installed only by apps that need them. |
+| **Carriers** | Their own packages: `@starside-io/nightside-carrier-http`, `-dns`, `-relay`. HTTP is the default inside `send`; the others are installed only by apps that need them. |
 | **Rust features** | `nightside-core` builds with `default-features = false` to the bare envelope. Features add `seal`, `open`, `archive-suites` and `std`. Tor (Arti), the HTTP server and DNS live in other crates, so a library user never compiles them by accident. |
 | **Suites** | Both launch suites are built in. Reserved suites like FrodoKEM become features and separate lazy WASM modules, fetched only when a descriptor asks for them. |
 | **Size budgets** | Each entry point and WASM build has a gzip budget checked on every pull request. Going over fails CI and needs a written reason. The sender WebAssembly module is about 201 KB gzipped (201,375 bytes), most of it post-quantum signature verification and key encapsulation. The budgets live in `size/budgets.json`. |
@@ -52,10 +52,10 @@ Every package is split by job, and every job is opt-in. A contact form that only
 
 | You are building | You install | You write |
 |---|---|---|
-| A form on a website | `@nightside/form` | `<nightside-form to="tips@example.com">`, a web component that works in any framework, with the no-script paste page built in |
-| Your own sending UI | `@nightside/js` | `resolve`, `seal`, `send` |
-| An owner inbox in JS | `@nightside/js` | `inbox`, `open`, `ack`, `reply` |
-| A drop on serverless | `@nightside/drop` | One handler and a store adapter, such as R2 or S3 |
+| A form on a website | `@starside-io/nightside-form` | `<nightside-form to="tips@example.com">`, a web component that works in any framework, with the no-script paste page built in |
+| Your own sending UI | `@starside-io/nightside` | `resolve`, `seal`, `send` |
+| An owner inbox in JS | `@starside-io/nightside` | `inbox`, `open`, `ack`, `reply` |
+| A drop on serverless | `@starside-io/nightside-drop` | One handler and a store adapter, such as R2 or S3 |
 | A Rust or Tauri app | `nightside-protocol` crate | `nightside::seal(&drop, msg)`, imported under the short name |
 | Scripts or a terminal | The CLI | `nightside send`, `nightside inbox` |
 
@@ -67,7 +67,7 @@ In 0.1 the form's `to` is a drop URL, and the no-script paste page arrives at 0.
 |---|---|
 | Home | `github.com/starside-io/nightside`, Homebrew tap in `starside-io/homebrew-tap` (both free, checked 2 December 2026) |
 | Rust crates | `nightside-protocol` plus `nightside-core`, `-cli`, `-wasm` and the rest (free). The plain `nightside` name is held by an abandoned 2022 placeholder whose owner offers to hand it over; if it transfers, it becomes an alias. |
-| npm | `@nightside` scope (no packages or user found; confirmed only once the org is created) |
+| npm | `@starside-io` scope (the owner's existing scope), package names prefixed `nightside-` (`@starside-io/nightside`, `@starside-io/nightside-cli`, ...) |
 | PyPI | `nightside` (free) |
 | License | Code under Apache-2.0 OR MIT, the Rust convention, so GPLv2 projects can use it too. Spec under CC BY 4.0. |
 | Encoding | Deterministic CBOR on the wire, readable text through `nightside inspect` |
@@ -98,15 +98,15 @@ nightside/
 │   ├── nightside-wasm/        sender and owner WebAssembly builds
 │   └── nightside-ffi/         UniFFI for Swift and Kotlin, C ABI
 ├── packages/                  pnpm workspace, ESM, no runtime dependencies
-│   ├── js/                    @nightside/js: seal, open, discovery, armor entry points
-│   ├── carrier-http/          @nightside/carrier-http
-│   ├── carrier-dns/           @nightside/carrier-dns
-│   ├── carrier-relay/         @nightside/carrier-relay
-│   ├── form/                  @nightside/form: web component + no-script paste page
-│   ├── drop/                  @nightside/drop: serverless handler and store adapters
-│   ├── owner-web/             @nightside/owner-web: owner in a browser tab
-│   ├── cli/                   @nightside/cli: npm wrapper for the native binary
-│   └── mcp/                   @nightside/mcp: tools for Emissary and agents
+│   ├── js/                    @starside-io/nightside: seal, open, discovery, armor entry points
+│   ├── carrier-http/          @starside-io/nightside-carrier-http
+│   ├── carrier-dns/           @starside-io/nightside-carrier-dns
+│   ├── carrier-relay/         @starside-io/nightside-carrier-relay
+│   ├── form/                  @starside-io/nightside-form: web component + no-script paste page
+│   ├── drop/                  @starside-io/nightside-drop: serverless handler and store adapters
+│   ├── owner-web/             @starside-io/nightside-owner-web: owner in a browser tab
+│   ├── cli/                   @starside-io/nightside-cli: npm wrapper for the native binary
+│   └── mcp/                   @starside-io/nightside-mcp: tools for Emissary and agents
 ├── bindings/
 │   └── python/                PyO3 wheel
 ├── packaging/                 cargo-dist config, Homebrew formula template, mirror sync
@@ -144,4 +144,4 @@ Adding Nostr or IPFS means a new carrier crate and package, never a change to th
 
 #### Emissary sits outside
 
-Emissary is a plugin-seed app that uses the Rust crate through Tauri and `@nightside/mcp`. The protocol never depends on it, so anyone can build their own owner app.
+Emissary is a plugin-seed app that uses the Rust crate through Tauri and `@starside-io/nightside-mcp`. The protocol never depends on it, so anyone can build their own owner app.

@@ -1,11 +1,11 @@
-# @nightside/carrier-http
+# @starside-io/nightside-carrier-http
 
-HTTP carrier for Nightside: `getDescriptor`, `send`, `inbox`, `fetchMessage` and `ack` over `fetch`. It re-exports `@nightside/js/carrier`, where the code lives; see the `@nightside/js` README for the API.
+HTTP carrier for Nightside: `getDescriptor`, `send`, `inbox`, `fetchMessage` and `ack` over `fetch`. It re-exports `@starside-io/nightside/carrier`, where the code lives; see the `@starside-io/nightside` README for the API.
 
 ## Install
 
 ```
-npm install @nightside/carrier-http
+npm install @starside-io/nightside-carrier-http
 ```
 
 ## License

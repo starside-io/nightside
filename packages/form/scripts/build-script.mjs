@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Builds the one-file form script (spec/carriers/http.md H16):
 //
-//   dist/nightside-form.js    one ES module: the form, its @nightside/js code
+//   dist/nightside-form.js    one ES module: the form, its @starside-io/nightside code
 //                             and the wasm-bindgen glue, registering
 //                             <nightside-form> when it runs
-//   dist/nightside-form.wasm  a copy of the @nightside/js sender module, whose
+//   dist/nightside-form.wasm  a copy of the @starside-io/nightside sender module, whose
 //                             SHA-256 the script carries and checks
 //   dist/nightside-form.json  the SHA-256 of both, in hex, and the script's
 //                             Subresource Integrity value
@@ -27,7 +27,7 @@ mkdirSync(out, { recursive: true });
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const senderWasm = new URL(
   "wasm/sender/nightside_wasm_bg.wasm",
-  import.meta.resolve("@nightside/js/seal"),
+  import.meta.resolve("@starside-io/nightside/seal"),
 );
 
 const sha256 = (bytes) => createHash("sha256").update(bytes);
@@ -54,7 +54,7 @@ const result = await build({
   write: false,
   logLevel: "warning",
   banner: {
-    js: `// SPDX-License-Identifier: Apache-2.0 OR MIT\n// @nightside/form ${version}: <nightside-form> in one file. Loads nightside-form.wasm (sha256 ${wasmHash}).`,
+    js: `// SPDX-License-Identifier: Apache-2.0 OR MIT\n// @starside-io/nightside-form ${version}: <nightside-form> in one file. Loads nightside-form.wasm (sha256 ${wasmHash}).`,
   },
 });
 const [file] = result.outputFiles;

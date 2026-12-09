@@ -30,7 +30,7 @@ const formFiles = {
 };
 const BUILD_COMMANDS = [
   ["cargo", ["build", "--release", "-p", "nightside-cli", "-p", "nightside-drop"]],
-  ["pnpm", ["--filter", "@nightside/form", "build"]],
+  ["pnpm", ["--filter", "@starside-io/nightside-form", "build"]],
 ];
 
 const HELP = `Usage: node examples/contact-form/run.mjs [--build] [--drop-port N] [--page-port N]
@@ -159,7 +159,7 @@ function readFormBuild() {
   if (actual !== info.sha256) {
     fail(
       "nightside-form.json does not describe the nightside-form.js next to it. " +
-        "Rebuild with: pnpm --filter @nightside/form build",
+        "Rebuild with: pnpm --filter @starside-io/nightside-form build",
     );
   }
   if (!/^[0-9a-f]{64}$/.test(info.sha256) || !/^sha256-[A-Za-z0-9+/]{43}=$/.test(info.integrity)) {

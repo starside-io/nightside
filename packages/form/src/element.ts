@@ -53,7 +53,7 @@ export interface DefineOptions {
    * The sender WebAssembly module and its SHA-256 in hex. The one-file
    * script sets it; with it the module is checked before it is
    * instantiated, and an element's `wasm` attribute may move it on the
-   * same origin. Without it, @nightside/js loads its own module.
+   * same origin. Without it, @starside-io/nightside loads its own module.
    */
   wasm?: WasmPin;
 }

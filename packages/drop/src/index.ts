@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-// @nightside/drop: a Nightside drop (spec/carriers/http.md) as a
+// @starside-io/nightside-drop: a Nightside drop (spec/carriers/http.md) as a
 // web-standard request handler over a store. Every rule of the HTTP API
 // runs in the drop WebAssembly build: this file reads the request, performs
 // the store operations the handler asks for, and writes the response it

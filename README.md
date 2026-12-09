@@ -8,9 +8,9 @@ Status: specification draft 2, December 2026. The 0.1 pieces are built in this r
 
 - Rust core (`crates/nightside-core`): sealing, opening, descriptors and deterministic CBOR, with no I/O.
 - CLI (`crates/nightside-cli`): `init`, `descriptor`, `seal`, `open`, `send`, `inbox`, `inspect`, `fingerprint`. See [its README](crates/nightside-cli/README.md).
-- HTTP carrier (`crates/nightside-carriers`) and drop: the self-hosted `nightside-drop` binary ([crates/nightside-drop](crates/nightside-drop/)) and the `@nightside/drop` request handler ([packages/drop](packages/drop/)).
-- [`@nightside/js`](packages/js/): seal, send, list, fetch, open and acknowledge from a browser or Node, through WebAssembly.
-- [`@nightside/form`](packages/form/): a web component that seals in the sender's browser and posts to a drop.
+- HTTP carrier (`crates/nightside-carriers`) and drop: the self-hosted `nightside-drop` binary ([crates/nightside-drop](crates/nightside-drop/)) and the `@starside-io/nightside-drop` request handler ([packages/drop](packages/drop/)).
+- [`@starside-io/nightside`](packages/js/): seal, send, list, fetch, open and acknowledge from a browser or Node, through WebAssembly.
+- [`@starside-io/nightside-form`](packages/form/): a web component that seals in the sender's browser and posts to a drop.
 - A contact form demo: `node examples/contact-form/run.mjs` ([examples/contact-form](examples/contact-form/)).
 - Test vectors ([test-vectors/](test-vectors/)) and a cross-implementation conformance suite: `node conformance/run.mjs` ([conformance/](conformance/)).
 
@@ -43,7 +43,7 @@ Not built yet: onion, DNS, relays, multi-part upload and chunk fetch (only compa
 |---|---|
 | Home | `github.com/starside-io/nightside`, Homebrew tap in `starside-io/homebrew-tap` |
 | Rust crates | `nightside-protocol` plus `nightside-core`, `-cli`, `-wasm` and the rest |
-| npm | `@nightside` scope |
+| npm | `@starside-io` scope, package names prefixed `nightside-` |
 | PyPI | `nightside` |
 | Encoding | Deterministic CBOR (RFC 8949) on the wire, readable text through `nightside inspect` |
 | Crypto | HPKE (RFC 9180) on libcrux and hpke-rs, suites `mlkem1024-p384` and `xwing` |

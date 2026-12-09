@@ -1,5 +1,5 @@
 {
-  "name": "@nightside/cli",
+  "name": "@starside-io/nightside-cli",
   "version": "0.0.0",
   "private": true,
   "description": "The nightside command line from npm: runs the prebuilt native binary for this platform, with no install script.",

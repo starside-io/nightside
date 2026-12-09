@@ -2,7 +2,7 @@
 //! Sender, owner and drop WebAssembly builds.
 //!
 //! A thin export layer over `nightside-core` and `nightside-carriers` for
-//! `@nightside/js` and `@nightside/drop`. All cryptography, all wire
+//! `@starside-io/nightside` and `@starside-io/nightside-drop`. All cryptography, all wire
 //! encoding and every rule of the HTTP carrier stay in those crates; this
 //! crate reads and writes the small byte layouts below and applies the
 //! selection rules of `nightside seal` (in [`sender`]).

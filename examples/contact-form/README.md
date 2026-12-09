@@ -6,7 +6,7 @@ What it proves, end to end, with the real pieces:
 
 - `nightside init` makes an owner key, and `nightside descriptor` signs a descriptor for it: one `http` carrier address, profile `contact`, accepted type `contact/v1`, and the form hash (`form`) of the exact `nightside-form.js` the page serves.
 - `nightside-drop` serves that descriptor and stores what senders post.
-- `<nightside-form>` (`@nightside/form`) fetches the descriptor, verifies both owner signatures and the pinned fingerprint, seals the message in the browser, and posts the envelope to the drop. The drop only ever holds ciphertext.
+- `<nightside-form>` (`@starside-io/nightside-form`) fetches the descriptor, verifies both owner signatures and the pinned fingerprint, seals the message in the browser, and posts the envelope to the drop. The drop only ever holds ciphertext.
 - `nightside inbox` fetches, opens and acknowledges the message with the owner key.
 
 ## Run it
@@ -15,7 +15,7 @@ From the repository root:
 
 ```
 cargo build --release -p nightside-cli -p nightside-drop
-pnpm --filter @nightside/form build
+pnpm --filter @starside-io/nightside-form build
 node examples/contact-form/run.mjs
 ```
 

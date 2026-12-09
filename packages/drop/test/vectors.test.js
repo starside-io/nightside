@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createDrop, memoryStore } from "@nightside/drop";
+import { createDrop, memoryStore } from "@starside-io/nightside-drop";
 import { checkFixedHeaders, NOW, read, readJson, toHex } from "./helpers.js";
 
 const index = readJson("http/index.json");

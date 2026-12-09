@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 const entries = [
-  "@nightside/js",
-  "@nightside/js/seal",
-  "@nightside/js/open",
-  "@nightside/js/carrier",
-  "@nightside/js/discovery",
-  "@nightside/js/armor",
+  "@starside-io/nightside",
+  "@starside-io/nightside/seal",
+  "@starside-io/nightside/open",
+  "@starside-io/nightside/carrier",
+  "@starside-io/nightside/discovery",
+  "@starside-io/nightside/armor",
 ];
 
 for (const specifier of entries) {

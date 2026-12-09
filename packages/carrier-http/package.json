@@ -1,5 +1,5 @@
 {
-  "name": "@nightside/carrier-http",
+  "name": "@starside-io/nightside-carrier-http",
   "version": "0.0.0",
   "description": "HTTP carrier for Nightside: getDescriptor, send, inbox, fetchMessage and ack over fetch.",
   "license": "Apache-2.0 OR MIT",
@@ -40,6 +40,6 @@
     "test": "node --test test/*.test.js"
   },
   "dependencies": {
-    "@nightside/js": "workspace:*"
+    "@starside-io/nightside": "workspace:*"
   }
 }

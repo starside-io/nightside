@@ -16,7 +16,7 @@ import {
   type SendResult,
   seal,
   send,
-} from "@nightside/js/seal";
+} from "@starside-io/nightside/seal";
 import type { Strings } from "./strings.js";
 import { IntegrityError } from "./wasm.js";
 
@@ -152,7 +152,7 @@ export function checkDrop(drop: Drop, config: Config): FormFailure | undefined {
   return undefined;
 }
 
-/** The calls the form makes, as in @nightside/js/seal. Tests pass fakes. */
+/** The calls the form makes, as in @starside-io/nightside/seal. Tests pass fakes. */
 export interface Calls {
   getDescriptor(where: string, options: DescriptorOptions): Promise<Drop>;
   seal(drop: Drop, options: SealOptions): Promise<Sealed>;
@@ -252,7 +252,7 @@ function guardedFetch(base: () => typeof fetch, allowed: ReadonlySet<string>) {
   return { fetch: guarded as typeof fetch, track };
 }
 
-/** The stable code of an error @nightside/js threw from WebAssembly, if it is one. */
+/** The stable code of an error @starside-io/nightside threw from WebAssembly, if it is one. */
 function codeOf(e: unknown): string | undefined {
   return e instanceof NightsideError ? e.code : undefined;
 }

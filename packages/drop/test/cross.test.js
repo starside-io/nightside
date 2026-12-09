@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-// Cross-implementation, when the native binaries exist: the @nightside/js
+// Cross-implementation, when the native binaries exist: the @starside-io/nightside
 // client against the Rust drop (target/debug/nightside-drop), and the Rust
 // CLI (nightside send and inbox) against this package's serve.js. Their
 // flags may still change; if a binary does not start with the ones below,
@@ -12,7 +12,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ack, fetchMessage, getDescriptor, inbox, open, seal, send } from "@nightside/js";
+import { ack, fetchMessage, getDescriptor, inbox, open, seal, send } from "@starside-io/nightside";
 import {
   dropKeys,
   nightsideDrop,

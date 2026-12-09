@@ -22,7 +22,7 @@ importers:
 
   packages/carrier-http:
     dependencies:
-      '@nightside/js':
+      '@starside-io/nightside':
         specifier: workspace:*
         version: link:../js
 
@@ -32,17 +32,17 @@ importers:
 
   packages/drop:
     devDependencies:
-      '@nightside/js':
+      '@starside-io/nightside':
         specifier: workspace:*
         version: link:../js
 
   packages/form:
     dependencies:
-      '@nightside/js':
+      '@starside-io/nightside':
         specifier: workspace:*
         version: link:../js
     devDependencies:
-      '@nightside/drop':
+      '@starside-io/nightside-drop':
         specifier: workspace:*
         version: link:../drop
       esbuild:

@@ -44,7 +44,7 @@ function pack(dir) {
 }
 
 function nightside(args, extraNode = [], dir = app) {
-  const bin = join(dir, "node_modules/@nightside/cli/dist/bin.js");
+  const bin = join(dir, "node_modules/@starside-io/nightside-cli/dist/bin.js");
   return spawnSync(process.execPath, [...extraNode, bin, ...args], { encoding: "utf8" });
 }
 
@@ -183,7 +183,7 @@ test("signals reach the binary, and its exit status or signal comes back", {
   const wrapperDir = await buildWrapperPackage({ version: VERSION, platforms: [host], outDir });
   npm(["install", "--offline", "--ignore-scripts", pack(platformDir), pack(wrapperDir)], signalApp);
 
-  const bin = join(signalApp, "node_modules/@nightside/cli/dist/bin.js");
+  const bin = join(signalApp, "node_modules/@starside-io/nightside-cli/dist/bin.js");
   const child = spawn(process.execPath, [bin, "wait"], { stdio: ["ignore", "pipe", "inherit"] });
   await new Promise((resolve) => child.stdout.once("data", resolve));
   child.kill("SIGTERM");

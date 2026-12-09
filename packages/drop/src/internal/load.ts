@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-// Lazy WebAssembly loading, as in @nightside/js (packages/js/src/internal/load.ts).
+// Lazy WebAssembly loading, as in @starside-io/nightside (packages/js/src/internal/load.ts).
 
 /** What the generated glue's init function accepts. */
 export type WasmSource = Response | BufferSource | WebAssembly.Module;

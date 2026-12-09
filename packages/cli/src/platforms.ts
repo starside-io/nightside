@@ -23,7 +23,7 @@ function platform(os: Platform["os"], cpu: Platform["cpu"], target: string): Rea
     os,
     cpu,
     target,
-    packageName: `@nightside/cli-${os}-${cpu}`,
+    packageName: `@starside-io/nightside-cli-${os}-${cpu}`,
     binary: os === "win32" ? "nightside.exe" : "nightside",
   });
 }
@@ -61,6 +61,6 @@ export function unsupportedPlatformMessage(os: string, cpu: string): string {
 export function missingPackageMessage(entry: Platform): string {
   return (
     `nightside: the package ${entry.packageName} for ${entry.os}-${entry.cpu} is not installed. ` +
-    "It is an optional dependency of @nightside/cli: reinstall without --omit=optional or --no-optional."
+    "It is an optional dependency of @starside-io/nightside-cli: reinstall without --omit=optional or --no-optional."
   );
 }

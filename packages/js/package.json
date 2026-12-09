@@ -1,5 +1,5 @@
 {
-  "name": "@nightside/js",
+  "name": "@starside-io/nightside",
   "version": "0.0.0",
   "description": "Seal, open, send, inbox, discovery and armor entry points for Nightside.",
   "license": "Apache-2.0 OR MIT",

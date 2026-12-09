@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-// Lazy loading: no WebAssembly at import, and @nightside/js/seal never
+// Lazy loading: no WebAssembly at import, and @starside-io/nightside/seal never
 // references or loads the owner build.
 
 import assert from "node:assert/strict";
@@ -55,7 +55,7 @@ test("the open entry references the owner build only", () => {
 });
 
 // A fresh process records every module URL resolved and every file read or
-// fetched, then imports @nightside/js/seal, reads a descriptor and seals.
+// fetched, then imports @starside-io/nightside/seal, reads a descriptor and seals.
 const probe = `
 const fs = process.getBuiltinModule("node:fs/promises");
 const { registerHooks } = process.getBuiltinModule("node:module");
@@ -65,16 +65,16 @@ fs.readFile = function (path, ...rest) { seen.push(String(path)); return readFil
 const fetch0 = globalThis.fetch;
 globalThis.fetch = (url, ...rest) => { seen.push(String(url)); return fetch0(url, ...rest); };
 registerHooks({ resolve(specifier, context, next) { const r = next(specifier, context); seen.push(r.url); return r; } });
-const { readDescriptor, seal } = await import("@nightside/js/seal");
+const { readDescriptor, seal } = await import("@starside-io/nightside/seal");
 const atImport = [...seen];
 const bytes = new Uint8Array(process.getBuiltinModule("node:fs").readFileSync(process.argv[1]));
-const { send } = await import("@nightside/js/seal");
+const { send } = await import("@starside-io/nightside/seal");
 const drop = await readDescriptor(bytes);
 await send(drop, await seal(drop, { message: "x" }), { fetch: async () => new Response(null, { status: 204 }) });
 console.log(JSON.stringify({ atImport, all: seen }));
 `;
 
-test("importing and using @nightside/js/seal, send included, never loads the owner build", () => {
+test("importing and using @starside-io/nightside/seal, send included, never loads the owner build", () => {
   const out = execFileSync(
     process.execPath,
     ["--input-type=module", "-e", probe, `${vectors}/signed/minimal.cbor`],

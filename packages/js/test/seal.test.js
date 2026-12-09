@@ -4,8 +4,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { open } from "@nightside/js/open";
-import { NightsideError, readDescriptor, seal } from "@nightside/js/seal";
+import { open } from "@starside-io/nightside/open";
+import { NightsideError, readDescriptor, seal } from "@starside-io/nightside/seal";
 import { read, readJson, signedKeys, vectors } from "./helpers.js";
 
 const minimal = read(`${vectors}/signed/minimal.cbor`);

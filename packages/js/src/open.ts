@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-// @nightside/js/open: list, fetch and acknowledge messages on a drop, and
+// @starside-io/nightside/open: list, fetch and acknowledge messages on a drop, and
 // open an envelope with the owner's keys, through the owner WebAssembly
 // build. The module is fetched and instantiated on the first call, never at
 // import. All checks and all cryptography run in WebAssembly.

@@ -14,7 +14,7 @@ How one version tag becomes the `nightside` CLI on every launch channel of [docs
 | `sha256sums.sh` | Writes `SHA256SUMS`: one line per archive and one per binary inside it (`nightside-cli-<target>/nightside`). |
 | `reproduce.sh` | Rebuilds the host target from a tag and fails unless the binary matches the release's `SHA256SUMS` (RELEASING.md step 5). |
 | `homebrew/nightside.rb.in`, `homebrew/render-formula.sh` | The formula template and the script that fills in the version and each archive's sha256 from `SHA256SUMS`. dist's own formula only covers glibc Linux builds, and ours are static musl. |
-| `npm/build-platform-packages.mjs` | Builds `@nightside/cli-<os>-<cpu>` from each binary, and the publishable copy of `@nightside/cli` with those packages as exact optional dependencies. In the repository `packages/cli` stays private at 0.0.0. |
+| `npm/build-platform-packages.mjs` | Builds `@starside-io/nightside-cli-<os>-<cpu>` from each binary, and the publishable copy of `@starside-io/nightside-cli` with those packages as exact optional dependencies. In the repository `packages/cli` stays private at 0.0.0. |
 | `../.github/workflows/release.yml` | On a `v*.*.*` tag: builds the six targets, writes `SHA256SUMS`, adds GitHub build attestations, checks the files, then publishes the GitHub release, npm, crates.io and the Homebrew formula. |
 | `../.github/workflows/reproduce.yml` | Optional, run by hand with a tag after a release. Rebuilds every target on fresh runners and compares each binary with the release's `SHA256SUMS`. It gates nothing. |
 
@@ -36,7 +36,7 @@ plan -> build (six targets) -> checksums -> gate -> github-release -> homebrew
 - `gate` checks that `release-files` holds exactly one archive per target plus `SHA256SUMS`, rebuilds `SHA256SUMS` from the archives and requires it to match, and runs `gh attestation verify` on every file. Nothing publishes unless it passes.
 - The publishing jobs run in the `release` environment and use only `release-files` from the same run:
   - `github-release` publishes the release with its files (as a prerelease for a prerelease tag).
-  - `npm` publishes the six platform packages, then `@nightside/cli`, with provenance.
+  - `npm` publishes the six platform packages, then `@starside-io/nightside-cli`, with provenance.
   - `crates` publishes `nightside-core`, `nightside-protocol`, `nightside-carriers`, `nightside-drop` and `nightside-cli` in that order, skipping any with `publish = false`.
   - `homebrew` commits the formula to `starside-io/homebrew-tap` once the GitHub release is published, since the formula points at its files.
 
@@ -75,7 +75,7 @@ Still to do, once, by an owner:
 
 1. **Let tags deploy to `release`.** The workflow runs on the tag, not on `main`, so a `release` environment limited to `main` rejects every publishing job. In the environment's deployment branches and tags, add the tag rule `v*.*.*` (and drop `main` if nothing else uses the environment). Add a required reviewer there if a second person should approve each release.
 
-2. **npm.** Create the `@nightside` organization. For each of the seven packages (`@nightside/cli` and `@nightside/cli-darwin-arm64`, `-darwin-x64`, `-linux-arm64`, `-linux-x64`, `-win32-arm64`, `-win32-x64`), add a trusted publisher: GitHub Actions, repository `starside-io/nightside`, workflow `release.yml`, environment `release`. npm has only allowed this on a package that already exists; if that is still the case, publish each package's first version by hand from a maintainer machine with 2FA (from the output of `npm/build-platform-packages.mjs`), then add the trusted publisher. Afterwards set each package to require 2FA and disallow tokens, so only the workflow can publish.
+2. **npm.** The packages publish under the owner's existing `@starside-io` scope. For each of the seven packages (`@starside-io/nightside-cli`, `@starside-io/nightside-cli-darwin-arm64`, `@starside-io/nightside-cli-darwin-x64`, `@starside-io/nightside-cli-linux-arm64`, `@starside-io/nightside-cli-linux-x64`, `@starside-io/nightside-cli-win32-arm64`, `@starside-io/nightside-cli-win32-x64`), add a trusted publisher: GitHub Actions, repository `starside-io/nightside`, workflow `release.yml`, environment `release`. npm has only allowed this on a package that already exists; if that is still the case, publish each package's first version by hand from a maintainer machine with 2FA (from the output of `npm/build-platform-packages.mjs`), then add the trusted publisher. Afterwards set each package to require 2FA and disallow tokens, so only the workflow can publish.
 
 3. **crates.io.** For each of `nightside-core`, `nightside-protocol`, `nightside-carriers`, `nightside-drop` and `nightside-cli`, add a trusted publisher: repository `starside-io/nightside`, workflow `release.yml`, environment `release`. crates.io needs the crate to exist first, so the first version of each is published by hand with a short-lived token, in that order, and the token is revoked after.
 

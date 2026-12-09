@@ -6,7 +6,7 @@
 //   node scripts/build-wasm.mjs [--out DIR] [BUILD...]
 //
 // BUILD is a feature of nightside-wasm (sender, owner, drop); the default is
-// sender and owner into packages/js/dist/wasm. @nightside/drop runs it with
+// sender and owner into packages/js/dist/wasm. @starside-io/nightside-drop runs it with
 // `--out dist/wasm drop`. Builds share one cargo output file, so two runs
 // must not overlap: the root `pnpm build` builds one package at a time.
 //

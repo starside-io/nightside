@@ -23,7 +23,7 @@ const instantiate = WebAssembly.instantiate;
 WebAssembly.instantiate = (...args) => { instantiated++; return instantiate(...args); };
 const descriptor = new Uint8Array(fs.readFileSync(process.argv[1]));
 const moduleBytes = new Uint8Array(fs.readFileSync(new URL("./dist/wasm/sender/nightside_wasm_bg.wasm", "file://" + process.cwd() + "/")));
-const js = await import("@nightside/js/seal");
+const js = await import("@starside-io/nightside/seal");
 `;
   const out = execFileSync(
     process.execPath,

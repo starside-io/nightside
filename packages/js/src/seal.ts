@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-// @nightside/js/seal: read a descriptor, seal to it and send it, through the
+// @starside-io/nightside/seal: read a descriptor, seal to it and send it, through the
 // sender WebAssembly build. The module is fetched and instantiated on the
 // first call, never at import. All checks and all cryptography run in
 // WebAssembly.

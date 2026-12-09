@@ -1,22 +1,22 @@
-# @nightside/cli
+# @starside-io/nightside-cli
 
 The `nightside` command line from npm, for machines that have Node but no Rust toolchain.
 
 ```
-npm install -g @nightside/cli
-npx @nightside/cli --help
+npm install -g @starside-io/nightside-cli
+npx @starside-io/nightside-cli --help
 ```
 
 This package is a small launcher. The binary itself comes in one package per platform, listed here as optional dependencies, and npm installs only the one that matches the machine:
 
-| Platform      | Package                       |
-| ------------- | ----------------------------- |
-| macOS arm64   | `@nightside/cli-darwin-arm64` |
-| macOS x64     | `@nightside/cli-darwin-x64`   |
-| Linux arm64   | `@nightside/cli-linux-arm64`  |
-| Linux x64     | `@nightside/cli-linux-x64`    |
-| Windows arm64 | `@nightside/cli-win32-arm64`  |
-| Windows x64   | `@nightside/cli-win32-x64`    |
+| Platform      | Package                                   |
+| ------------- | ----------------------------------------- |
+| macOS arm64   | `@starside-io/nightside-cli-darwin-arm64` |
+| macOS x64     | `@starside-io/nightside-cli-darwin-x64`   |
+| Linux arm64   | `@starside-io/nightside-cli-linux-arm64`  |
+| Linux x64     | `@starside-io/nightside-cli-linux-x64`    |
+| Windows arm64 | `@starside-io/nightside-cli-win32-arm64`  |
+| Windows x64   | `@starside-io/nightside-cli-win32-x64`    |
 
 The Linux binaries are static, so they run on glibc and musl systems alike. There is no install script: everything works with `--ignore-scripts`. The launcher passes the arguments, stdin, stdout, stderr, exit status and signals through unchanged, and has no dependencies of its own.
 

@@ -3,7 +3,7 @@
 // against the SHA-256 the script carries before anything instantiates it
 // (spec/carriers/http.md H16, "Form hash", decision 31). No DOM access.
 
-import { setSenderWasm } from "@nightside/js/seal";
+import { setSenderWasm } from "@starside-io/nightside/seal";
 
 /** The module the one-file script loads, and the SHA-256 of its bytes in hex. */
 export interface WasmPin {
@@ -86,7 +86,7 @@ export function wasmUrl(attribute: string | null, base: string, pin: WasmPin): U
 let sourceSet = false;
 
 /**
- * Makes @nightside/js load the sender module from `url`, checked against
+ * Makes @starside-io/nightside load the sender module from `url`, checked against
  * `sha256`. The first call wins: one page has one sender module.
  */
 export function pinSenderWasm(url: URL, sha256: string, fetchImpl?: typeof fetch): void {

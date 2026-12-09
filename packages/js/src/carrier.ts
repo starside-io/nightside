@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-// @nightside/js/carrier: the HTTP carrier alone (spec/carriers/http.md), as
-// @nightside/carrier-http re-exports it. getDescriptor and send load the
+// @starside-io/nightside/carrier: the HTTP carrier alone (spec/carriers/http.md), as
+// @starside-io/nightside-carrier-http re-exports it. getDescriptor and send load the
 // sender build; inbox, fetchMessage and ack load the owner build; each on
-// its first call. @nightside/js/seal and @nightside/js/open export the same
+// its first call. @starside-io/nightside/seal and @starside-io/nightside/open export the same
 // functions next to seal and open.
 
 export {

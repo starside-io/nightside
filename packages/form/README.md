@@ -1,19 +1,19 @@
-# @nightside/form
+# @starside-io/nightside-form
 
-`<nightside-form>`, a web component that seals a message in the sender's browser and posts it to a Nightside drop ([spec/carriers/http.md, H16](https://github.com/starside-io/nightside/blob/main/spec/carriers/http.md#browser-form-in-01-h16)). The drop only ever holds ciphertext. All checks and all cryptography run in the WebAssembly sender build of `@nightside/js`.
+`<nightside-form>`, a web component that seals a message in the sender's browser and posts it to a Nightside drop ([spec/carriers/http.md, H16](https://github.com/starside-io/nightside/blob/main/spec/carriers/http.md#browser-form-in-01-h16)). The drop only ever holds ciphertext. All checks and all cryptography run in the WebAssembly sender build of `@starside-io/nightside`.
 
 ## Install
 
 ```
-npm install @nightside/form
+npm install @starside-io/nightside-form
 ```
 
 The package ships two things:
 
-| File                                                    | For                                                                                                                       |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `dist/nightside-form.js` and `dist/nightside-form.wasm` | A website that serves the form itself: one script file, which registers the element when it runs, and the module it loads |
-| `dist/index.js` (`import ... from "@nightside/form"`)   | A site with its own bundler: `define()`, `NightsideForm`, `defaultStrings`. Importing it registers nothing                |
+| File                                                              | For                                                                                                                       |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `dist/nightside-form.js` and `dist/nightside-form.wasm`           | A website that serves the form itself: one script file, which registers the element when it runs, and the module it loads |
+| `dist/index.js` (`import ... from "@starside-io/nightside-form"`) | A site with its own bundler: `define()`, `NightsideForm`, `defaultStrings`. Importing it registers nothing                |
 
 ## On a website
 
@@ -97,12 +97,12 @@ The label of the contact details field is `fromLabel` (default "Your contact det
 ## With a bundler
 
 ```js
-import { define } from "@nightside/form";
+import { define } from "@starside-io/nightside-form";
 
 define();
 ```
 
-`define()` registers `<nightside-form>` once. Here `@nightside/js` loads its own sender module the way your bundler serves it, with no hash check of its own and no `wasm` attribute: your bundle is what you pin.
+`define()` registers `<nightside-form>` once. Here `@starside-io/nightside` loads its own sender module the way your bundler serves it, with no hash check of its own and no `wasm` attribute: your bundle is what you pin.
 
 ## Fallback content
 
@@ -127,7 +127,7 @@ The script carries the SHA-256 of `nightside-form.wasm`, so the one hash covers 
 
 ## Building
 
-`pnpm build` runs `tsc`, then `scripts/build-script.mjs`, which bundles `dist/index.js` and the `@nightside/js` code it uses into `dist/nightside-form.js` with esbuild, copies the sender module to `dist/nightside-form.wasm`, writes `dist/nightside-form.json` and prints the hashes. `node scripts/build-script.mjs --out DIR` writes the three files to another folder; the tests build twice and compare the bytes.
+`pnpm build` runs `tsc`, then `scripts/build-script.mjs`, which bundles `dist/index.js` and the `@starside-io/nightside` code it uses into `dist/nightside-form.js` with esbuild, copies the sender module to `dist/nightside-form.wasm`, writes `dist/nightside-form.json` and prints the hashes. `node scripts/build-script.mjs --out DIR` writes the three files to another folder; the tests build twice and compare the bytes.
 
 ## License
 

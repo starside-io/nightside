@@ -609,7 +609,7 @@ The drop's front end (a reverse proxy, a platform) MUST let an `Authorization` f
 
 ## Browser form in 0.1 (H16)
 
-`@nightside/form` defines `<nightside-form>`, a web component that seals in the browser and posts one compact envelope as H6 describes. In 0.1:
+`@starside-io/nightside-form` defines `<nightside-form>`, a web component that seals in the browser and posts one compact envelope as H6 describes. In 0.1:
 
 **Who serves it.** The website that embeds the form serves the form script file itself, from the npm package (decision 34). A drop does not serve the form bundle in 0.1.
 

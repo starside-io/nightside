@@ -1,5 +1,5 @@
 {
-  "name": "@nightside/mcp",
+  "name": "@starside-io/nightside-mcp",
   "version": "0.0.0",
   "private": true,
   "description": "Nightside tools for Emissary and agents.",

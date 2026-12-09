@@ -1,9 +1,9 @@
-# @nightside/drop
+# @starside-io/nightside-drop
 
 A Nightside drop (the server side of [spec/carriers/http.md](https://github.com/starside-io/nightside/blob/main/spec/carriers/http.md)) as one web-standard request handler over a store you choose. Every rule of the HTTP API runs in WebAssembly built from `nightside-carriers` (the `drop` build of `crates/nightside-wasm`): this package reads the request, performs the store operations the handler asks for, and writes back exactly the status, headers and body the handler produced. No runtime dependencies.
 
 ```js
-import { createDrop, memoryStore } from "@nightside/drop";
+import { createDrop, memoryStore } from "@starside-io/nightside-drop";
 
 const drop = await createDrop({ descriptor, store: memoryStore() });
 export default { fetch: (request) => drop.fetch(request) };
@@ -12,14 +12,14 @@ export default { fetch: (request) => drop.fetch(request) };
 ## Install
 
 ```
-npm install @nightside/drop
+npm install @starside-io/nightside-drop
 ```
 
-| Import                       | Has                                                | Runs on                                                                                        |
-| ---------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `@nightside/drop`            | `createDrop`, `memoryStore`, the `Store` interface | any runtime with `Request`, `Response` and WebAssembly: Node 26, Deno, Bun, Cloudflare Workers |
-| `@nightside/drop/file-store` | `fileStore(dir)`                                   | Node                                                                                           |
-| `dist/serve.js`              | a drop on `node:http`                              | Node                                                                                           |
+| Import                                   | Has                                                | Runs on                                                                                        |
+| ---------------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `@starside-io/nightside-drop`            | `createDrop`, `memoryStore`, the `Store` interface | any runtime with `Request`, `Response` and WebAssembly: Node 26, Deno, Bun, Cloudflare Workers |
+| `@starside-io/nightside-drop/file-store` | `fileStore(dir)`                                   | Node                                                                                           |
+| `dist/serve.js`                          | a drop on `node:http`                              | Node                                                                                           |
 
 ## createDrop
 
@@ -111,7 +111,7 @@ Both platforms log requests on their own (H14, "What a drop cannot control"): a 
 
 ## Building
 
-`pnpm build` runs `../js/scripts/build-wasm.mjs --out dist/wasm drop` (cargo, wasm-bindgen, `wasm-opt -Oz`, the same tools as `@nightside/js`), then TypeScript. The root `pnpm build` builds one package at a time, because every WebAssembly build goes through the same cargo output file.
+`pnpm build` runs `../js/scripts/build-wasm.mjs --out dist/wasm drop` (cargo, wasm-bindgen, `wasm-opt -Oz`, the same tools as `@starside-io/nightside`), then TypeScript. The root `pnpm build` builds one package at a time, because every WebAssembly build goes through the same cargo output file.
 
 ## License
 

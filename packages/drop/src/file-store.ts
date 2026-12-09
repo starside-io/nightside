@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-// @nightside/drop/file-store: a store in one directory, for Node. One file
+// @starside-io/nightside-drop/file-store: a store in one directory, for Node. One file
 // per entry; see the README ("fileStore") for how it meets H13 and what it
 // cannot guarantee.
 //

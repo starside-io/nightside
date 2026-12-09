@@ -1,5 +1,5 @@
 {
-  "name": "@nightside/carrier-relay",
+  "name": "@starside-io/nightside-carrier-relay",
   "version": "0.0.0",
   "private": true,
   "description": "Relay carrier for Nightside.",

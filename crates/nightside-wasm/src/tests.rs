@@ -433,7 +433,7 @@ mod owner {
 
     const FIXTURE: &str = "../../packages/js/test/fixtures/signed-recipients.json";
 
-    /// The fixture `@nightside/js` tests read: the text of
+    /// The fixture `@starside-io/nightside` tests read: the text of
     /// `packages/js/test/fixtures/signed-recipients.json`.
     fn fixture_text() -> String {
         let mut text = String::from(

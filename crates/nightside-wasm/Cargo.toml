@@ -1,6 +1,6 @@
 [package]
 name = "nightside-wasm"
-description = "Sender, owner and drop WebAssembly builds of Nightside, used by @nightside/js and @nightside/drop."
+description = "Sender, owner and drop WebAssembly builds of Nightside, used by @starside-io/nightside and @starside-io/nightside-drop."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

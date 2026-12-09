@@ -2,9 +2,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-test("@nightside/carrier-http is @nightside/js/carrier", async () => {
-  const carrier = await import("@nightside/carrier-http");
-  const js = await import("@nightside/js/carrier");
+test("@starside-io/nightside-carrier-http is @starside-io/nightside/carrier", async () => {
+  const carrier = await import("@starside-io/nightside-carrier-http");
+  const js = await import("@starside-io/nightside/carrier");
   assert.deepEqual(Object.keys(carrier).sort(), [
     "CarrierError",
     "NightsideError",

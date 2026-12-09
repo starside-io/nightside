@@ -10,12 +10,42 @@ import { findBinary, findPlatform, PLATFORMS } from "../dist/index.js";
 const ROOT = join(import.meta.dirname, "../../..");
 
 const TABLE = [
-  ["darwin", "arm64", "@nightside/cli-darwin-arm64", "aarch64-apple-darwin", "nightside"],
-  ["darwin", "x64", "@nightside/cli-darwin-x64", "x86_64-apple-darwin", "nightside"],
-  ["linux", "arm64", "@nightside/cli-linux-arm64", "aarch64-unknown-linux-musl", "nightside"],
-  ["linux", "x64", "@nightside/cli-linux-x64", "x86_64-unknown-linux-musl", "nightside"],
-  ["win32", "arm64", "@nightside/cli-win32-arm64", "aarch64-pc-windows-msvc", "nightside.exe"],
-  ["win32", "x64", "@nightside/cli-win32-x64", "x86_64-pc-windows-msvc", "nightside.exe"],
+  [
+    "darwin",
+    "arm64",
+    "@starside-io/nightside-cli-darwin-arm64",
+    "aarch64-apple-darwin",
+    "nightside",
+  ],
+  ["darwin", "x64", "@starside-io/nightside-cli-darwin-x64", "x86_64-apple-darwin", "nightside"],
+  [
+    "linux",
+    "arm64",
+    "@starside-io/nightside-cli-linux-arm64",
+    "aarch64-unknown-linux-musl",
+    "nightside",
+  ],
+  [
+    "linux",
+    "x64",
+    "@starside-io/nightside-cli-linux-x64",
+    "x86_64-unknown-linux-musl",
+    "nightside",
+  ],
+  [
+    "win32",
+    "arm64",
+    "@starside-io/nightside-cli-win32-arm64",
+    "aarch64-pc-windows-msvc",
+    "nightside.exe",
+  ],
+  [
+    "win32",
+    "x64",
+    "@starside-io/nightside-cli-win32-x64",
+    "x86_64-pc-windows-msvc",
+    "nightside.exe",
+  ],
 ];
 
 test("each supported platform maps to its package, target and binary", () => {
@@ -37,19 +67,22 @@ test("the binary is bin/<name> inside the resolved platform package", () => {
   const seen = [];
   const resolve = (specifier) => {
     seen.push(specifier);
-    return join("/app/node_modules/@nightside/cli-linux-x64", "package.json");
+    return join("/app/node_modules/@starside-io/nightside-cli-linux-x64", "package.json");
   };
   const found = findBinary("linux", "x64", resolve);
-  assert.deepEqual(seen, ["@nightside/cli-linux-x64/package.json"]);
+  assert.deepEqual(seen, ["@starside-io/nightside-cli-linux-x64/package.json"]);
   assert.equal(found.ok, true);
-  assert.equal(found.path, join("/app/node_modules/@nightside/cli-linux-x64", "bin", "nightside"));
+  assert.equal(
+    found.path,
+    join("/app/node_modules/@starside-io/nightside-cli-linux-x64", "bin", "nightside"),
+  );
 
   const windows = findBinary("win32", "arm64", () =>
-    join("C:/app/node_modules/@nightside/cli-win32-arm64", "package.json"),
+    join("C:/app/node_modules/@starside-io/nightside-cli-win32-arm64", "package.json"),
   );
   assert.equal(
     windows.path,
-    join("C:/app/node_modules/@nightside/cli-win32-arm64", "bin", "nightside.exe"),
+    join("C:/app/node_modules/@starside-io/nightside-cli-win32-arm64", "bin", "nightside.exe"),
   );
 });
 
@@ -81,6 +114,6 @@ test("a supported platform whose package is missing names that package", () => {
   });
   assert.equal(found.ok, false);
   assert.doesNotMatch(found.message, /\n/);
-  assert.match(found.message, /@nightside\/cli-darwin-x64/);
+  assert.match(found.message, /@starside-io\/nightside-cli-darwin-x64/);
   assert.match(found.message, /--omit=optional/);
 });

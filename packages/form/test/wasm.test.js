@@ -12,7 +12,10 @@ import { fetchVerified, IntegrityError, pinSenderWasm, sha256Hex, wasmUrl } from
 
 const moduleBytes = new Uint8Array(
   readFileSync(
-    new URL("wasm/sender/nightside_wasm_bg.wasm", import.meta.resolve("@nightside/js/seal")),
+    new URL(
+      "wasm/sender/nightside_wasm_bg.wasm",
+      import.meta.resolve("@starside-io/nightside/seal"),
+    ),
   ),
 );
 const moduleHash = createHash("sha256").update(moduleBytes).digest("hex");

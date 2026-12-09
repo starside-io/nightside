@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-// Finds the platform package npm installed next to @nightside/cli and runs
+// Finds the platform package npm installed next to @starside-io/nightside-cli and runs
 // its binary with the same arguments, stdio and exit status. Nothing runs at
 // install time: this works with --ignore-scripts.
 

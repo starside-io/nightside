@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // The real path: the form's flow with the real getDescriptor, seal and send,
 // the sender module loaded through the pinned hash check, against
-// @nightside/drop in process over memoryStore. The owner then lists,
+// @starside-io/nightside-drop in process over memoryStore. The owner then lists,
 // fetches and opens the stored envelope. The client's fetch hands each
 // request to drop.fetch with no socket (as packages/drop/test/cycle.test.js
 // does): the descriptors list https://drop.example.com/v1.
@@ -10,9 +10,9 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { createDrop, memoryStore } from "@nightside/drop";
-import { fetchMessage, inbox, open } from "@nightside/js/open";
-import { getDescriptor, NightsideError, seal } from "@nightside/js/seal";
+import { fetchMessage, inbox, open } from "@starside-io/nightside/open";
+import { getDescriptor, NightsideError, seal } from "@starside-io/nightside/seal";
+import { createDrop, memoryStore } from "@starside-io/nightside-drop";
 import { classify, readConfig, Sender } from "../dist/logic.js";
 import { pinSenderWasm } from "../dist/wasm.js";
 
@@ -37,7 +37,10 @@ const recipientKeys = JSON.parse(
 const WASM_URL = new URL("https://www.example.org/nightside-form.wasm");
 const moduleBytes = new Uint8Array(
   readFileSync(
-    new URL("wasm/sender/nightside_wasm_bg.wasm", import.meta.resolve("@nightside/js/seal")),
+    new URL(
+      "wasm/sender/nightside_wasm_bg.wasm",
+      import.meta.resolve("@starside-io/nightside/seal"),
+    ),
   ),
 );
 let wasmFetches = 0;

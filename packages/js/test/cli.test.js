@@ -13,8 +13,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { open } from "@nightside/js/open";
-import { readDescriptor, seal } from "@nightside/js/seal";
+import { open } from "@starside-io/nightside/open";
+import { readDescriptor, seal } from "@starside-io/nightside/seal";
 import { cli, cliPresent, read, readJson, signedKeys, vectors } from "./helpers.js";
 
 const skip = cliPresent

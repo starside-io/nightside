@@ -45,7 +45,10 @@ test("the json holds the SHA-256 of the script and of the module", () => {
   const script = readFileSync(new URL("nightside-form.js", dist));
   const wasm = readFileSync(new URL("nightside-form.wasm", dist));
   const sender = readFileSync(
-    new URL("wasm/sender/nightside_wasm_bg.wasm", import.meta.resolve("@nightside/js/seal")),
+    new URL(
+      "wasm/sender/nightside_wasm_bg.wasm",
+      import.meta.resolve("@starside-io/nightside/seal"),
+    ),
   );
   const info = JSON.parse(readFileSync(new URL("nightside-form.json", dist), "utf8"));
   const digest = createHash("sha256").update(script).digest();

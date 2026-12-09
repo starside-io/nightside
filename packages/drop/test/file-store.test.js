@@ -7,9 +7,9 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { createDrop } from "@nightside/drop";
-import { fileStore } from "@nightside/drop/file-store";
-import { ack, fetchMessage, inbox, open, readDescriptor, seal, send } from "@nightside/js";
+import { ack, fetchMessage, inbox, open, readDescriptor, seal, send } from "@starside-io/nightside";
+import { createDrop } from "@starside-io/nightside-drop";
+import { fileStore } from "@starside-io/nightside-drop/file-store";
 import { minimalKeys, ORIGIN, ownerKey, read, routeTo, toHex } from "./helpers.js";
 
 const dirs = [];

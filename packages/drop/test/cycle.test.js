@@ -10,8 +10,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { createDrop, memoryStore } from "@nightside/drop";
-import { fileStore } from "@nightside/drop/file-store";
 import {
   ack,
   CarrierError,
@@ -22,7 +20,9 @@ import {
   readDescriptor,
   seal,
   send,
-} from "@nightside/js";
+} from "@starside-io/nightside";
+import { createDrop, memoryStore } from "@starside-io/nightside-drop";
+import { fileStore } from "@starside-io/nightside-drop/file-store";
 import {
   ADDR,
   checkFixedHeaders,

@@ -1,28 +1,28 @@
-# @nightside/js
+# @starside-io/nightside
 
 Seal to a Nightside drop and send it there, and list, fetch, open and acknowledge what was sent, from a browser or Node. All cryptography, all wire encoding and every rule of the HTTP carrier run in WebAssembly built from `nightside-core` and `nightside-carriers`; this package is a thin wrapper with no runtime dependencies.
 
 ## Install
 
 ```
-npm install @nightside/js
+npm install @starside-io/nightside
 ```
 
 ## Entry points
 
-| Import                  | Does                                                    | Loads                                     |
-| ----------------------- | ------------------------------------------------------- | ----------------------------------------- |
-| `@nightside/js/seal`    | `readDescriptor`, `seal`, `getDescriptor`, `send`       | the sender build (no opening, no signing) |
-| `@nightside/js/open`    | `open`, `inbox`, `fetchMessage`, `ack`                  | the owner build (also opens and signs)    |
-| `@nightside/js/carrier` | `getDescriptor`, `send`, `inbox`, `fetchMessage`, `ack` | each build through its own functions      |
-| `@nightside/js`         | re-exports all of them                                  | each build on its first use               |
+| Import                           | Does                                                    | Loads                                     |
+| -------------------------------- | ------------------------------------------------------- | ----------------------------------------- |
+| `@starside-io/nightside/seal`    | `readDescriptor`, `seal`, `getDescriptor`, `send`       | the sender build (no opening, no signing) |
+| `@starside-io/nightside/open`    | `open`, `inbox`, `fetchMessage`, `ack`                  | the owner build (also opens and signs)    |
+| `@starside-io/nightside/carrier` | `getDescriptor`, `send`, `inbox`, `fetchMessage`, `ack` | each build through its own functions      |
+| `@starside-io/nightside`         | re-exports all of them                                  | each build on its first use               |
 
-Each WebAssembly build is fetched and instantiated on the first call, never at import. `@nightside/js/seal` never references the owner build. `@nightside/carrier-http` re-exports `@nightside/js/carrier`: the HTTP carrier builds and reads every request in the WebAssembly modules this package loads, and `send` belongs next to `seal` here, so the code lives in this package and `@nightside/carrier-http` depends on it rather than the other way round.
+Each WebAssembly build is fetched and instantiated on the first call, never at import. `@starside-io/nightside/seal` never references the owner build. `@starside-io/nightside-carrier-http` re-exports `@starside-io/nightside/carrier`: the HTTP carrier builds and reads every request in the WebAssembly modules this package loads, and `send` belongs next to `seal` here, so the code lives in this package and `@starside-io/nightside-carrier-http` depends on it rather than the other way round.
 
 ## Seal
 
 ```js
-import { readDescriptor, seal } from "@nightside/js/seal";
+import { readDescriptor, seal } from "@starside-io/nightside/seal";
 
 const drop = await readDescriptor(descriptorBytes); // verifies both owner signatures
 const { envelope, id } = await seal(drop, {
@@ -63,7 +63,7 @@ The compact cap of an address (spec/schema.md, "Compact cap") is the smaller of 
 ## Send
 
 ```js
-import { getDescriptor, seal, send } from "@nightside/js/seal";
+import { getDescriptor, seal, send } from "@starside-io/nightside/seal";
 
 const drop = await getDescriptor("https://drop.example.com/v1", { fingerprint });
 const sealed = await seal(drop, { message: "Meet at the north gate at nine." });
@@ -77,7 +77,7 @@ const { id, idText } = await send(drop, sealed);
 ## Inbox
 
 ```js
-import { ack, fetchMessage, inbox, open } from "@nightside/js/open";
+import { ack, fetchMessage, inbox, open } from "@starside-io/nightside/open";
 
 const owner = { ed25519Seed, mlDsa87Seed }; // the owner key's two 32-byte seeds
 const { entries, next, more } = await inbox(drop, owner, { all: true });
@@ -97,7 +97,7 @@ Each owner call signs one request in WebAssembly with both owner keys, this devi
 ## Open
 
 ```js
-import { open } from "@nightside/js/open";
+import { open } from "@starside-io/nightside/open";
 
 const { id, type, from, body, parts } = await open(envelope, [{ kid, suite: "xwing", privateKey }]);
 ```
@@ -109,7 +109,7 @@ Every part is opened and verified before anything is returned. Any failure rejec
 A check that fails inside WebAssembly rejects with a `NightsideError` (exported by every entry point). Its `code` is stable and is what to branch on; its `message` is for people and may change.
 
 ```js
-import { NightsideError, send } from "@nightside/js/seal";
+import { NightsideError, send } from "@starside-io/nightside/seal";
 
 try {
   await send(drop, sealed);
@@ -144,7 +144,7 @@ A status from the drop that is not the call's success is a `CarrierError` instea
 ## Loading the sender module yourself
 
 ```js
-import { setSenderWasm } from "@nightside/js/seal";
+import { setSenderWasm } from "@starside-io/nightside/seal";
 
 setSenderWasm(async () => {
   const response = await fetch("/assets/nightside-sender.wasm");
@@ -152,7 +152,7 @@ setSenderWasm(async () => {
 });
 ```
 
-`setSenderWasm(load)` replaces where the sender build's module bytes come from (by default the file next to this package). `load` runs on the first call that needs the module, and again on the next call if it rejects; whatever it resolves to (a `Response` or the bytes) is instantiated as is, and a rejection instantiates nothing. This is where a caller checks the bytes before they run: `@nightside/form` resolves only bytes whose SHA-256 matches the hash built into its script. It throws once the module has started loading, so call it before the first `readDescriptor`, `seal`, `getDescriptor` or `send`.
+`setSenderWasm(load)` replaces where the sender build's module bytes come from (by default the file next to this package). `load` runs on the first call that needs the module, and again on the next call if it rejects; whatever it resolves to (a `Response` or the bytes) is instantiated as is, and a rejection instantiates nothing. This is where a caller checks the bytes before they run: `@starside-io/nightside-form` resolves only bytes whose SHA-256 matches the hash built into its script. It throws once the module has started loading, so call it before the first `readDescriptor`, `seal`, `getDescriptor` or `send`.
 
 ## Limits of this version
 

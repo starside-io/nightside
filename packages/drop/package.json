@@ -1,5 +1,5 @@
 {
-  "name": "@nightside/drop",
+  "name": "@starside-io/nightside-drop",
   "version": "0.0.0",
   "description": "A Nightside drop: a web-standard request handler and store adapters.",
   "license": "Apache-2.0 OR MIT",
@@ -44,6 +44,6 @@
     "test": "node --test test/*.test.js"
   },
   "devDependencies": {
-    "@nightside/js": "workspace:*"
+    "@starside-io/nightside": "workspace:*"
   }
 }
