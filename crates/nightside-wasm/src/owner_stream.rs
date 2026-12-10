@@ -27,7 +27,7 @@ use crate::owner::read_keys;
 /// The `open_head` export. Returns `u32 handle, envelope id (32 bytes), id
 /// text (52 bytes), text type, opt text from, u32 body (0 for none), u32
 /// n, n x (text kind, opt text name, opt text media, u64 size, u64
-/// chunks)`.
+/// chunks)`, then the reply target (`crate::owner::write_target`).
 pub fn open_head(head: &[u8], keys: &[u8]) -> Result<Vec<u8>, Error> {
     let keys = read_keys(keys)?;
     let recipient_keys: Vec<RecipientKey<'_>> = keys
@@ -60,6 +60,7 @@ pub fn open_head(head: &[u8], keys: &[u8]) -> Result<Vec<u8>, Error> {
         w.u64(entry.size);
         w.u64(chunk_count(padded));
     }
+    crate::owner::write_target(opened.header(), manifest, &mut w)?;
     let rest = w.finish();
     let handle = handles::insert(Entry::Head(Box::new(opened)))?;
     let mut out = Vec::with_capacity(rest.len() + 4);

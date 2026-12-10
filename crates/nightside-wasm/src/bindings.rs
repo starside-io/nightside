@@ -12,11 +12,11 @@ use alloc::boxed::Box;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
-#[cfg(feature = "sender")]
+#[cfg(any(feature = "sender", feature = "words"))]
 use nightside_core::Entropy;
 use wasm_bindgen::JsValue;
 use wasm_bindgen::prelude::wasm_bindgen;
-#[cfg(feature = "sender")]
+#[cfg(any(feature = "sender", feature = "words", feature = "reply-open"))]
 use zeroize::Zeroize;
 
 use crate::error::Error;
@@ -32,23 +32,59 @@ extern "C" {
 
     #[wasm_bindgen(method, setter = code, js_class = "Error")]
     fn set_code(this: &JsErrorObject, code: &str);
+
+    #[cfg(any(
+        feature = "sender",
+        feature = "words",
+        feature = "reply-open",
+        feature = "discovery"
+    ))]
+    #[wasm_bindgen(method, setter = reason, js_class = "Error")]
+    fn set_reason(this: &JsErrorObject, reason: &str);
 }
 
 /// A JavaScript `Error` with the error's text as its message and its code
-/// as its `code` property.
+/// as its `code` property. In the sender, owner, receipt and discovery
+/// builds it also has a `reason`, the name of the core or discovery error
+/// behind it, when there is one.
 fn thrown(e: &Error) -> JsValue {
     let error = JsErrorObject::new(&e.to_string());
     error.set_code(e.code().name());
+    #[cfg(any(
+        feature = "sender",
+        feature = "words",
+        feature = "reply-open",
+        feature = "discovery"
+    ))]
+    if let Some(reason) = e.reason() {
+        error.set_reason(&reason);
+    }
     error.into()
 }
 
+/// A result that holds plaintext, moved into the box without a copy; the
+/// allocator wipes it when the glue frees it.
+#[cfg(any(feature = "owner", feature = "words", feature = "reply-open"))]
+fn secret_box(result: Result<zeroize::Zeroizing<Vec<u8>>, Error>) -> Result<Box<[u8]>, JsValue> {
+    match result {
+        Ok(mut out) => Ok(core::mem::take(&mut *out).into_boxed_slice()),
+        Err(e) => Err(thrown(&e)),
+    }
+}
+
+#[cfg(any(
+    feature = "sender",
+    feature = "drop",
+    feature = "reply-open",
+    feature = "discovery"
+))]
 fn boxed(result: Result<Vec<u8>, Error>) -> Result<Box<[u8]>, JsValue> {
     result.map(Vec::into_boxed_slice).map_err(|e| thrown(&e))
 }
 
 /// Takes exactly 32 bytes of caller entropy and wipes the argument, which
 /// the glue copies back over the caller's buffer.
-#[cfg(feature = "sender")]
+#[cfg(any(feature = "sender", feature = "words"))]
 fn take_entropy(entropy: &mut [u8]) -> Result<Entropy, Error> {
     let mut seed = [0u8; 32];
     let sized = entropy.len() == seed.len();
@@ -178,28 +214,24 @@ pub fn read_ack(status: u16, body: &[u8]) -> Result<Box<[u8]>, JsValue> {
 pub fn open(envelope: &[u8], keys: &mut [u8]) -> Result<Box<[u8]>, JsValue> {
     let result = crate::owner::open(envelope, keys);
     keys.zeroize();
-    match result {
-        // The plaintext moves into the box without a copy; the allocator
-        // wipes it when the glue frees it.
-        Ok(mut out) => Ok(core::mem::take(&mut *out).into_boxed_slice()),
-        Err(e) => Err(thrown(&e)),
-    }
+    secret_box(result)
 }
 
 /// Starts a streaming seal (layout in the crate documentation) with 32
-/// bytes of entropy, which it wipes. Returns the handle, the envelope id,
-/// the header and the compact envelope length.
+/// bytes of entropy. Wipes `request` (which may hold a receipt phrase)
+/// and `entropy`. Returns the handle, the envelope id, the header and the
+/// compact envelope length.
 #[cfg(feature = "sender")]
 #[wasm_bindgen]
 pub fn stream_seal(
     descriptor: &[u8],
-    request: &[u8],
+    request: &mut [u8],
     entropy: &mut [u8],
 ) -> Result<Box<[u8]>, JsValue> {
-    boxed(
-        take_entropy(entropy)
-            .and_then(|fresh| crate::stream::stream_seal(descriptor, request, fresh)),
-    )
+    let result = take_entropy(entropy)
+        .and_then(|fresh| crate::stream::stream_seal(descriptor, request, fresh));
+    request.zeroize();
+    boxed(result)
 }
 
 /// The next chunk a streaming seal takes.
@@ -375,6 +407,7 @@ pub fn read_nightside_file(bytes: &[u8], compact_cap: f64) -> Result<Box<[u8]>, 
 }
 
 /// The armor cap of a compact cap (A4).
+#[cfg(any(feature = "sender", feature = "drop"))]
 #[wasm_bindgen]
 pub fn armor_cap(compact_cap: f64) -> Result<f64, JsValue> {
     crate::armor::armor_cap(compact_cap).map_err(|e| thrown(&e))
@@ -475,4 +508,189 @@ impl DropHandler {
     pub fn pending(&self) -> u32 {
         u32::try_from(self.inner.pending()).unwrap_or(u32::MAX)
     }
+}
+
+// Receipts in the sender build (spec/sealing.md S17, S18; H32). Each call
+// that takes the phrase wipes it before returning.
+
+/// The token, its text, the receipt id and its text of a phrase in
+/// canonical bytes. Wipes `phrase`.
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn receipt_derive(phrase: &mut [u8]) -> Result<Box<[u8]>, JsValue> {
+    let result = crate::receipt::derive(phrase);
+    phrase.zeroize();
+    boxed(result)
+}
+
+/// The reply public key of a phrase for a suite (S18). Wipes `phrase`.
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn reply_public_key(phrase: &mut [u8], suite: &str) -> Result<Box<[u8]>, JsValue> {
+    let result = crate::receipt::reply_public_key(phrase, suite);
+    phrase.zeroize();
+    boxed(result)
+}
+
+/// The profile and suite a seal would use, and whether the profile takes
+/// replies.
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn receipt_choice(descriptor: &[u8], request: &[u8]) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::receipt::choice(descriptor, request))
+}
+
+/// Builds `GET {addr}/receipts/{token}` for a phrase. Wipes `phrase`.
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn receipt_request(
+    descriptor: &[u8],
+    phrase: &mut [u8],
+    address: Option<alloc::string::String>,
+) -> Result<Box<[u8]>, JsValue> {
+    let result = crate::receipt::receipt_request(descriptor, phrase, address.as_deref());
+    phrase.zeroize();
+    boxed(result)
+}
+
+/// Reads the answer to a receipt request.
+#[cfg(feature = "sender")]
+#[wasm_bindgen]
+pub fn read_receipt(status: u16, body: &[u8]) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::receipt::read_receipt(status, body))
+}
+
+// The receipt build: the wordlist, and the sender's side of a reply.
+
+/// Draws a phrase for a suite from 32 bytes of entropy, which it wipes.
+/// Returns its canonical bytes.
+#[cfg(feature = "words")]
+#[wasm_bindgen]
+pub fn draw_phrase(suite: &str, entropy: &mut [u8]) -> Result<Box<[u8]>, JsValue> {
+    let result = take_entropy(entropy).and_then(|fresh| crate::words::draw(suite, fresh));
+    secret_box(result.map(zeroize::Zeroizing::new))
+}
+
+/// The canonical bytes of a phrase a person typed, given as UTF-8. Wipes
+/// `text`.
+#[cfg(feature = "words")]
+#[wasm_bindgen]
+pub fn parse_phrase(text: &mut [u8]) -> Result<Box<[u8]>, JsValue> {
+    let result = crate::words::parse(text);
+    text.zeroize();
+    secret_box(result.map(zeroize::Zeroizing::new))
+}
+
+/// Verifies a reply object against a verified descriptor's owner keys and
+/// a receipt id; returns SHA-256 of its envelope, then the envelope.
+#[cfg(feature = "reply-open")]
+#[wasm_bindgen]
+pub fn verify_reply(descriptor: &[u8], id: &[u8], reply: &[u8]) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::reply::verify_reply(descriptor, id, reply))
+}
+
+/// [`verify_reply`] with the two owner public keys as bytes.
+#[cfg(feature = "reply-open")]
+#[wasm_bindgen]
+pub fn verify_reply_with(
+    ed25519: &[u8],
+    ml_dsa_87: &[u8],
+    id: &[u8],
+    reply: &[u8],
+) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::reply::verify_reply_with(
+        ed25519, ml_dsa_87, id, reply,
+    ))
+}
+
+/// Opens a verified reply envelope with the phrase's reply key. Wipes
+/// `phrase`.
+#[cfg(feature = "reply-open")]
+#[wasm_bindgen]
+pub fn open_reply(phrase: &mut [u8], envelope: &[u8]) -> Result<Box<[u8]>, JsValue> {
+    let result = crate::reply::open_reply(phrase, envelope);
+    phrase.zeroize();
+    secret_box(result)
+}
+
+// The owner's side of a reply (owner build).
+
+/// Seals a reply to a reply target with 32 bytes of entropy. Wipes
+/// `request` and `entropy`.
+#[cfg(feature = "owner")]
+#[wasm_bindgen]
+pub fn seal_reply(request: &mut [u8], entropy: &mut [u8]) -> Result<Box<[u8]>, JsValue> {
+    let result =
+        take_entropy(entropy).and_then(|fresh| crate::owner_reply::seal_reply(request, fresh));
+    request.zeroize();
+    boxed(result)
+}
+
+/// Signs a reply envelope for a receipt id with the owner seeds. Wipes
+/// `seeds` and `entropy`.
+#[cfg(feature = "owner")]
+#[wasm_bindgen]
+pub fn sign_reply(
+    descriptor: &[u8],
+    id: &[u8],
+    envelope: &[u8],
+    seeds: &mut [u8],
+    entropy: &mut [u8],
+) -> Result<Box<[u8]>, JsValue> {
+    let result = take_entropy(entropy)
+        .and_then(|fresh| crate::owner_reply::sign_reply(descriptor, id, envelope, seeds, fresh));
+    seeds.zeroize();
+    boxed(result)
+}
+
+/// Reads the answer to `POST {addr}/replies/{receipt-id}`.
+#[cfg(feature = "owner")]
+#[wasm_bindgen]
+pub fn read_reply_post(status: u16, body: &[u8]) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::owner_reply::read_reply_post(status, body))
+}
+
+// The discovery build (spec/discovery.md).
+
+/// Classifies and parses an address (D1 to D4).
+#[cfg(feature = "discovery")]
+#[wasm_bindgen]
+pub fn parse_address(text: &str) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::discovery::address(text))
+}
+
+/// The DNS over HTTPS query for the TXT records at a name (D5).
+#[cfg(feature = "discovery")]
+#[wasm_bindgen]
+pub fn dns_query(name: &str) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::discovery::query(name))
+}
+
+/// The TXT records of a DNS over HTTPS response for a name.
+#[cfg(feature = "discovery")]
+#[wasm_bindgen]
+pub fn dns_answer(response: &[u8], name: &str) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::discovery::answer(response, name))
+}
+
+/// Selects and parses the one `v=ns1` record (D3).
+#[cfg(feature = "discovery")]
+#[wasm_bindgen]
+pub fn select_record(records: &[u8]) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::discovery::record(records))
+}
+
+/// Reads a DNS over HTTPS answer for a name address up to the descriptor
+/// URL (D3, D6).
+#[cfg(feature = "discovery")]
+#[wasm_bindgen]
+pub fn lookup(response: &[u8], name: &str, route: u32) -> Result<Box<[u8]>, JsValue> {
+    boxed(crate::discovery::lookup(response, name, route))
+}
+
+/// A fingerprint check of D2 or D3; throws `fingerprint-mismatch`.
+#[cfg(feature = "discovery")]
+#[wasm_bindgen]
+pub fn check_fingerprint(kind: u32, pinned: &str, found: &str) -> Result<(), JsValue> {
+    crate::discovery::check_fingerprint(kind, pinned, found).map_err(|e| thrown(&e))
 }

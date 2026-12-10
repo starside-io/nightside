@@ -22,6 +22,7 @@ const CALL_FETCH = 1;
 const CALL_ACK = 2;
 const CALL_HEAD = 3;
 const CALL_CHUNK = 4;
+const CALL_REPLY = 5;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -249,4 +250,37 @@ export async function ack(
   });
   const response = await exchange(request, options);
   checkResult(glue.read_ack(response.status, response.body), response, "ack").finish();
+}
+
+/** A sealed and signed reply, as `sealReply` returns it. */
+export interface ReplyToPost {
+  /** The receipt id it answers, 32 bytes. */
+  readonly receiptId: Uint8Array;
+  /** The signed `reply` object: the request body. */
+  readonly body: Uint8Array;
+}
+
+/**
+ * Posts the owner's reply (`POST {addr}/replies/{receipt-id}`, H33), signed
+ * as an owner request. The drop files it while the message's receipt
+ * lasts, until the message expires, acknowledged or not. A reply envelope
+ * over the compact cap is refused before anything is sent. 204 means it
+ * is filed (or the same reply already was); 404 that the drop holds no
+ * receipt under that id (none, expired, or no receipts at this drop) and
+ * 409 `conflict` that another reply is already filed, both as a
+ * CarrierError.
+ */
+export async function postReply(
+  drop: Drop | Uint8Array,
+  owner: OwnerSigningKey,
+  reply: ReplyToPost,
+  options: OwnerCallOptions = {},
+): Promise<void> {
+  const glue = await ownerWasm();
+  const request = await signed(drop, owner, CALL_REPLY, options, (w) => {
+    w.bytes(reply.receiptId);
+    w.bytes(reply.body);
+  });
+  const response = await exchange(request, options, 1024);
+  checkResult(glue.read_reply_post(response.status, response.body), response, "reply").finish();
 }

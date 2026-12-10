@@ -1,21 +1,24 @@
 {
   "version": 1,
   "budgets": [
-    { "id": "@starside-io/nightside", "kind": "js", "gzipBytes": 37888 },
-    { "id": "@starside-io/nightside/seal", "kind": "js", "gzipBytes": 13312 },
-    { "id": "@starside-io/nightside/open", "kind": "js", "gzipBytes": 19456 },
-    { "id": "@starside-io/nightside/carrier", "kind": "js", "gzipBytes": 21504 },
-    { "id": "@starside-io/nightside/upload", "kind": "js", "gzipBytes": 23552 },
-    { "id": "@starside-io/nightside/armor", "kind": "js", "gzipBytes": 13312 },
-    { "id": "@starside-io/nightside-carrier-http", "kind": "js", "gzipBytes": 21504 },
-    { "id": "@starside-io/nightside-carrier-http/upload", "kind": "js", "gzipBytes": 23552 },
+    { "id": "@starside-io/nightside", "kind": "js", "gzipBytes": 55296 },
+    { "id": "@starside-io/nightside/seal", "kind": "js", "gzipBytes": 18432 },
+    { "id": "@starside-io/nightside/open", "kind": "js", "gzipBytes": 22528 },
+    { "id": "@starside-io/nightside/carrier", "kind": "js", "gzipBytes": 31744 },
+    { "id": "@starside-io/nightside/upload", "kind": "js", "gzipBytes": 27648 },
+    { "id": "@starside-io/nightside/armor", "kind": "js", "gzipBytes": 16384 },
+    { "id": "@starside-io/nightside/discovery", "kind": "js", "gzipBytes": 20480 },
+    { "id": "@starside-io/nightside-carrier-http", "kind": "js", "gzipBytes": 31744 },
+    { "id": "@starside-io/nightside-carrier-http/upload", "kind": "js", "gzipBytes": 27648 },
     { "id": "@starside-io/nightside-drop", "kind": "js", "gzipBytes": 12288 },
     { "id": "@starside-io/nightside-drop/file-store", "kind": "js", "gzipBytes": 6144 },
-    { "id": "@starside-io/nightside-form", "kind": "js", "gzipBytes": 38912 },
+    { "id": "@starside-io/nightside-form", "kind": "js", "gzipBytes": 43008 },
     { "id": "@starside-io/nightside-form/nightside-form", "kind": "js", "gzipBytes": 17408 },
-    { "id": "nightside-wasm/sender", "kind": "wasm", "gzipBytes": 215040 },
-    { "id": "nightside-wasm/owner", "kind": "wasm", "gzipBytes": 291840 },
+    { "id": "nightside-wasm/sender", "kind": "wasm", "gzipBytes": 260096 },
+    { "id": "nightside-wasm/owner", "kind": "wasm", "gzipBytes": 304128 },
+    { "id": "nightside-wasm/reply", "kind": "wasm", "gzipBytes": 206848 },
+    { "id": "nightside-wasm/discovery", "kind": "wasm", "gzipBytes": 30720 },
     { "id": "nightside-wasm/drop", "kind": "wasm", "gzipBytes": 139264 },
-    { "id": "nightside-wasm/form", "kind": "wasm", "gzipBytes": 215040 }
+    { "id": "nightside-wasm/form", "kind": "wasm", "gzipBytes": 260096 }
   ]
 }

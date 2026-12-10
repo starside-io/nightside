@@ -33,3 +33,12 @@ export function open_chunk(handle: number, sealed: Uint8Array): Uint8Array;
 export function finish_part(handle: number): Uint8Array;
 export function free_handle(handle: number): boolean;
 export function head_id(head: Uint8Array): Uint8Array;
+export function seal_reply(request: Uint8Array, entropy: Uint8Array): Uint8Array;
+export function sign_reply(
+  descriptor: Uint8Array,
+  id: Uint8Array,
+  envelope: Uint8Array,
+  seeds: Uint8Array,
+  entropy: Uint8Array,
+): Uint8Array;
+export function read_reply_post(status: number, body: Uint8Array): Uint8Array;

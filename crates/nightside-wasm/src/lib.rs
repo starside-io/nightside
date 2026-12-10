@@ -25,6 +25,17 @@
 //!   sealing, opening or signing code: only what descriptor and owner
 //!   request verification needs. Also `dearmor`, `read_nightside_file`
 //!   and `armor_cap`.
+//! - `words` (with `sender` in the npm sender build): drawing and parsing
+//!   a receipt phrase, which needs the EFF wordlist ([`words`]).
+//! - `reply-open` (the npm reply build, alone): verifying and opening a
+//!   reply as its sender ([`reply`]).
+//! - `discovery` (the npm discovery build, alone): addresses, the
+//!   `_nightside` record and DNS over HTTPS messages ([`discovery`]).
+//!
+//! Receipts (0.4) in the sender build: sealing with a phrase given in
+//! canonical bytes, the token and receipt id, the receipt request and its
+//! answer ([`receipt`]); in the owner build: the reply target of an opened
+//! message, sealing and signing a reply, and posting it ([`owner_reply`]).
 //!
 //! The `wasm-bindgen` exports exist only on `wasm32`. On other targets the
 //! crate is plain Rust, so its tests run natively.
@@ -77,8 +88,23 @@
 //!                       declared for it (sender and owner builds)
 //! handle-invalid        a streaming handle is unknown, freed, finished
 //!                       or of another kind (sender and owner builds)
+//! phrase-invalid        not ten words of the EFF list, or phrase bytes
+//!                       not in canonical form (sender, owner, reply)
+//! receipt-refused       a receipt on a profile without replies
+//! reply-invalid         a reply does not verify, has not the reply shape,
+//!                       or does not open (reply build)
+//! address-invalid       not one of the three address forms, or one that
+//!                       breaks its grammar (discovery build)
+//! record-invalid        no usable `_nightside` record (discovery build)
+//! lookup-failed         a DNS over HTTPS answer that cannot be used
+//!                       (discovery build)
 //! internal              anything else
 //! ```
+//!
+//! In every build but the drop build the `Error` may also have a `reason`
+//! property: the name of the nightside-core or nightside-discovery error
+//! behind it (`InvalidPhrase`, `SignatureInvalid`, `ServFail`, `Rcode(5)`,
+//! `PinMismatch`). The drop build is unchanged by it.
 //!
 //! # Byte layouts
 //!
@@ -115,6 +141,9 @@
 //!           opt message            part 1, kind text, manifest body 1
 //!           u32 n, n x (opt text name, bytes data)
 //!                                  files, parts 2.. (or 1..), kind file
+//!           opt phrase             the receipt phrase in canonical bytes:
+//!                                  sets the header's receipt and the
+//!                                  manifest's reply key (S17, S18)
 //! out     = envelope id (32 bytes), then the compact envelope
 //! ```
 //!
@@ -127,6 +156,9 @@
 //!        opt text from        manifest `from`, absent when it has none
 //!        u32 body             0 when the manifest has none
 //!        u32 n, n x (text kind, opt text name, opt text media, bytes data)
+//!        target               u32 0, or u32 1, receipt id (32 bytes),
+//!                             receipt id text (52 bytes), text profile,
+//!                             text suite, bytes reply key (H35, "Owner")
 //! ```
 //!
 //! ## HTTP carrier, client side
@@ -209,6 +241,7 @@
 //!             opt text suite, opt text from,
 //!             u32 has message (0 or 1), u64 message size,
 //!             u32 n, n x (opt text name, u64 size)        files
+//!             opt phrase                                  as `seal`
 //!   length  = the exact compact envelope length, known before any part
 //!             is read; chunks = the sealed chunks of parts 1 to N
 //! stream_next(handle) -> u32 0                                  all sealed
@@ -243,6 +276,70 @@
 //!     for a part of kind secret
 //! finish_part(part handle) -> the whole plaintext of a secret part, else
 //!     empty; frees the part handle, accepted or not
+//! ```
+//!
+//! `open_head`'s result ends with the reply target, as `open`'s.
+//!
+//! ## Receipts and replies
+//!
+//! The phrase is the sender's secret: it crosses the boundary as its
+//! canonical bytes only into the calls that need it, each of which wipes
+//! the argument, and out of `draw_phrase` and `parse_phrase` only (the
+//! page shows it to the person). No handle keeps it, and no error message
+//! holds it.
+//!
+//! Sender build:
+//!
+//! ```text
+//! receipt_derive(phrase) -> token (32), token text (52), receipt id (32),
+//!     receipt id text (52)
+//! reply_public_key(phrase, suite) -> the reply public key (S18)
+//! receipt_choice(descriptor, request) -> text profile, text suite,
+//!     u32 replies (0 or 1)
+//!   request = opt text fingerprint, opt text type, opt text profile,
+//!             opt text suite
+//! receipt_request(descriptor, phrase, opt address) -> receipt id (32),
+//!     request                                  GET {addr}/receipts/{token}
+//! read_receipt(status, body) -> result, payload u32 state (0 unknown on a
+//!     404, 1 held, 2 acknowledged), opt reply (the `reply` object, not
+//!     verified yet)
+//! draw_phrase(suite, entropy) -> phrase                     (`words`)
+//! parse_phrase(text) -> phrase                              (`words`)
+//! ```
+//!
+//! Reply build: `verify_reply(descriptor, receipt id, reply) -> SHA-256 of
+//! the envelope (32), the envelope`; `verify_reply_with(ed25519,
+//! ml_dsa_87, receipt id, reply)`, the same with bare owner keys;
+//! `open_reply(phrase, envelope) -> the open layout without its target,
+//! then text profile, text suite`.
+//!
+//! Owner build: `seal_reply(request, entropy) -> envelope`, `request =
+//! receipt id (32), text profile, text suite, bytes reply key, opt text
+//! from, opt message, u32 n, n x (opt text name, bytes data)`;
+//! `sign_reply(descriptor, receipt id, envelope, seeds, entropy) -> reply
+//! object`; `owner_request` kind 5, `POST {addr}/replies/{receipt-id}`
+//! (`bytes receipt id, bytes reply object`), read with
+//! `read_reply_post(status, body)` (any 2xx).
+//!
+//! ## Discovery
+//!
+//! ```text
+//! parse_address(text) -> u32 0, text url
+//!     | u32 1, text canonical, fingerprint (52), text host,
+//!       text descriptor URL, u32 onion
+//!     | u32 2, text canonical, text record name
+//! dns_query(name) -> the DNS over HTTPS query (D5)
+//! dns_answer(response, name) -> u32 authenticated, opt ttl (4 bytes),
+//!     u32 n, n x (u32 k, k x bytes string)
+//! select_record(records) -> fingerprint (52), opt text d origin,
+//!     opt text d url, opt text o origin, opt text o url
+//!   records = u32 n, n x (u32 k, k x bytes string)
+//! lookup(response, name, u32 route) -> u32 authenticated,
+//!     fingerprint (52), text descriptor URL
+//!   route = 0 clearnet, 1 Tor, 2 onion (O4)
+//! check_fingerprint(u32 kind, pinned, found)         throws on a mismatch
+//!   kind = 0 a descriptor against a key address or a pin,
+//!          1 a descriptor against the record's k, 2 a pin against k
 //! ```
 //!
 //! ## Armor
@@ -318,9 +415,11 @@
 //!
 //! # Wiping
 //!
-//! Arguments that hold secrets (`request` and `entropy` of `seal`, `keys`
-//! of `open` and `open_head`, `entropy` of `stream_seal`, `seeds` and
-//! `entropy` of `owner_request`) are wiped before each call returns. A
+//! Arguments that hold secrets (`request` and `entropy` of `seal` and
+//! `stream_seal`, `keys` of `open` and `open_head`, `seeds` and `entropy`
+//! of `owner_request` and `sign_reply`, `request` and `entropy` of
+//! `seal_reply`, and every phrase and typed phrase) are wiped before each
+//! call returns. A
 //! freed handle's object wipes its keys as it drops. In the WebAssembly build the global allocator zeroes every
 //! block it frees, so plaintext and keys left in WebAssembly memory
 //! (including the copy of a result the glue has read out) do not outlive
@@ -333,24 +432,47 @@ extern crate alloc;
 pub mod armor;
 #[cfg(feature = "sender")]
 pub mod carrier;
+#[cfg(any(feature = "sender", feature = "words", feature = "reply-open"))]
+pub mod common;
+#[cfg(feature = "discovery")]
+pub mod discovery;
 pub mod error;
 #[cfg(feature = "drop")]
 pub mod handler;
 #[cfg(feature = "sender")]
 pub mod handles;
 pub mod layout;
+#[cfg(any(feature = "owner", feature = "reply-open"))]
+pub mod opened;
 #[cfg(feature = "owner")]
 pub mod owner;
 #[cfg(feature = "owner")]
 pub mod owner_carrier;
 #[cfg(feature = "owner")]
+pub mod owner_reply;
+#[cfg(feature = "owner")]
 pub mod owner_stream;
+#[cfg(feature = "sender")]
+pub mod receipt;
+#[cfg(feature = "reply-open")]
+pub mod reply;
 #[cfg(feature = "sender")]
 pub mod sender;
 #[cfg(feature = "sender")]
 pub mod stream;
+#[cfg(feature = "words")]
+pub mod words;
 
-#[cfg(all(target_arch = "wasm32", any(feature = "sender", feature = "drop")))]
+#[cfg(all(
+    target_arch = "wasm32",
+    any(
+        feature = "sender",
+        feature = "drop",
+        feature = "words",
+        feature = "reply-open",
+        feature = "discovery"
+    )
+))]
 mod bindings;
 
 #[cfg(all(test, feature = "sender"))]
@@ -365,7 +487,22 @@ mod carrier_tests;
 #[cfg(all(test, feature = "sender"))]
 mod stream_tests;
 
-#[cfg(all(target_arch = "wasm32", any(feature = "sender", feature = "drop")))]
+#[cfg(all(test, feature = "sender", feature = "words", feature = "reply-open"))]
+mod receipt_tests;
+
+#[cfg(all(test, feature = "discovery"))]
+mod discovery_tests;
+
+#[cfg(all(
+    target_arch = "wasm32",
+    any(
+        feature = "sender",
+        feature = "drop",
+        feature = "words",
+        feature = "reply-open",
+        feature = "discovery"
+    )
+))]
 #[allow(unsafe_code)]
 mod wipe_alloc {
     //! A global allocator that zeroes each block before freeing it.

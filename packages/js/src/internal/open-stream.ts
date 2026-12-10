@@ -14,6 +14,7 @@ import type { Drop } from "./drop.js";
 import { NightsideError } from "./errors.js";
 import { CarrierError } from "./http.js";
 import { LayoutReader, LayoutWriter } from "./layout.js";
+import { type ReplyTarget, readTarget } from "./opened.js";
 import { ownerWasm } from "./owner-wasm.js";
 import { abortError, retryAfterMs, sleep } from "./retry.js";
 
@@ -262,6 +263,13 @@ export class OpenedHead {
   readonly body?: number;
   /** Parts 1 to N, in order. */
   readonly parts: readonly PartInfo[];
+  /**
+   * Whether the sender asked for a reply (a receipt and a reply key, on a
+   * profile that takes replies, S18), as `open`'s `canReply`.
+   */
+  readonly canReply: boolean;
+  /** What `sealReply` needs to answer it, when `canReply`. Public data, safe to keep. */
+  readonly replyTarget?: ReplyTarget;
   readonly #handle: number;
   readonly #source: ChunkSource | undefined;
 
@@ -299,6 +307,11 @@ export class OpenedHead {
         info.media = media;
       }
       parts.push(Object.freeze(info));
+    }
+    const target = readTarget(r);
+    this.canReply = target !== undefined;
+    if (target !== undefined) {
+      this.replyTarget = target;
     }
     r.finish();
     this.parts = Object.freeze(parts);

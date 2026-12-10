@@ -39,6 +39,7 @@ struct Request<'a> {
     from: Option<&'a str>,
     message: Option<u64>,
     files: Vec<(Option<&'a str>, u64)>,
+    phrase: Option<&'a [u8]>,
 }
 
 impl<'a> Request<'a> {
@@ -62,6 +63,7 @@ impl<'a> Request<'a> {
             let name = r.opt_text()?;
             files.push((name, r.u64()?));
         }
+        let phrase = r.opt()?;
         r.finish()?;
         Ok(Self {
             fingerprint,
@@ -71,6 +73,7 @@ impl<'a> Request<'a> {
             from,
             message,
             files,
+            phrase,
         })
     }
 }
@@ -106,6 +109,7 @@ fn part0_lens(manifest_len: u64) -> Result<Vec<usize>, Error> {
 pub fn stream_seal(descriptor: &[u8], request: &[u8], entropy: Entropy) -> Result<Vec<u8>, Error> {
     let request = Request::read(request)?;
     // Every option is checked before the descriptor is read, as `seal`.
+    let receipt = request.phrase.map(crate::receipt::secret).transpose()?;
     let expected = request.fingerprint.map(parse_fingerprint).transpose()?;
     let profile_arg = request.profile.map(parse_profile).transpose()?;
     let suite_arg = request.suite.map(parse_suite).transpose()?;
@@ -136,13 +140,19 @@ pub fn stream_seal(descriptor: &[u8], request: &[u8], entropy: Entropy) -> Resul
     }
     let from = request.from.map(ToString::to_string);
     let body = request.message.and_then(|_| PartNo::new(1));
+    // The reply key a receipt sets in the manifest (S18), for its length.
+    let reply = receipt
+        .as_ref()
+        .map(|s| s.reply_public_key(suite))
+        .transpose()
+        .map_err(sealing)?;
     // The manifest as it will be, with placeholder hashes of the same
     // length, gives part 0's exact length.
     let placeholder = Manifest {
         msg_type: msg_type.clone(),
         from: from.clone(),
         body,
-        reply: None,
+        reply,
         parts: specs
             .iter()
             .map(|s| PartEntry {
@@ -168,10 +178,14 @@ pub fn stream_seal(descriptor: &[u8], request: &[u8], entropy: Entropy) -> Resul
         reply: None,
         parts: &specs,
     };
-    let sealer = Sealer::new(&message, &recipients, entropy).map_err(|e| match e {
+    let started = match &receipt {
+        Some(secret) => Sealer::new_with_receipt(&message, &recipients, secret, entropy),
+        None => Sealer::new(&message, &recipients, entropy),
+    };
+    let sealer = started.map_err(|e| match e {
         // A part size too large for Padme.
         CoreError::OutOfRange => Error::Core(Code::PartSize, e),
-        _ => sealing(e),
+        _ => crate::receipt::receipt_error(e),
     })?;
     let length =
         compact_envelope_len(sealer.header(), &part0_lens(manifest_len)?).map_err(sealing)?;

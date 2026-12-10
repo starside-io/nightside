@@ -10,6 +10,7 @@ import { after, test } from "node:test";
 import { ack, fetchMessage, inbox, open, readDescriptor, seal, send } from "@starside-io/nightside";
 import { createDrop } from "@starside-io/nightside-drop";
 import { fileStore } from "@starside-io/nightside-drop/file-store";
+import { decode } from "../../../conformance/lib/cbor.mjs";
 import { minimalKeys, ORIGIN, ownerKey, read, routeTo, toHex } from "./helpers.js";
 
 const dirs = [];
@@ -125,8 +126,9 @@ test("after a whole cycle, the store holds no address, header value, seed or key
     });
   const owner = ownerKey();
   const d = await readDescriptor(minimal);
-  const kept = await seal(d, { message: "kept" });
-  const acked = await seal(d, { message: "acked" });
+  // Plain messages: the receipt entries are the next test's.
+  const kept = await seal(d, { message: "kept", receipt: false });
+  const acked = await seal(d, { message: "acked", receipt: false });
   await send(d, kept, { fetch });
   await send(d, acked, { fetch });
   const page = await inbox(d, owner, { fetch });
@@ -188,5 +190,61 @@ test("after a whole cycle, the store holds no address, header value, seed or key
   // The acknowledged message left nothing: no file holds its id.
   for (const file of files) {
     assert.ok(!readFileSync(file).includes(Buffer.from(acked.id)), file);
+  }
+});
+
+/** The base32hex file name of a store key (fileStore's layout). */
+function fileName(key) {
+  const alphabet = "0123456789abcdefghijklmnopqrstuv";
+  let out = "";
+  let bits = 0;
+  let value = 0;
+  for (const b of key) {
+    value = (value << 8) | b;
+    bits += 8;
+    while (bits >= 5) {
+      out += alphabet[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+    value &= (1 << bits) - 1;
+  }
+  return bits > 0 ? out + alphabet[(value << (5 - bits)) & 31] : out;
+}
+
+test("with the default receipt, the store holds exactly the receipt entries of H34", async () => {
+  const dir = tempDir();
+  const minimal = read("signed/minimal.cbor");
+  const drop = await createDrop({ descriptor: minimal, store: fileStore(dir) });
+  const fetch = routeTo(drop, ORIGIN, []);
+  const owner = ownerKey();
+  const d = await readDescriptor(minimal);
+  // signed/minimal offers tip: seal() files a receipt by default (decision 77).
+  const kept = await seal(d, { message: "kept" });
+  const acked = await seal(d, { message: "acked" });
+  await send(d, kept, { fetch });
+  await send(d, acked, { fetch });
+  assert.equal((await inbox(d, owner, { fetch })).entries.length, 2);
+  await ack(d, owner, [acked.id], { fetch });
+  // The receipt id of each message: the header's 32-byte receipt (key 3).
+  const receiptOf = (sealed) => decode(sealed.envelope)[0].get(3);
+  const keptId = receiptOf(kept);
+  const ackedId = receiptOf(acked);
+  assert.equal(keptId.length, 32);
+  assert.equal(ackedId.length, 32);
+  const key = (prefix, id) => fileName(new Uint8Array([...Buffer.from(prefix), ...id]));
+  const names = readdirSync(dir).filter((n) => n !== ".tmp");
+  // Without receipts: the kept message's entry and index, and two replay
+  // cache hashes (inbox, ack). With them, three more (H34): a receipt for
+  // each message, filed at commit, and the acknowledged entry of the
+  // message acknowledged. No reply was posted, so no p/ entry.
+  const extra = [key("t/", keptId), key("t/", ackedId), key("a/", ackedId)].sort();
+  assert.deepEqual(names.filter((n) => extra.includes(n)).sort(), extra);
+  assert.equal(names.length, 2 + 2 + extra.length);
+  // The receipt entries hold nothing of the messages (H34): an expiry, or
+  // nothing.
+  for (const name of extra) {
+    const content = readFileSync(join(dir, name));
+    assert.equal(content.length, name === key("a/", ackedId) ? 8 : 16, name);
+    assert.equal(content.indexOf(Buffer.from(acked.id)), -1, name);
   }
 });

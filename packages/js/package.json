@@ -42,6 +42,10 @@
     "./armor": {
       "types": "./dist/armor.d.ts",
       "default": "./dist/armor.js"
+    },
+    "./discovery": {
+      "types": "./dist/discovery.d.ts",
+      "default": "./dist/discovery.js"
     }
   },
   "files": [

@@ -1,6 +1,6 @@
 # @starside-io/nightside
 
-Seal to a Nightside drop and send it there, and list, fetch, open and acknowledge what was sent, from a browser or Node. All cryptography, all wire encoding and every rule of the HTTP carrier run in WebAssembly built from `nightside-core` and `nightside-carriers`; this package is a thin wrapper with no runtime dependencies.
+Seal to a Nightside drop and send it there, check a receipt and read the owner's reply, and list, fetch, open, acknowledge and answer what was sent, from a browser or Node. All cryptography, all wire encoding, every rule of the HTTP carrier and of discovery run in WebAssembly built from `nightside-core`, `nightside-carriers` and `nightside-discovery`; this package is a thin wrapper with no runtime dependencies.
 
 ## Install
 
@@ -10,16 +10,19 @@ npm install @starside-io/nightside
 
 ## Entry points
 
-| Import                           | Does                                                                                         | Loads                                                                       |
-| -------------------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `@starside-io/nightside/seal`    | `readDescriptor`, `seal`, `getDescriptor`, `send`                                            | the sender build (no opening, no signing)                                   |
-| `@starside-io/nightside/open`    | `open`, `openHead`, `readMessage`, `inbox`, `fetchMessage`, `fetchHead`, `fetchChunk`, `ack` | the owner build (also opens and signs)                                      |
-| `@starside-io/nightside/carrier` | `getDescriptor`, `send`, `inbox`, `fetchMessage`, `fetchHead`, `fetchChunk`, `ack`           | each build through its own functions                                        |
-| `@starside-io/nightside/upload`  | `sealStream`, `sendMessage`, `createUpload` (large messages)                                 | the sender build only                                                       |
-| `@starside-io/nightside/armor`   | `armor`, `dearmor`, `readNightsideFile`, `armorCap`                                          | the sender build for `armor` and `armorCap`, the owner build for the others |
-| `@starside-io/nightside`         | re-exports all of them                                                                       | each build on its first use                                                 |
+| Import                             | Does                                                                                                                           | Loads                                                                                     |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| Import                             | Does                                                                                                                           | Loads                                                                                     |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------       | ----------------------------------------------------------------------------------------- |
+| `@starside-io/nightside/seal`      | `readDescriptor`, `seal`, `parsePhrase`, `getDescriptor`, `send`                                                               | the sender build (no opening, no signing)                                                 |
+| `@starside-io/nightside/open`      | `open`, `openHead`, `readMessage`, `sealReply`, `inbox`, `fetchMessage`, `fetchHead`, `fetchChunk`, `ack`, `postReply`         | the owner build (also opens and signs)                                                    |
+| `@starside-io/nightside/carrier`   | `getDescriptor`, `send`, `checkReceipt`, `parsePhrase`, `inbox`, `fetchMessage`, `fetchHead`, `fetchChunk`, `ack`, `postReply` | each build through its own functions; `checkReceipt` the reply build only for a reply     |
+| `@starside-io/nightside/upload`    | `sealStream`, `sendMessage`, `createUpload` (large messages)                                                                   | the sender build only                                                                     |
+| `@starside-io/nightside/armor`     | `armor`, `dearmor`, `readNightsideFile`, `armorCap`                                                                            | the sender build for `armor` and `armorCap`, the owner build for the others               |
+| `@starside-io/nightside/discovery` | `parseAddress`, `resolve` (key and name addresses)                                                                             | the discovery build, and the sender build to verify the descriptor                        |
+| `@starside-io/nightside`           | re-exports all of them                                                                                                         | each build on its first use                                                               |
 
-Each WebAssembly build is fetched and instantiated on the first call, never at import. `@starside-io/nightside/seal` never references the owner build. `@starside-io/nightside-carrier-http` re-exports `@starside-io/nightside/carrier`: the HTTP carrier builds and reads every request in the WebAssembly modules this package loads, and `send` belongs next to `seal` here, so the code lives in this package and `@starside-io/nightside-carrier-http` depends on it rather than the other way round.
+Each WebAssembly build is fetched and instantiated on the first call, never at import. `@starside-io/nightside/seal` never references the owner build, the reply build or the discovery build. `@starside-io/nightside-carrier-http` re-exports `@starside-io/nightside/carrier`: the HTTP carrier builds and reads every request in the WebAssembly modules this package loads, and `send` belongs next to `seal` here, so the code lives in this package and `@starside-io/nightside-carrier-http` depends on it rather than the other way round.
 
 ## Seal
 
@@ -43,7 +46,9 @@ const { envelope, id } = await seal(drop, {
 - `message` is part 1 (kind `text`) and the manifest body. Each file is the next part (kind `file`), named after `File.name` or the given `name`.
 - `from` is the manifest `from`: the sender details, free text, sealed for the owner only. An empty or whitespace-only string means none, so the manifest has a `from` only when the sender typed one. The spec sets no length limit on it, and none is added here.
 
-Every seal reads 32 bytes from `crypto.getRandomValues`. If it is missing, `seal` throws; there is no fallback.
+- `receipt` (from 0.4): seal with a receipt, on by default for `tip` and `contact` ([Receipts and replies](#receipts-and-replies-from-04)).
+
+Every seal reads 32 bytes from `crypto.getRandomValues` (and 32 more to draw a receipt phrase). If it is missing, `seal` throws; there is no fallback.
 
 ## The Drop
 
@@ -202,6 +207,103 @@ Acknowledging is explicit, as before: `ack` deletes the whole message, every par
 
 One chunk of plaintext (1 MiB) crosses into WebAssembly per call, and one sealed chunk comes back. Sealing and opening a 40 MiB part peaks at about 3.3 MiB of WebAssembly memory for the sender build and 4.4 MiB for the owner build (test/memory.test.js asserts under 8 MiB), whatever the part size. A part of kind `secret` is held whole until accepted (S15).
 
+## Receipts and replies (from 0.4)
+
+A receipt lets a sender who keeps nothing but ten words come back to the drop, see whether the owner has the message, and read the owner's reply (spec/sealing.md S17 to S19, spec/carriers/http.md H32 to H35).
+
+### Seal with a receipt, and show the words once
+
+```js
+import { getDescriptor, seal, send } from "@starside-io/nightside/seal";
+
+const drop = await getDescriptor("https://drop.example.com/v1");
+const sealed = await seal(drop, { message: "Meet at the north gate at nine." });
+await send(drop, sealed);
+if (sealed.receipt !== undefined) {
+  // Shown once, after the drop accepted the message, with the address.
+  show(`Write these down with the address ${address}: ${sealed.receipt.words()}`);
+  sealed.receipt.wipe();
+}
+```
+
+- `receipt` defaults to on for the `tip` and `contact` profiles (decision 77) and off for every other. `receipt: false` turns it off; `receipt: true` asks for one on another profile that takes replies (`agent`), and is refused with `receipt-refused` on one that does not (`secret`, `file`, `report`, `hook`). `sealStream` takes the same option; its phrase is `SealStream.receipt`.
+- The phrase is a fresh draw of ten words from the EFF large wordlist for every message (about 129 bits). It is returned this once, as a `ReceiptPhrase`, and kept nowhere else. Its `words()` is the only way to the words: `String(phrase)`, `JSON.stringify` and `console.log` show `[receipt phrase]`, and it has no enumerable property. `wipe()` zeroes it once the page is done.
+- Never write the words to a log, a URL, a cookie, `localStorage`, `sessionStorage`, IndexedDB, the Cache API or any other store: a stored phrase is a trace on the device (H35). Show them to the person, with the drop address and an instruction to write both down, and nothing more.
+- Inside WebAssembly the phrase crosses as a fresh copy of its bytes into each call that needs it, which the module wipes before returning. No error message ever holds it.
+
+### Check a receipt, and show a reply
+
+```js
+import { checkReceipt, getDescriptor } from "@starside-io/nightside/carrier";
+
+const drop = await getDescriptor(address);
+const check = await checkReceipt(drop, typedWords); // or the ReceiptPhrase from seal
+// check.status: "held" | "acknowledged" | "unknown"
+if (check.reply !== undefined) {
+  show(new TextDecoder().decode(check.reply.parts[0].bytes));
+}
+```
+
+`checkReceipt(drop, phrase, options)` verifies the descriptor again, derives the receipt token from the phrase and asks `GET {addr}/receipts/{token}` (through `options.address`, or the address `send` would pick; an onion `to` asks through an onion address only). It takes the words as a person types them, in any case and with any whitespace between them, read as `parsePhrase` reads them (`phrase-invalid` if they are not ten listed words). It resolves:
+
+- `held`: the drop has the message and the owner has not acknowledged it;
+- `acknowledged`: the owner has it;
+- `unknown`: the drop knows no such receipt (a 404). It may not keep receipts (a 0.3 drop answers so), the receipt may have expired with the message, or the message never arrived.
+
+When the owner replied, `reply` is the reply, its owner signature verified against the owner keys of the verified descriptor and the phrase's receipt id (S19), then opened with the phrase's reply key (S18): `{ id, type, from, body, parts, profile, suite }`, as `open` gives a message. A reply that does not verify rejects the whole call with `reply-invalid`, unopened, and nothing of it is returned. Only that case loads the reply build. The request carries the token, never the phrase; it ties whoever asks to the message, so ask through Tor when the message went through Tor.
+
+### Reply as the owner
+
+```js
+import { open, sealReply } from "@starside-io/nightside/open";
+import { postReply } from "@starside-io/nightside/carrier";
+
+const opened = await open(envelope, keys);
+if (opened.canReply) {
+  const target = opened.replyTarget; // public: keep it with the message to reply later
+  const reply = await sealReply(drop, owner, target, { message: "Received. Thank you." });
+  await postReply(drop, owner, reply);
+}
+```
+
+- `open`, `openHead` and `readMessage` give `canReply` and, when it is true, `replyTarget`: the receipt id, the message's profile, the reply key and its suite. It is public data, safe to keep, so the owner may reply later, after acknowledging the message.
+- `sealReply(drop, owner, target, { message, files, from })` seals the reply to the reply key alone (one wrap, kid `reply`, type `reply/v1`, the message's profile) and signs it with both owner keys; the seeds must be the descriptor's owner key (`key-invalid`). Only the sender's phrase opens it.
+- `postReply(drop, owner, reply)` posts it, signed as an owner request (`POST {addr}/replies/{receipt-id}`). A reply is compact only: one over the compact cap is refused before anything is sent. The drop answers 404 (no receipt under that id: none, expired, or no receipts at this drop) and 409 `conflict` (another reply is already filed; one per receipt) as a `CarrierError`. The same reply posted again is accepted again.
+
+### What a receipt costs, and where the code lives
+
+Measured on 2026-12-10 (gzip): drawing a phrase needs the 7,776-word list (28,015 bytes in the sender build), and sealing with a receipt derives the reply key, which links key generation (16,063 bytes). Both are in the sender build. A separate module for the list would weigh 107,625 bytes, because drawing must also generate the reply key (S18), so the default for `tip` and `contact` would load 80 KB more; a page that sends without a receipt carries the list instead. Verifying and opening a reply needs the decapsulation and opening code, 31,115 bytes in the sender build, or a separate reply build of 204,466 bytes: it is the separate build, loaded only when the drop returns a reply, since a page that only sends never opens one. Deriving from a phrase already in canonical form never needs the list.
+
+## Addresses and discovery (from 0.4)
+
+A person can share a drop as a drop URL, a key address or a name address (spec/discovery.md D1):
+
+| Form         | Example                                                                     | Resolves to                                                                                                                |
+| ------------ | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Drop URL     | `https://drop.example.com/v1`                                               | the descriptor on that origin                                                                                              |
+| Key address  | `ns1:rr6gbckj44s6mx7eo5bwzfzaeykj4q43q2xi5fsqnzlib3wadfhq@drop.example.com` | the descriptor on the host, whose owner fingerprint must be the address's                                                  |
+| Name address | `tips@example.com`                                                          | the TXT record `tips._nightside.example.com`, then the descriptor it points to, whose fingerprint must be the record's `k` |
+
+```js
+import { resolve } from "@starside-io/nightside/discovery";
+import { seal, send } from "@starside-io/nightside/seal";
+
+const { drop, to, authenticated } = await resolve("tips@example.com", {
+  doh: "https://dns.example/dns-query", // your choice; there is no default
+  fingerprint: printedFingerprint, // optional, from somewhere other than DNS
+});
+await send(drop, await seal(drop, { message }), { to });
+```
+
+- `parseAddress(text)` tells the forms apart and parses one, or rejects with `address-invalid` (its `reason` the rule: `NotAnAddress`, `InvalidKeyAddress`, `ULabel`, ...). Names are taken in A-label form only (`xn--`): convert a domain with other characters with IDNA2008 first.
+- `resolve(text, options)` returns `{ address, drop, to, authenticated? }`: the drop verified (both owner signatures), pinned to the key address or the record's `k`, and to `options.fingerprint` when given. `to` is the URL the descriptor came from; pass it to `send` so an onion address keeps its message on onion. `onion: true` uses the record's `o` instead of `d`.
+- Any mismatch rejects with a `FingerprintMismatchError` (`code` `fingerprint-mismatch`) whose `expected` and `found` carry both fingerprints, and nothing is sealed or sent. A pin that differs from the record's `k` stops before the descriptor is fetched, and from a key address before anything is fetched: one of the two sources is wrong or hostile, and the library cannot tell which, so show both.
+- Address parsing, the record, the DNS messages and the fingerprint checks run in the discovery build (nightside-discovery), the same code as the Rust crates. It is a separate build (28,297 bytes gzip) loaded only by these two functions; in the sender build it would have added 12,394 bytes to every page.
+
+**DNS over HTTPS.** A page cannot make a DNS query, so a name address is looked up with DNS over HTTPS (RFC 8484): the query, ID 0, TXT only, with the DNSSEC OK bit, is `POST`ed as `application/dns-message` through `fetch` to the URL in `options.doh`. There is no default server, so a name address without `doh` rejects with `doh-required` before any request; key addresses and drop URLs need none. The page author chooses the server, and should know that it is one more origin the page contacts (allow it in the page's Content Security Policy, `connect-src`), and that it learns the name looked up (`tips._nightside.example.com`), so that someone is about to write to that address. A key address involves no DNS at all. The answer is never cached.
+
+**What the record can be trusted for (D6).** Without DNSSEC, the record is only as trustworthy as the DNS provider and the path to the DNS over HTTPS server: whoever controls the answer can publish their own `k` and `d`, and `resolve` will then verify a descriptor signed by their key. The record's `k` protects against a hostile host of the drop or of a website, which can change the descriptor but cannot sign it with the owner's keys; it does not protect against a hostile DNS provider. `authenticated` is the AD bit: the server says it validated the answer with DNSSEC; show it. An answer the server reports as bogus (SERVFAIL) is refused with `lookup-failed`, and so is any other DNS error. Anything but exactly one `v=ns1` record is `record-invalid`. A tip line should also publish its fingerprint somewhere independent of its DNS, and senders who can should use the key address, or pass the fingerprint they got elsewhere as `fingerprint`.
+
 ## Armor
 
 ```js
@@ -252,7 +354,16 @@ try {
 | `part-size`            | `sealStream`: a part's source ended early or ran past its size; an `Upload` whose missing chunks are no longer held                |
 | `handle-invalid`       | A call on a closed, finished or freed `SealStream`, `Upload`, `OpenedHead` or `PartReader`                                         |
 | `over-message-cap`     | `sendMessage`, `createUpload`: the message is over the drop's message cap; nothing was sent                                        |
+| `phrase-invalid`       | `parsePhrase`, `checkReceipt`: not ten words of the EFF large wordlist                                                             |
+| `receipt-refused`      | `seal`, `sealStream`: `receipt: true` on a profile without replies                                                                 |
+| `reply-invalid`        | `checkReceipt`: the reply's owner signature does not verify, or the reply does not have the reply shape or does not open           |
+| `address-invalid`      | `parseAddress`, `resolve`: not a drop URL, key address or name address, or one that breaks its grammar                             |
+| `record-invalid`       | `resolve`: no `v=ns1` record, several, one that breaks the grammar, or none for the route                                          |
+| `lookup-failed`        | `resolve`: the DNS over HTTPS server could not be reached or did not answer 200, or its answer is malformed or an error (SERVFAIL) |
+| `doh-required`         | `resolve`: a name address without an `https` `doh` server; nothing was looked up                                                   |
 | `internal`             | Anything else, including a failure of the WebAssembly module itself                                                                |
+
+From 0.4 a `NightsideError` may also have a `reason`: the name of the nightside-core or nightside-discovery rule that failed (`InvalidPhrase`, `SignatureInvalid`, `ReplyShape`, `ServFail`, `Rcode(5)`, `PinMismatch`), for callers that need the exact rule. A fingerprint mismatch in `resolve` is a `FingerprintMismatchError`, a `NightsideError` with `expected` and `found`.
 
 A status from the drop that is not the call's success is a `CarrierError` instead (see [Send](#send)): its `code` is the drop's H4 error code name, such as `suite` or `too-large`. Errors that never reach WebAssembly (a network failure, an abort, `crypto.getRandomValues` missing, a compact cap or a size that is not a non-negative safe integer) are plain `Error`s. `part-size`, `handle-invalid` and `over-message-cap` may also come from the wrapper itself, as `NightsideError`s. A `CarrierError` also carries the drop's `retryAfter`, when the response exposes it.
 
@@ -267,6 +378,8 @@ setSenderWasm(async () => {
 });
 ```
 
+`setReplyWasm` (from `/carrier`) and `setDiscoveryWasm` (from `/discovery`) do the same for the reply and discovery builds.
+
 `setSenderWasm(load)` replaces where the sender build's module bytes come from (by default the file next to this package). `load` runs on the first call that needs the module, and again on the next call if it rejects; whatever it resolves to (a `Response` or the bytes) is instantiated as is, and a rejection instantiates nothing. This is where a caller checks the bytes before they run: `@starside-io/nightside-form` resolves only bytes whose SHA-256 matches the hash built into its script. It throws once the module has started loading, so call it before the first `readDescriptor`, `seal`, `getDescriptor` or `send`.
 
 ## Limits of this version
@@ -279,7 +392,7 @@ setSenderWasm(async () => {
 
 ## Secrets
 
-The wrapper zeroes the entropy and every temporary copy it makes of plaintext, private keys or owner seeds. The WebAssembly module zeroes every block of its memory it frees. Buffers you pass in, and the results you receive, are yours to wipe.
+The wrapper zeroes the entropy and every temporary copy it makes of plaintext, private keys, owner seeds or a receipt phrase. The WebAssembly module zeroes every block of its memory it frees. Buffers you pass in, and the results you receive, are yours to wipe.
 
 ## Building
 

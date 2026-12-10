@@ -7,9 +7,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { decode } from "../lib/cbor.mjs";
 import { chunkFiles, startServer } from "../lib/util.mjs";
 
-/** Why checks 8 to 10 do not apply to this binding yet. */
 /** The bytes of a fileStore name: lower-case base32hex without padding. */
 function base32hex(name) {
   const alphabet = "0123456789abcdefghijklmnopqrstuv";
@@ -27,7 +27,21 @@ function base32hex(name) {
   return new Uint8Array(out);
 }
 
-const LATER = "JavaScript bindings for receipts, replies and discovery arrive with the 0.4 library work";
+/** Reads a length-prefixed (u32 little-endian) field of a module layout at `at`. */
+function field(bytes, at) {
+  const n = new DataView(bytes.buffer, bytes.byteOffset).getUint32(at, true);
+  return n === 0xffff_ffff ? [null, at + 4] : [bytes.subarray(at + 4, at + 4 + n), at + 4 + n];
+}
+
+const hexOf = (bytes) => Buffer.from(bytes).toString("hex");
+const fromHex = (text) => new Uint8Array(Buffer.from(text, "hex"));
+const textOf = (bytes) => new TextDecoder().decode(bytes);
+
+/** The suite name of a compact envelope's header (key 2). */
+function decodeHeader(envelope) {
+  const suite = decode(envelope)[0].get(2);
+  return { suite: { 0x0051: "mlkem1024-p384", 0x647a: "xwing" }[suite] };
+}
 
 export function create(root) {
   const jsDist = join(root, "packages/js/dist/index.js");
@@ -35,9 +49,22 @@ export function create(root) {
   const serveJs = join(root, "packages/drop/dist/serve.js");
   let js;
   let drop;
+  // Internal modules of the built package, for what the public API keeps
+  // out of reach on purpose: deriving from phrase bytes that are not on
+  // the list (the S17 example), checking a reply against bare owner keys
+  // (the reply vectors have no descriptor), and the raw DNS calls.
+  let internal;
   const load = async () => {
     js ??= await import(pathToFileURL(jsDist).href);
     drop ??= await import(pathToFileURL(dropDist).href);
+    const dist = (path) => import(pathToFileURL(join(root, "packages/js/dist", path)).href);
+    internal ??= {
+      receipt: await dist("internal/receipt.js"),
+      reply: await dist("carrier/receipt.js"),
+      discovery: await (await dist("internal/discovery-wasm.js")).discoveryWasm(),
+      owner: await (await dist("internal/owner-wasm.js")).ownerWasm(),
+      sender: await (await dist("internal/sender-wasm.js")).senderWasm(),
+    };
   };
 
   const normalize = (opened) => ({
@@ -74,6 +101,20 @@ export function create(root) {
       throw e;
     }
   };
+
+  /**
+   * A receipt, reply or discovery call: a refusal carries the
+   * nightside-core or nightside-discovery error name, the NightsideError's
+   * `reason`, as `errorName`.
+   */
+  const named = (call) =>
+    refusable(call).catch((e) => {
+      if (!e.harness) {
+        e.errorName = e.reason;
+        e.harness = e.reason === undefined;
+      }
+      throw e;
+    });
 
   /** An armor call, with the failure class of a refusal as `armorClass`. */
   const ARMOR_CLASSES = {
@@ -146,10 +187,257 @@ export function create(root) {
       },
     },
 
-    // Checks 8 to 10.
-    receipts: LATER,
-    replies: LATER,
-    discovery: LATER,
+    // Check 8, and check 11's round trip. PRK_r and the reply seeds are
+    // secrets that @starside-io/nightside never hands out, so `derived`
+    // names the values this binding reports; the token, the receipt id and
+    // both reply public keys come from them, so a wrong PRK_r or seed fails
+    // there.
+    receipts: {
+      derived: [
+        "token",
+        "token_text",
+        "receipt_id",
+        "receipt_id_text",
+        "reply_public_mlkem1024_p384",
+        "reply_public_xwing",
+      ],
+      async derive(phraseHex) {
+        await load();
+        const phrase = internal.receipt.canonicalPhrase(fromHex(phraseHex));
+        const d = await named(() => internal.receipt.deriveReceipt(phrase));
+        return {
+          token: hexOf(d.token),
+          token_text: d.tokenText,
+          receipt_id: hexOf(d.receiptId),
+          receipt_id_text: d.receiptIdText,
+          reply_public_mlkem1024_p384: hexOf(
+            await internal.receipt.replyPublicKey(phrase, "mlkem1024-p384"),
+          ),
+          reply_public_xwing: hexOf(await internal.receipt.replyPublicKey(phrase, "xwing")),
+        };
+      },
+      async parse(text) {
+        await load();
+        const phrase = await named(() => js.parsePhrase(text));
+        return { canonical: hexOf(new TextEncoder().encode(phrase.words())) };
+      },
+      // `seal` draws its own phrase (the library takes none from its
+      // caller, S17: a fresh phrase per message), so the phrase it drew is
+      // returned for the round trip to open the reply with. The entropy is
+      // the library's own (crypto.getRandomValues).
+      async seal(descriptorPath, _phraseHex, text) {
+        await load();
+        const descriptor = new Uint8Array(readFileSync(descriptorPath));
+        const sealed = await refusable(() =>
+          js.seal(descriptor, { message: text, type: "tip/v1", profile: "tip", receipt: true }),
+        );
+        const d = await internal.receipt.deriveReceipt(sealed.receipt);
+        const opened = decodeHeader(sealed.envelope);
+        return {
+          envelope: sealed.envelope,
+          suite: opened.suite,
+          envelope_id_text: textOf(internal.sender.envelope_pieces(sealed.envelope).subarray(32, 84)),
+          receipt_id: hexOf(d.receiptId),
+          receipt_id_text: d.receiptIdText,
+          token_text: d.tokenText,
+          phrase_hex: hexOf(new TextEncoder().encode(sealed.receipt.words())),
+        };
+      },
+      // Opens `message` with `key`, seals and signs the reply with
+      // sealReply, and signs its POST for `addr` at `time` with the owner
+      // build, as postReply does.
+      async reply(message, key, signing, text, _entropyHex, addr, time, descriptor) {
+        await load();
+        const opened = await js.open(message, [key]);
+        if (!opened.canReply) {
+          throw Object.assign(new Error("the message carries no reply target"), {
+            harness: true,
+          });
+        }
+        const sealed = await js.sealReply(descriptor, signing, opened.replyTarget, {
+          message: text,
+        });
+        const call = [];
+        const u32 = (n) => {
+          const b = new Uint8Array(4);
+          new DataView(b.buffer).setUint32(0, n, true);
+          call.push(b);
+        };
+        const bytes = (b) => {
+          u32(b.length);
+          call.push(b);
+        };
+        u32(5);
+        bytes(new TextEncoder().encode(addr));
+        const t = new Uint8Array(8);
+        new DataView(t.buffer).setBigUint64(0, BigInt(time), true);
+        call.push(t);
+        bytes(sealed.receiptId);
+        bytes(sealed.body);
+        const seeds = new Uint8Array([...signing.ed25519Seed, ...signing.mlDsa87Seed]);
+        const random = new Uint8Array(32);
+        crypto.getRandomValues(random);
+        const out = internal.owner.owner_request(
+          descriptor,
+          new Uint8Array(Buffer.concat(call)),
+          seeds,
+          random,
+        );
+        // method, URL, header fields, then the body.
+        let at = 0;
+        [, at] = field(out, at);
+        [, at] = field(out, at);
+        const count = new DataView(out.buffer, out.byteOffset).getUint32(at, true);
+        at += 4;
+        let authorization;
+        for (let i = 0; i < count; i++) {
+          let name;
+          let value;
+          [name, at] = field(out, at);
+          [value, at] = field(out, at);
+          if (textOf(name).toLowerCase() === "authorization") {
+            authorization = textOf(value);
+          }
+        }
+        return { body: sealed.body, receipt_id_text: sealed.receiptIdText, authorization };
+      },
+    },
+
+    // Check 9.
+    replies: {
+      async verify(path, receiptId, ed25519, mlDsa87) {
+        await load();
+        const got = await named(() =>
+          internal.reply.verifyReplyWithKeys(
+            fromHex(ed25519),
+            fromHex(mlDsa87),
+            fromHex(receiptId),
+            new Uint8Array(readFileSync(path)),
+          ),
+        );
+        return { verified: "true", envelope_sha256: hexOf(got.sha256) };
+      },
+      async open(path, phraseHex) {
+        await load();
+        const phrase = internal.receipt.canonicalPhrase(fromHex(phraseHex));
+        const r = await named(() =>
+          internal.reply.openReplyEnvelope(phrase, new Uint8Array(readFileSync(path))),
+        );
+        return {
+          suite: r.suite,
+          profile: r.profile,
+          type: r.type,
+          parts: String(r.parts.length),
+          part1: r.parts[0] === undefined ? "-" : hexOf(r.parts[0].bytes),
+        };
+      },
+      // The module decodes the state strictly and gives its status and
+      // its reply encoded again; the state is rebuilt from them here.
+      async receiptState(path) {
+        await load();
+        const body = new Uint8Array(readFileSync(path));
+        const out = await named(() => internal.sender.read_receipt(200, body));
+        const view = new DataView(out.buffer, out.byteOffset);
+        const status = view.getUint32(4, true);
+        const [reply] = field(out, 8);
+        const again =
+          reply === null
+            ? new Uint8Array([0xa1, 0x01, status])
+            : new Uint8Array([0xa2, 0x01, status, 0x02, ...reply]);
+        return {
+          status: ["unknown", "held", "acknowledged"][status],
+          reencoded_same: String(Buffer.compare(Buffer.from(again), Buffer.from(body)) === 0),
+          reply: reply === null ? "none" : hexOf(reply),
+        };
+      },
+    },
+
+    // Check 10. Addresses through the public parseAddress; records, the
+    // query and answers through the discovery build that resolve uses.
+    discovery: {
+      async address(text) {
+        await load();
+        const a = await named(() => js.parseAddress(text));
+        if (a.kind === "drop-url") {
+          return { kind: a.kind, url: a.url };
+        }
+        if (a.kind === "key") {
+          return {
+            kind: "key",
+            canonical: a.address,
+            fingerprint: a.fingerprint,
+            host: a.host,
+            descriptor_url: a.descriptorUrl,
+          };
+        }
+        return { kind: "name", canonical: a.address, record_name: a.recordName };
+      },
+      async records(records) {
+        await load();
+        const parts = [];
+        const u32 = (n) => {
+          const b = new Uint8Array(4);
+          new DataView(b.buffer).setUint32(0, n, true);
+          parts.push(b);
+        };
+        u32(records.length);
+        for (const r of records) {
+          u32(r.length);
+          for (const s of r) {
+            const b = new TextEncoder().encode(s);
+            u32(b.length);
+            parts.push(b);
+          }
+        }
+        const out = await named(() =>
+          internal.discovery.select_record(new Uint8Array(Buffer.concat(parts))),
+        );
+        let at = 52;
+        let d;
+        let o;
+        [d, at] = field(out, at);
+        [, at] = field(out, at);
+        [o, at] = field(out, at);
+        return {
+          k: textOf(out.subarray(0, 52)),
+          d_origin: d === null ? "-" : textOf(d),
+          o_origin: o === null ? "-" : textOf(o),
+        };
+      },
+      async query(name) {
+        await load();
+        return { query: hexOf(await named(() => internal.discovery.dns_query(name))) };
+      },
+      async response(path, name) {
+        await load();
+        const out = await named(() =>
+          internal.discovery.dns_answer(new Uint8Array(readFileSync(path)), name),
+        );
+        const view = new DataView(out.buffer, out.byteOffset);
+        const authenticated = view.getUint32(0, true) === 1;
+        let [ttl, at] = field(out, 4);
+        const n = view.getUint32(at, true);
+        at += 4;
+        const records = [];
+        for (let i = 0; i < n; i++) {
+          const k = view.getUint32(at, true);
+          at += 4;
+          const strings = [];
+          for (let j = 0; j < k; j++) {
+            let s;
+            [s, at] = field(out, at);
+            strings.push(hexOf(s));
+          }
+          records.push(strings.join(","));
+        }
+        ttl = ttl === null ? "-" : String(new DataView(ttl.buffer, ttl.byteOffset).getUint32(0, true));
+        return {
+          records: records.length === 0 ? "-" : records.join(";"),
+          authenticated: String(authenticated),
+          ttl,
+        };
+      },
+    },
 
     deterministicSeal:
       "seal() reads its 32 bytes of entropy from crypto.getRandomValues and has no option to " +

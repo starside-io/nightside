@@ -27,6 +27,8 @@ const dists = {
 const wasmBuilds = {
   sender: new URL("wasm/sender/nightside_wasm_bg.wasm", dists["@starside-io/nightside"]),
   owner: new URL("wasm/owner/nightside_wasm_bg.wasm", dists["@starside-io/nightside"]),
+  reply: new URL("wasm/reply/nightside_wasm_bg.wasm", dists["@starside-io/nightside"]),
+  discovery: new URL("wasm/discovery/nightside_wasm_bg.wasm", dists["@starside-io/nightside"]),
   drop: new URL("wasm/drop/nightside_wasm_bg.wasm", dists["@starside-io/nightside-drop"]),
   form: new URL("nightside-form.wasm", dists["@starside-io/nightside-form"]),
 };

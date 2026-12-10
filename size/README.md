@@ -112,3 +112,32 @@ What grew:
 - The library entry now reaches `@starside-io/nightside/upload` through a dynamic `import()` in `dist/logic.js`, and `measure.mjs` counts dynamic imports: the upload client, the streaming seal and their helpers (9,810 bytes gzip of unminified files beyond what `/seal` already brought) are loaded only on the first message over the compact cap, and a bundler can split them into their own chunk. The form's own files grew from 9,704 to 13,928 bytes gzip (unminified, doc comments counted) with the upload flow, the progress, cancel and continue controls and their strings.
 - The one-file script inlines the same upload client, minified, and evaluates it only on the first message over the compact cap. Measured both ways with esbuild: inlined, 47,046 raw and 14,583 gzip; kept as a second file loaded on demand, the script would be about 36,000 raw and 10,850 gzip and the upload client file 10,368 raw and 4,035 gzip. The second file would save a small-message page about 3.7 KB gzip next to the 212 KB gzip module it loads anyway, and would need its own SHA-256 in the pinned script, checked before it runs (a `blob:` import the page's Content Security Policy would have to allow), so it is inlined and the descriptor's one `form` hash covers it.
 
+
+On 2026-12-10, for the 0.4 JavaScript library (receipts and replies, and the `/discovery` entry point), with Rust 1.94: the budgets of the entries this pushed over were reset by the rule above, and the new entry point and the two new WebAssembly builds got budgets. `measure.mjs` now knows the `reply` and `discovery` builds. Bytes, before and after, gzip (raw in parentheses):
+
+| id | before | after | budget |
+|---|---:|---:|---:|
+| `@starside-io/nightside` | 35663 (151775) | 52787 (226289) | 37888 to 55296 |
+| `@starside-io/nightside/seal` | 12506 (50219) | 16161 (67146) | 13312 to 18432 |
+| `@starside-io/nightside/open` | 17042 (78875) | 20204 (97452) | 19456 to 22528 |
+| `@starside-io/nightside/carrier` | 19123 (100567) | 29021 (147928) | 21504 to 31744 |
+| `@starside-io/nightside/upload` | 21100 (79060) | 24776 (95889) | 23552 to 27648 |
+| `@starside-io/nightside/armor` | 12534 (82483) | 14271 (104235) | 13312 to 16384 |
+| `@starside-io/nightside/discovery` | new | 18286 (80333) | 20480 |
+| `@starside-io/nightside-carrier-http` | 19437 (101124) | 29335 (148485) | 21504 to 31744 |
+| `@starside-io/nightside-carrier-http/upload` | 21345 (79420) | 25021 (96249) | 23552 to 27648 |
+| `@starside-io/nightside-form` | 36244 (128900) | 40104 (146458) | 38912 to 43008 |
+| `@starside-io/nightside-form/nightside-form` | 14583 (47046) | 15315 (51769) | 17408, unchanged |
+| `nightside-wasm/sender` | 212194 (685963) | 257376 (804347) | 215040 to 260096 |
+| `nightside-wasm/owner` | 289765 (950802) | 301081 (979872) | 291840 to 304128 |
+| `nightside-wasm/reply` | new | 204466 (690215) | 206848 |
+| `nightside-wasm/discovery` | new | 28297 (60684) | 30720 |
+| `nightside-wasm/drop` | 136700 (411488) | unchanged | 139264, unchanged |
+| `nightside-wasm/form` | 212194 (685963) | 257376 (804347) | 215040 to 260096 |
+
+What grew:
+
+- The sender module: sealing with a receipt from a phrase in canonical bytes (nightside-core's `seal_with_receipt` and `Sealer::new_with_receipt`), which derives the reply key and so links the KEMs' key generation, with the token and receipt id, the receipt request and the `receipt-state` reader: 16,063 bytes. The EFF large wordlist with drawing and parsing a phrase (feature `words`): 28,015 bytes. The owner module: the reply target of `open` and `open_head`, `seal_reply`, `sign_reply` and the signed reply request; it does not carry the wordlist. The form module is the sender module.
+- Measured both ways, each as its own module and inside the sender module, with the same `wasm-opt` flags (gzip): the wordlist 107,625 alone (drawing must generate the reply key, S18, so the module repeats the key generation) or 28,015 inside; verifying and opening a reply 204,466 alone or 31,115 inside; discovery 28,297 alone or 12,394 inside. The wordlist is in the sender module, since `tip` and `contact` seal with a receipt by default and would otherwise load 80 KB more; opening a reply is its own `reply` build, loaded only when a drop returns a reply; discovery is its own `discovery` build, loaded only by `parseAddress` and `resolve`.
+- The JavaScript: every entry that loads a module carries its larger glue. `/seal` adds the phrase object and drawing (`internal/phrase.js`, `internal/receipt.js`); `/carrier` adds `checkReceipt` with the reply build's glue (a dynamic import, counted) and `postReply`; `/open` adds `sealReply` and the reply target; the root and `/discovery` the discovery entry and its glue. `checkReceipt` is not in `/seal`, so a page that only sends does not carry it.
+- The drop module is byte for byte the same (SHA-256 `77a1fbe9cdc7cbd887b59905ee8e5a8853c78a6f40645ef6942c926ff28ee953` before and after): the new codes and the error `reason` are compiled into the other builds only.

@@ -92,9 +92,93 @@ export async function large(): Promise<number> {
   return accepted.size;
 }
 `;
+    // Every export of receipts, replies and discovery, as a strict caller.
+    const receipts = `
+import {
+  parsePhrase, seal, type ReceiptPhrase, type SealOptions, type Sealed,
+} from "@starside-io/nightside/seal";
+import {
+  checkReceipt, postReply, setReplyWasm,
+  type CheckReceiptOptions, type OpenedReply, type ReceiptCheck, type ReplyToPost,
+} from "@starside-io/nightside/carrier";
+import { checkReceipt as cr2 } from "@starside-io/nightside";
+import {
+  open, openHead as oh2, postReply as pr2, sealReply,
+  type Opened, type ReplyOptions, type ReplyTarget, type SealedReply,
+} from "@starside-io/nightside/open";
+import { sealStream as ss2 } from "@starside-io/nightside/upload";
+import {
+  FingerprintMismatchError, NightsideError as NE, parseAddress, resolve, setDiscoveryWasm,
+  type Address, type DropUrlAddress, type KeyAddress, type NameAddress,
+  type ResolveOptions, type Resolved,
+} from "@starside-io/nightside/discovery";
+declare const d: Uint8Array;
+declare const ownerKey: { ed25519Seed: Uint8Array; mlDsa87Seed: Uint8Array };
+export async function receipts(): Promise<string> {
+  const options: SealOptions = { message: "hi", receipt: false };
+  const sealed: Sealed = await seal(d, { ...options, receipt: true });
+  const phrase: ReceiptPhrase | undefined = sealed.receipt;
+  const words: string = phrase === undefined ? "" : phrase.words();
+  phrase?.wipe();
+  const shown: string = String(phrase) + JSON.stringify(phrase);
+  const typed: ReceiptPhrase = await parsePhrase(words);
+  // @ts-expect-error phrases come from seal and parsePhrase only
+  const forged: ReceiptPhrase = { words: () => "x" };
+  const checkOptions: CheckReceiptOptions = { address: "x", to: new URL("https://a.example") };
+  const check: ReceiptCheck = await checkReceipt(d, typed, checkOptions);
+  const status: "unknown" | "held" | "acknowledged" = check.status;
+  const reply: OpenedReply | undefined = (await cr2(d, "ten words")).reply;
+  const replyText: Uint8Array | undefined = reply?.parts[0]?.bytes;
+  const opened: Opened = await open(d, [{ kid: d, suite: "xwing", privateKey: d }]);
+  const can: boolean = opened.canReply;
+  const target: ReplyTarget | undefined = opened.replyTarget ?? (await oh2(d, [])).replyTarget;
+  if (target !== undefined) {
+    const kept: ReplyTarget = { ...target };
+    const replyOptions: ReplyOptions = { message: "ok", files: [{ bytes: d }], from: "desk" };
+    const r: SealedReply = await sealReply(d, ownerKey, kept, replyOptions);
+    const toPost: ReplyToPost = r;
+    await postReply(d, ownerKey, toPost, { address: "x" });
+    await pr2(d, ownerKey, r);
+  }
+  const streamed = await ss2(d, { message: "x", receipt: true });
+  const streamedPhrase: ReceiptPhrase | undefined = streamed.receipt;
+  setReplyWasm(async () => new Uint8Array(0));
+  setDiscoveryWasm(async () => new Uint8Array(0));
+  const a: Address = await parseAddress("tips@example.com");
+  if (a.kind === "key") {
+    const k: KeyAddress = a;
+    void [k.fingerprint, k.host, k.descriptorUrl, k.onion];
+  } else if (a.kind === "name") {
+    const n: NameAddress = a;
+    void n.recordName;
+  } else {
+    const u: DropUrlAddress = a;
+    void u.url;
+  }
+  const resolveOptions: ResolveOptions = {
+    doh: new URL("https://doh.example/dns-query"),
+    fingerprint: "x",
+    onion: false,
+    fetch,
+  };
+  const resolved: Resolved = await resolve("tips@example.com", resolveOptions);
+  const auth: boolean | undefined = resolved.authenticated;
+  try {
+    await resolve(resolved.to);
+  } catch (e) {
+    if (e instanceof FingerprintMismatchError) {
+      const both: [string, string] = [e.expected, e.found];
+      const ne: NE = e;
+      void [both, ne.reason, ne.code];
+    }
+  }
+  void [shown, forged, status, replyText, can, streamedPhrase, auth];
+  return resolved.drop.fingerprint;
+}
+`;
     writeFileSync(
       join(dir, "check.ts"),
-      `${imports}\n${sendOptions}\n${large}\nexport const all = [${all}];\n`,
+      `${imports}\n${sendOptions}\n${large}\n${receipts}\nexport const all = [${all}];\n`,
     );
     const compilerOptions = {
       strict: true,

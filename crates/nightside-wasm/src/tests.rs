@@ -86,6 +86,8 @@ fn request_from(
         w.opt_text(name.map(String::from).as_ref()).unwrap();
         w.bytes(data).unwrap();
     }
+    // No receipt phrase.
+    w.u32(ABSENT);
     w.finish()
 }
 
@@ -506,6 +508,7 @@ mod owner {
                 data: r.bytes().unwrap().to_vec(),
             })
             .collect();
+        assert_eq!(r.u32().unwrap(), 0, "no reply target without a receipt");
         r.finish().unwrap();
         (id, msg_type, from, body, parts)
     }

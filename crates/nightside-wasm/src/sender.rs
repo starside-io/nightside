@@ -12,20 +12,12 @@ use alloc::vec::Vec;
 
 use nightside_core::{
     Descriptor, Entropy, Error as CoreError, Fingerprint, Message, MessagePart, PartKind, PartNo,
-    ProfileId, RESERVED_SUITE_NAMES, RecipientPublicKey, SuiteId, seal as core_seal,
+    ProfileId, RecipientPublicKey, SuiteId, seal as core_seal, seal_with_receipt,
 };
 
+pub use crate::common::{parse_suite, verified};
 use crate::error::{Code, Error};
 use crate::layout::{ABSENT, Reader, Writer};
-
-/// Decodes a descriptor and verifies both owner signatures.
-pub fn verified(bytes: &[u8]) -> Result<Descriptor, Error> {
-    let descriptor = Descriptor::decode(bytes).map_err(Error::core(Code::DescriptorInvalid))?;
-    descriptor
-        .verify()
-        .map_err(Error::core(Code::DescriptorInvalid))?;
-    Ok(descriptor)
-}
 
 /// The `describe` export: the fingerprint, suites, accepted types,
 /// profiles, carrier addresses and limits of a verified descriptor, in the
@@ -93,6 +85,9 @@ pub struct Request<'a> {
     pub message: Option<&'a [u8]>,
     /// The files, each with its optional name.
     pub files: Vec<(Option<&'a str>, &'a [u8])>,
+    /// The receipt phrase in canonical bytes, when the message carries a
+    /// receipt (S17, S18).
+    pub phrase: Option<&'a [u8]>,
 }
 
 impl<'a> Request<'a> {
@@ -112,6 +107,7 @@ impl<'a> Request<'a> {
             let bytes = r.bytes()?;
             files.push((name, bytes));
         }
+        let phrase = r.opt()?;
         r.finish()?;
         Ok(Self {
             fingerprint,
@@ -121,15 +117,18 @@ impl<'a> Request<'a> {
             from,
             message,
             files,
+            phrase,
         })
     }
 }
 
 /// The `seal` export: verifies the descriptor, applies the selection
-/// rules and seals. Returns the 32-byte envelope id, then the envelope.
+/// rules and seals, with a receipt when the request carries a phrase
+/// (S17, S18). Returns the 32-byte envelope id, then the envelope.
 pub fn seal(descriptor: &[u8], request: &[u8], entropy: Entropy) -> Result<Vec<u8>, Error> {
     let request = Request::read(request)?;
     // Every option is checked before the descriptor is read.
+    let receipt = request.phrase.map(crate::receipt::secret).transpose()?;
     let expected = request.fingerprint.map(parse_fingerprint).transpose()?;
     let profile_arg = request.profile.map(parse_profile).transpose()?;
     let suite_arg = request.suite.map(parse_suite).transpose()?;
@@ -170,10 +169,14 @@ pub fn seal(descriptor: &[u8], request: &[u8], entropy: Entropy) -> Result<Vec<u
         reply: None,
         parts: &parts,
     };
-    let sealed = core_seal(&message, &recipients, entropy).map_err(|e| match e {
-        CoreError::InvalidUtf8 => Error::Core(Code::TextInvalid, e),
-        _ => Error::Core(Code::Internal, e),
-    })?;
+    let sealed = match &receipt {
+        Some(secret) => seal_with_receipt(&message, &recipients, secret, entropy)
+            .map_err(crate::receipt::receipt_error)?,
+        None => core_seal(&message, &recipients, entropy).map_err(|e| match e {
+            CoreError::InvalidUtf8 => Error::Core(Code::TextInvalid, e),
+            _ => Error::Core(Code::Internal, e),
+        })?,
+    };
     let id = sealed.envelope_id.as_bytes();
     let mut out = Vec::with_capacity(id.len() + sealed.envelope.len());
     out.extend_from_slice(id);
@@ -198,21 +201,6 @@ pub fn parse_profile(name: &str) -> Result<ProfileId, Error> {
         .copied()
         .find(|p| p.name() == name)
         .ok_or_else(|| Error::Rule(Code::ProfileRefused, format!("unknown profile '{name}'")))
-}
-
-/// A suite by name. The reserved suites have names but no code.
-pub fn parse_suite(name: &str) -> Result<SuiteId, Error> {
-    if RESERVED_SUITE_NAMES.contains(&name) {
-        return Err(Error::Rule(
-            Code::SuiteRefused,
-            format!("suite {name} is reserved and not supported"),
-        ));
-    }
-    SuiteId::ALL
-        .iter()
-        .copied()
-        .find(|s| s.name() == name)
-        .ok_or_else(|| Error::Rule(Code::SuiteRefused, format!("unknown suite '{name}'")))
 }
 
 /// Rejects the descriptor if the caller expects another fingerprint.

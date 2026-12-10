@@ -42,6 +42,8 @@ fn stream_request(message: Option<u64>, files: &[(Option<&str>, u64)]) -> Vec<u8
         w.opt_text(name.map(String::from).as_ref()).unwrap();
         w.u64(*size);
     }
+    // No receipt phrase.
+    w.u32(crate::layout::ABSENT);
     w.finish()
 }
 
@@ -57,6 +59,7 @@ fn seal_request(message: Option<&[u8]>, files: &[(Option<&str>, &[u8])]) -> Vec<
         w.opt_text(name.map(String::from).as_ref()).unwrap();
         w.bytes(bytes).unwrap();
     }
+    w.u32(crate::layout::ABSENT);
     w.finish()
 }
 
@@ -391,6 +394,7 @@ mod owner {
         assert_eq!(r.opt_text().unwrap(), Some("f"));
         r.opt().unwrap();
         assert_eq!((r.u64().unwrap(), r.u64().unwrap()), (2_200_000, 3));
+        assert_eq!(r.u32().unwrap(), 0, "no reply target without a receipt");
         r.finish().unwrap();
 
         // Part 2 opens to the file.

@@ -503,6 +503,8 @@ mod cycle {
         }
         w.bytes(b"hello").unwrap();
         w.u32(0);
+        // No receipt phrase.
+        w.u32(crate::layout::ABSENT);
         let sealed = crate::sender::seal(&minimal, &w.finish(), Entropy::new([3; 32])).unwrap();
         let (id, envelope) = sealed.split_at(32);
 

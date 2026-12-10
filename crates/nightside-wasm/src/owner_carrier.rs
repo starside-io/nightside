@@ -7,8 +7,8 @@ use alloc::string::ToString;
 use alloc::vec::Vec;
 
 use nightside_carriers::http::{
-    ClientError, ack_request, chunk_request, fetch_request, head_request, inbox_request,
-    read_ack as carrier_read_ack, read_chunk as carrier_read_chunk,
+    ClientError, ClientRequest, ack_request, chunk_request, fetch_request, head_request,
+    inbox_request, read_ack as carrier_read_ack, read_chunk as carrier_read_chunk,
     read_fetch as carrier_read_fetch, read_head as carrier_read_head,
     read_inbox as carrier_read_inbox,
 };
@@ -32,10 +32,12 @@ pub const CALL_ACK: u32 = 2;
 pub const CALL_HEAD: u32 = 3;
 /// `call` kind of `GET {addr}/messages/{id}/{part}/{n}` (H28).
 pub const CALL_CHUNK: u32 = 4;
+/// `call` kind of `POST {addr}/replies/{receipt-id}` (H33).
+pub const CALL_REPLY: u32 = 5;
 
 /// A failure of the `client` module of nightside-carriers, under the code
 /// of what failed: the arguments of a request, or a response.
-fn client(e: ClientError) -> Error {
+pub fn client(e: ClientError) -> Error {
     let code = match e {
         ClientError::Request(_) => Code::RequestInvalid,
         ClientError::Signature(_) => Code::DescriptorInvalid,
@@ -72,7 +74,7 @@ fn seed_length() -> Error {
 }
 
 /// The owner private key from its two seeds, Ed25519 then ML-DSA-87.
-fn owner_key(seeds: &[u8]) -> Result<OwnerPrivateKey, Error> {
+pub fn owner_key(seeds: &[u8]) -> Result<OwnerPrivateKey, Error> {
     let (ed25519, ml_dsa_87) = seeds
         .split_at_checked(OWNER_SEED_LEN)
         .ok_or_else(seed_length)?;
@@ -133,9 +135,22 @@ pub fn owner_request(
             r.finish()?;
             ack_request(&key, addr, &ids, time, entropy)
         }
+        CALL_REPLY => {
+            let id = r.bytes()?;
+            let reply = r.bytes()?;
+            r.finish()?;
+            return finish_request(&crate::owner_reply::reply_call(
+                &key, &d, address, id, reply, time, entropy,
+            )?);
+        }
         _ => return Err(Error::Layout),
     }
     .map_err(client)?;
+    finish_request(&request)
+}
+
+/// Writes a signed request and its body.
+fn finish_request(request: &ClientRequest) -> Result<Vec<u8>, Error> {
     let mut w = Writer::with_capacity(request.url.len() + 7_400 + request.body.len());
     write_request(&mut w, &request.method, &request.url, &request.headers)?;
     w.bytes(&request.body)?;

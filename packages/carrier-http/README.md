@@ -1,13 +1,13 @@
 # @starside-io/nightside-carrier-http
 
-HTTP carrier for Nightside: `getDescriptor`, `send`, `inbox`, `fetchMessage`, `fetchHead`, `fetchChunk` and `ack` over `fetch`. It re-exports `@starside-io/nightside/carrier`, where the code lives; see the `@starside-io/nightside` README for the API.
+HTTP carrier for Nightside: `getDescriptor`, `send`, `checkReceipt`, `inbox`, `fetchMessage`, `fetchHead`, `fetchChunk`, `ack` and `postReply` over `fetch`. It re-exports `@starside-io/nightside/carrier`, where the code lives; see the `@starside-io/nightside` README for the API.
 
-| Import                                       | Re-exports                       | Has                                                                                                   |
-| -------------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `@starside-io/nightside-carrier-http`        | `@starside-io/nightside/carrier` | the compact calls, and the owner's head and chunk reads (spec/carriers/http.md H5 to H10, H28)        |
-| `@starside-io/nightside-carrier-http/upload` | `@starside-io/nightside/upload`  | the upload client for large messages, `sendMessage` and `createUpload`, and `sealStream` (H23 to H27) |
+| Import                                       | Re-exports                       | Has                                                                                                                                                                                                                     |
+| -------------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@starside-io/nightside-carrier-http`        | `@starside-io/nightside/carrier` | the compact calls, the owner's head and chunk reads (spec/carriers/http.md H5 to H10, H28), and from 0.4 the receipt calls: `checkReceipt` and `parsePhrase` for the sender (H32, H35), `postReply` for the owner (H33) |
+| `@starside-io/nightside-carrier-http/upload` | `@starside-io/nightside/upload`  | the upload client for large messages, `sendMessage` and `createUpload`, and `sealStream` (H23 to H27)                                                                                                                   |
 
-The upload client is a separate entry point so that a page that only sends small messages does not load it.
+The upload client is a separate entry point so that a page that only sends small messages does not load it. `checkReceipt` verifies and opens a reply in a separate WebAssembly build, loaded only when the drop returns one; `sealReply`, which seals and signs the reply before `postReply` sends it, is in `@starside-io/nightside/open`. Discovery (key and name addresses, DNS over HTTPS) is in `@starside-io/nightside/discovery`, not here: it is not part of the HTTP carrier.
 
 ## Install
 

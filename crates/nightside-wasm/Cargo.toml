@@ -24,6 +24,10 @@ nightside-armor.workspace = true
 # featureless parts, the owner build its `client` feature, the drop build
 # its `drop` feature.
 nightside-carriers = { workspace = true, optional = true }
+# Addresses, the _nightside TXT record and DNS over HTTPS messages
+# (spec/discovery.md), for the discovery build only. No feature, no
+# cryptography.
+nightside-discovery = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
 
 # The JavaScript boundary exists only in the WebAssembly build, so native
@@ -46,3 +50,14 @@ owner = ["sender", "nightside-core/open", "nightside-carriers/client"]
 # The drop's request handler. nightside-carriers' `drop` enables
 # nightside-core's `seal`, for signature verification only.
 drop = ["nightside-carriers/drop", "dep:zeroize"]
+# Drawing and parsing a receipt phrase (spec/sealing.md S17): the EFF
+# wordlist (nightside-core's `receipt`). Drawing derives the reply key, so
+# it needs nightside-core's `seal` (or `open`) too. The npm sender build is
+# `sender` with `words` (measured sizes: size/README.md).
+words = ["nightside-core/receipt", "nightside-core/seal", "dep:zeroize"]
+# The reply build: verifying and opening a reply as its sender (S18, S19),
+# loaded only when a receipt carries a reply.
+reply-open = ["nightside-core/open", "dep:zeroize"]
+# The discovery build (spec/discovery.md): address parsing, the TXT record
+# and the DNS over HTTPS messages of nightside-discovery.
+discovery = ["dep:nightside-discovery", "dep:zeroize"]

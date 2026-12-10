@@ -5,9 +5,9 @@
 //
 //   node scripts/build-wasm.mjs [--out DIR] [BUILD...]
 //
-// BUILD is a feature of nightside-wasm (sender, owner, drop); the default is
-// sender and owner into packages/js/dist/wasm. @starside-io/nightside-drop runs it with
-// `--out dist/wasm drop`. Builds share one cargo output file, so two runs
+// BUILD is one of the builds below; the default is sender, owner, reply and
+// discovery into packages/js/dist/wasm. @starside-io/nightside-drop runs it
+// with `--out dist/wasm drop`. Builds share one cargo output file, so two runs
 // must not overlap: the root `pnpm build` builds one package at a time.
 //
 // wasm-bindgen runs with --no-typescript: the glue's declarations are kept
@@ -39,7 +39,18 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const pkg = dirname(here);
 const root = join(pkg, "..", "..");
-const KNOWN = ["sender", "owner", "drop"];
+// Each build and the features of nightside-wasm it enables. The sender
+// build carries the receipt wordlist (`words`); the reply build (verifying
+// and opening a reply) and the discovery build are separate modules,
+// loaded only by the calls that need them (packages/js/README.md, size/README.md).
+const FEATURES_OF = {
+  sender: "sender,words",
+  owner: "owner",
+  reply: "reply-open",
+  discovery: "discovery",
+  drop: "drop",
+};
+const KNOWN = Object.keys(FEATURES_OF);
 const NAME = "nightside_wasm";
 // The WebAssembly features rustc 1.94 enables by default for
 // wasm32-unknown-unknown. The release profile strips the target_features
@@ -118,7 +129,7 @@ for (let i = 0; i < args.length; i++) {
   }
 }
 if (BUILDS.length === 0) {
-  BUILDS.push("sender", "owner");
+  BUILDS.push("sender", "owner", "reply", "discovery");
 }
 // <package>/dist/wasm -> <package>/src/wasm
 const typesDir = join(dirname(dirname(outDir)), "src", "wasm");
@@ -181,7 +192,7 @@ for (const build of BUILDS) {
       "--target",
       "wasm32-unknown-unknown",
       "--features",
-      build,
+      FEATURES_OF[build],
     ],
     `cargo build (${build})`,
     cargoEnv,

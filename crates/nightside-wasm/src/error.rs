@@ -65,6 +65,32 @@ pub enum Code {
     /// finished, or of another kind than the call takes.
     #[cfg(feature = "sender")]
     HandleInvalid,
+    /// A receipt phrase is not ten words of the EFF large wordlist, or
+    /// phrase bytes are not in canonical form (spec/sealing.md S17).
+    #[cfg(any(feature = "sender", feature = "words", feature = "reply-open"))]
+    PhraseInvalid,
+    /// A receipt was asked for on a profile without replies (S18:
+    /// `secret`, `file`, `report`, `hook`).
+    #[cfg(any(feature = "sender", feature = "words", feature = "reply-open"))]
+    ReceiptRefused,
+    /// A reply does not verify against the owner keys and the receipt id,
+    /// does not have the reply shape, or does not open with the reply key
+    /// (S18, S19). Nothing of it is returned.
+    #[cfg(any(feature = "sender", feature = "words", feature = "reply-open"))]
+    ReplyInvalid,
+    /// The text is not a drop URL, key address or name address, or breaks
+    /// the grammar of the form it starts as (spec/discovery.md D1 to D4).
+    #[cfg(feature = "discovery")]
+    AddressInvalid,
+    /// The TXT records at the name give no usable `_nightside` record:
+    /// none, several, or one that breaks D3, or none for the route.
+    #[cfg(feature = "discovery")]
+    RecordInvalid,
+    /// The DNS over HTTPS answer cannot be used: malformed, not the answer
+    /// to the query, SERVFAIL (a bogus answer under DNSSEC, D6) or another
+    /// error RCODE.
+    #[cfg(feature = "discovery")]
+    LookupFailed,
     /// Anything else: a malformed call from the wrapper, or a failure no
     /// caller can act on.
     Internal,
@@ -96,6 +122,18 @@ impl Code {
         Self::PartSize,
         #[cfg(feature = "sender")]
         Self::HandleInvalid,
+        #[cfg(any(feature = "sender", feature = "words", feature = "reply-open"))]
+        Self::PhraseInvalid,
+        #[cfg(any(feature = "sender", feature = "words", feature = "reply-open"))]
+        Self::ReceiptRefused,
+        #[cfg(any(feature = "sender", feature = "words", feature = "reply-open"))]
+        Self::ReplyInvalid,
+        #[cfg(feature = "discovery")]
+        Self::AddressInvalid,
+        #[cfg(feature = "discovery")]
+        Self::RecordInvalid,
+        #[cfg(feature = "discovery")]
+        Self::LookupFailed,
         Self::Internal,
     ];
 
@@ -123,6 +161,18 @@ impl Code {
             Self::PartSize => "part-size",
             #[cfg(feature = "sender")]
             Self::HandleInvalid => "handle-invalid",
+            #[cfg(any(feature = "sender", feature = "words", feature = "reply-open"))]
+            Self::PhraseInvalid => "phrase-invalid",
+            #[cfg(any(feature = "sender", feature = "words", feature = "reply-open"))]
+            Self::ReceiptRefused => "receipt-refused",
+            #[cfg(any(feature = "sender", feature = "words", feature = "reply-open"))]
+            Self::ReplyInvalid => "reply-invalid",
+            #[cfg(feature = "discovery")]
+            Self::AddressInvalid => "address-invalid",
+            #[cfg(feature = "discovery")]
+            Self::RecordInvalid => "record-invalid",
+            #[cfg(feature = "discovery")]
+            Self::LookupFailed => "lookup-failed",
             Self::Internal => "internal",
         }
     }
@@ -143,6 +193,12 @@ pub enum Error {
     /// A byte layout from JavaScript is malformed. The wrapper builds every
     /// layout, so this is a bug in the wrapper, not bad user input.
     Layout,
+    /// Discovery refused an address, a record, a DNS answer or a
+    /// fingerprint (spec/discovery.md). Shown as the discovery error's own
+    /// text, which holds no input but the two public fingerprints of a pin
+    /// mismatch.
+    #[cfg(feature = "discovery")]
+    Discovery(nightside_discovery::Error),
 }
 
 impl Error {
@@ -158,7 +214,60 @@ impl Error {
             Self::Armor(nightside_armor::ArmorError::Invalid) => Code::ArmorInvalid,
             Self::Armor(nightside_armor::ArmorError::TooLarge) => Code::ArmorTooLarge,
             Self::Layout => Code::Internal,
+            #[cfg(feature = "discovery")]
+            Self::Discovery(e) => discovery_code(*e),
         }
+    }
+
+    /// The name of the nightside-core or nightside-discovery error behind
+    /// this one, when there is one: the `reason` property of the
+    /// JavaScript `Error`, for callers and conformance checks that need
+    /// the exact rule (`InvalidPhrase`, `SignatureInvalid`, `ServFail`,
+    /// `Rcode(5)`, `PinMismatch`). Absent for the drop build's errors,
+    /// which keep the drop module unchanged.
+    #[cfg(any(
+        feature = "sender",
+        feature = "words",
+        feature = "reply-open",
+        feature = "discovery"
+    ))]
+    pub fn reason(&self) -> Option<String> {
+        match self {
+            Self::Core(_, e) => Some(alloc::format!("{e:?}")),
+            #[cfg(feature = "discovery")]
+            Self::Discovery(nightside_discovery::Error::PinMismatch { .. }) => {
+                Some("PinMismatch".into())
+            }
+            #[cfg(feature = "discovery")]
+            Self::Discovery(e) => Some(alloc::format!("{e:?}")),
+            _ => None,
+        }
+    }
+}
+
+/// The code of a discovery error: the address, the record, the lookup, or
+/// a fingerprint.
+#[cfg(feature = "discovery")]
+const fn discovery_code(e: nightside_discovery::Error) -> Code {
+    use nightside_discovery::Error as D;
+    match e {
+        D::NotAnAddress
+        | D::InvalidKeyAddress
+        | D::InvalidNameAddress
+        | D::InvalidHost
+        | D::ULabel
+        | D::InvalidName => Code::AddressInvalid,
+        D::NoRecord
+        | D::SeveralRecords
+        | D::RecordTooLong
+        | D::RecordNotPrintable
+        | D::RecordSyntax
+        | D::DuplicateTag
+        | D::MissingTag
+        | D::InvalidTagValue
+        | D::NoAddressForRoute => Code::RecordInvalid,
+        D::FingerprintMismatch | D::PinMismatch { .. } => Code::FingerprintMismatch,
+        _ => Code::LookupFailed,
     }
 }
 
@@ -169,6 +278,8 @@ impl fmt::Display for Error {
             Self::Rule(_, text) => f.write_str(text),
             Self::Armor(e) => fmt::Display::fmt(e, f),
             Self::Layout => f.write_str("malformed call from the JavaScript wrapper"),
+            #[cfg(feature = "discovery")]
+            Self::Discovery(e) => fmt::Display::fmt(e, f),
         }
     }
 }

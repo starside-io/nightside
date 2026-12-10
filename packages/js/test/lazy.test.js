@@ -65,6 +65,23 @@ test("the seal and carrier entries do not reference the upload client", () => {
   }
 });
 
+test("the seal, carrier, upload and open entries never reference the discovery build", () => {
+  for (const entry of ["seal.js", "carrier.js", "upload.js", "open.js", "armor.js"]) {
+    for (const file of graph(entry)) {
+      assert.ok(!file.includes("discovery"), `${entry}: ${file}`);
+    }
+  }
+});
+
+test("the discovery entry references the discovery and sender builds only", () => {
+  const files = graph("discovery.js");
+  assert.ok(files.includes("wasm/discovery/nightside_wasm.js"));
+  assert.ok(files.includes("wasm/sender/nightside_wasm.js"));
+  for (const file of files) {
+    assert.ok(!file.includes("owner") && !file.includes("wasm/reply"), file);
+  }
+});
+
 test("the open entry references the owner build only", () => {
   const files = graph("open.js");
   assert.ok(files.includes("wasm/owner/nightside_wasm.js"));
@@ -87,17 +104,44 @@ const atImport = [...seen];
 const bytes = new Uint8Array(process.getBuiltinModule("node:fs").readFileSync(process.argv[1]));
 const { send } = await import("@starside-io/nightside/seal");
 const drop = await readDescriptor(bytes);
-await send(drop, await seal(drop, { message: "x" }), { fetch: async () => new Response(null, { status: 204 }) });
+const receipt = process.argv[2] === "receipt";
+const sealed = await seal(drop, { message: "x", receipt });
+if (receipt !== (sealed.receipt !== undefined)) throw new Error("receipt option ignored");
+await send(drop, sealed, { fetch: async () => new Response(null, { status: 204 }) });
+if (receipt) {
+  const { checkReceipt } = await import("@starside-io/nightside/carrier");
+  const held = new Uint8Array([0xa1, 0x01, 0x01]);
+  const state = await checkReceipt(drop, sealed.receipt, { fetch: async () => new Response(held, { status: 200 }) });
+  if (state.status !== "held") throw new Error("not held");
+}
 console.log(JSON.stringify({ atImport, all: seen }));
 `;
 
-test("importing and using @starside-io/nightside/seal, send included, never loads the owner build", () => {
+function run(mode) {
   const out = execFileSync(
     process.execPath,
-    ["--input-type=module", "-e", probe, `${vectors}/signed/minimal.cbor`],
+    ["--input-type=module", "-e", probe, `${vectors}/signed/minimal.cbor`, mode],
     { cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8" },
   );
-  const { atImport, all } = JSON.parse(out);
+  return JSON.parse(out);
+}
+
+test("sealing and sending without a receipt loads the sender build alone, never the reply or discovery build", () => {
+  const { all } = run("none");
+  assert.ok(all.some((u) => u.endsWith("/wasm/sender/nightside_wasm_bg.wasm")));
+  const others = all.filter((u) => /\/wasm\/(owner|reply|discovery)\//.test(u));
+  assert.deepEqual(others, []);
+});
+
+test("a receipt is drawn, and a receipt without a reply checked, with the sender build alone", () => {
+  const { all } = run("receipt");
+  assert.ok(all.some((u) => u.endsWith("/wasm/sender/nightside_wasm_bg.wasm")));
+  const others = all.filter((u) => /\/wasm\/(owner|reply|discovery)\//.test(u));
+  assert.deepEqual(others, []);
+});
+
+test("importing and using @starside-io/nightside/seal, send included, never loads the owner build", () => {
+  const { atImport, all } = run("receipt");
   assert.ok(atImport.some((u) => u.endsWith("/dist/seal.js")));
   assert.ok(
     atImport.every((u) => !u.includes("/wasm/")),

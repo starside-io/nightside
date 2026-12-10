@@ -9,12 +9,16 @@ test("@starside-io/nightside-carrier-http is @starside-io/nightside/carrier", as
     "CarrierError",
     "NightsideError",
     "ack",
+    "checkReceipt",
     "fetchChunk",
     "fetchHead",
     "fetchMessage",
     "getDescriptor",
     "inbox",
+    "parsePhrase",
+    "postReply",
     "send",
+    "setReplyWasm",
   ]);
   for (const name of Object.keys(carrier)) {
     assert.equal(carrier[name], js[name], name);

@@ -9,6 +9,8 @@ import type { Drop } from "./drop.js";
 import { NightsideError } from "./errors.js";
 import { LayoutReader, LayoutWriter } from "./layout.js";
 import { entropy } from "./load.js";
+import { phraseBytes, type ReceiptPhrase } from "./phrase.js";
+import { receiptFor } from "./receipt.js";
 import { senderWasm } from "./sender-wasm.js";
 
 /**
@@ -53,6 +55,12 @@ export interface StreamSealOptions {
   from?: string;
   /** The owner fingerprint you expect. If it differs, nothing is sealed. */
   fingerprint?: string;
+  /**
+   * Seal with a receipt, as `seal`'s `receipt` option: on by default for
+   * `tip` and `contact`, `false` to turn it off, `true` to ask for one on
+   * another profile that takes replies. The phrase is `SealStream.receipt`.
+   */
+  receipt?: boolean;
 }
 
 /** One sealed chunk of part 1 to N: the body of `PUT {addr}/uploads/{id}/{part}/{index}`. */
@@ -227,6 +235,12 @@ export class SealStream {
   readonly size: number;
   /** How many sealed chunks parts 1 to N have: the calls of `next()` that return one. */
   readonly chunkCount: number;
+  /**
+   * The receipt phrase, when the message carries a receipt: show its
+   * `words()` once after the drop accepts the message, then `wipe()` it.
+   * It prints as `[receipt phrase]` in logs and JSON; never store it.
+   */
+  readonly receipt: ReceiptPhrase | undefined;
   readonly #handle: number;
   readonly #parts: Part[];
   #readers: (Reader | undefined)[];
@@ -237,7 +251,8 @@ export class SealStream {
   #part0: Uint8Array | undefined;
 
   /** @internal Use `sealStream`. */
-  constructor(out: Uint8Array, parts: Part[]) {
+  constructor(out: Uint8Array, parts: Part[], receipt?: ReceiptPhrase) {
+    this.receipt = receipt;
     const r = new LayoutReader(out);
     this.#handle = r.u32();
     this.id = r.raw(32).slice();
@@ -421,6 +436,7 @@ export async function sealStream(
 ): Promise<SealStream> {
   const descriptor = drop instanceof Uint8Array ? drop : drop.bytes;
   const glue = await senderWasm();
+  const receipt = receiptFor(glue, descriptor, options);
   const parts: Part[] = [];
   const w = new LayoutWriter();
   w.optText(options.fingerprint);
@@ -457,10 +473,16 @@ export async function sealStream(
     w.optText(name);
     w.u64(safeSize(partSize(p), "a file size"));
   }
+  const phrase = receipt === undefined ? undefined : phraseBytes(receipt);
+  w.optBytes(phrase);
   const request = w.finish();
+  phrase?.fill(0);
   const random = entropy();
   try {
-    return new SealStream(glue.stream_seal(descriptor, request, random), parts);
+    return new SealStream(glue.stream_seal(descriptor, request, random), parts, receipt);
+  } catch (e) {
+    receipt?.wipe();
+    throw e;
   } finally {
     random.fill(0);
     request.fill(0);

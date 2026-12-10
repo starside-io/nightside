@@ -987,6 +987,7 @@ dependencies = [
  "nightside-armor",
  "nightside-carriers",
  "nightside-core",
+ "nightside-discovery",
  "nightside-drop",
  "ureq",
  "zeroize",
@@ -1044,6 +1045,7 @@ dependencies = [
  "nightside-armor",
  "nightside-carriers",
  "nightside-core",
+ "nightside-discovery",
  "wasm-bindgen",
  "zeroize",
 ]

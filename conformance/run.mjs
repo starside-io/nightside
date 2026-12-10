@@ -708,7 +708,10 @@ async function checkReceipts(adapters, v) {
     for (const d of v.receipt.derive) {
       await attempt("receipts", [a.name], `derive receipt/${d.name}`, async () => {
         const want = readJson(d.path);
-        sameValues(await a.receipts.derive(want.phrase_hex), want, DERIVED);
+        const keys = a.receipts.derived ?? DERIVED;
+        sameValues(await a.receipts.derive(want.phrase_hex), want, keys);
+        const secret = DERIVED.filter((k) => !keys.includes(k));
+        return secret.length === 0 ? "" : `not exposed by this binding: ${secret.join(", ")}`;
       });
     }
     if (v.receipt.parse !== undefined) {
@@ -1649,6 +1652,7 @@ async function checkDropReceipts(adapters, v, root, maker) {
               randomBytes(32).toString("hex"),
               address,
               Math.floor(Date.now() / 1000),
+              owner.descriptor,
             );
             const posted = await exchange(
               port,
@@ -1677,14 +1681,15 @@ async function checkDropReceipts(adapters, v, root, maker) {
             if (verified.verified !== "true") {
               throw new Error("the reply does not verify");
             }
-            const read = await tool.replies.open(envelopePath, phraseHex);
+            // A binding that draws its own phrase returns it.
+            const read = await tool.replies.open(envelopePath, sealed.phrase_hex ?? phraseHex);
             if (read.part1 !== toHex(utf8(answer)) || read.type !== "reply/v1") {
               throw new Error(`the reply opens to ${read.type} ${read.part1}`);
             }
           } finally {
             await server.stop();
           }
-          return "sealed, replied and opened by receipt-tool";
+          return `sealed, replied and opened by ${tool.name === "rust" ? "receipt-tool" : tool.name}`;
         });
       }
     }
