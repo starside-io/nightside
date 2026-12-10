@@ -140,6 +140,134 @@ pnpm --filter @starside-io/nightside --filter @starside-io/nightside-carrier-htt
   --filter @starside-io/nightside-drop --filter @starside-io/nightside-form test
 node size/measure.mjs
 
+# Checks one extracted package directory (DIR/package): every file its
+# package.json exports, main, types and bin name exists; every file those
+# reach through relative imports, dynamic imports and
+# `new URL("...", import.meta.url)` exists too; every bare import is a
+# dependency or a Node built-in; the form's one-file build has each module
+# its JSON names, with the SHA-256 it states; and nothing but package.json,
+# README.md, the licence files, NOTICE and dist/ (without tests, TypeScript
+# sources or build info) is in the tarball.
+cat >"$work/check-package.mjs" <<'CHECK'
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { builtinModules } from "node:module";
+import { dirname, join, normalize, relative } from "node:path";
+
+const root = process.argv[2];
+const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const problems = [];
+
+const files = [];
+(function walk(dir) {
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) walk(path);
+    else files.push(relative(root, path));
+  }
+})(root);
+
+const top = new Set(["package.json", "README.md", "LICENSE-APACHE", "LICENSE-MIT", "NOTICE"]);
+for (const file of files) {
+  if (!(top.has(file) || file.startsWith("dist/"))) problems.push(`unexpected file ${file}`);
+  if (/(^|\/)(test|tests|__tests__|src|scripts)\//.test(file)) problems.push(`unexpected file ${file}`);
+  if (/\.test\.|\.spec\.|\.tsbuildinfo$/.test(file)) problems.push(`unexpected file ${file}`);
+  if (/\.(ts|mts|cts)$/.test(file) && !/\.d\.(ts|mts|cts)$/.test(file)) problems.push(`TypeScript source ${file}`);
+}
+
+const entries = new Set();
+const collect = (value) => {
+  if (typeof value === "string") entries.add(value);
+  else if (value && typeof value === "object") for (const v of Object.values(value)) collect(v);
+};
+collect(manifest.exports);
+for (const key of ["main", "module", "types", "typings"]) collect(manifest[key]);
+collect(manifest.bin);
+
+const deps = new Set([
+  ...Object.keys(manifest.dependencies ?? {}),
+  ...Object.keys(manifest.peerDependencies ?? {}),
+  ...Object.keys(manifest.optionalDependencies ?? {}),
+]);
+const builtins = new Set(builtinModules);
+const seen = new Set();
+const queue = [];
+for (const entry of entries) {
+  if (entry.includes("*")) {
+    problems.push(`export pattern ${entry} is not checked`);
+    continue;
+  }
+  const file = normalize(entry);
+  if (!existsSync(join(root, file))) problems.push(`exported ${entry} is missing`);
+  else queue.push(file);
+}
+
+// A module specifier or file name: no spaces, brackets or separators.
+const reference =
+  /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["']([^"'\s(){};,]+)["']|new URL\(\s*["']([^"'\s(){};,]+)["']\s*,\s*import\.meta\.url\s*\)/g;
+// The form's one-file script bundles the library, including the default
+// module URLs of its wasm-bindgen glue, which the form never uses: it
+// passes its own pinned modules, checked below from nightside-form.json.
+const bundle = manifest.name === "@starside-io/nightside-form" ? "dist/nightside-form.js" : null;
+while (queue.length > 0) {
+  const file = queue.pop();
+  if (seen.has(file)) continue;
+  seen.add(file);
+  if (!/\.(m?js|d\.ts)$/.test(file)) continue;
+  const text = readFileSync(join(root, file), "utf8");
+  for (const match of text.matchAll(reference)) {
+    const spec = match[1] ?? match[2];
+    const isUrl = match[2] !== undefined;
+    if (isUrl && file === bundle) continue;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(spec) && !spec.startsWith("node:")) continue;
+    if (spec.startsWith("node:") || builtins.has(spec)) continue;
+    if (!isUrl && !spec.startsWith(".")) {
+      const bare = spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0];
+      if (!deps.has(bare)) problems.push(`${file} imports ${spec}, not a dependency`);
+      continue;
+    }
+    const target = normalize(join(dirname(file), spec));
+    if (target.startsWith("..")) problems.push(`${file} refers to ${spec}, outside the package`);
+    else if (!existsSync(join(root, target))) problems.push(`${file} refers to ${spec}, missing`);
+    else queue.push(target);
+  }
+}
+
+if (manifest.name === "@starside-io/nightside-form") {
+  const info = JSON.parse(readFileSync(join(root, "dist/nightside-form.json"), "utf8"));
+  const pairs = [
+    [info.script, info.sha256],
+    [info.wasm, info.wasmSha256],
+    [info.replyWasm, info.replyWasmSha256],
+    [info.discoveryWasm, info.discoveryWasmSha256],
+  ];
+  for (const [name, sha256] of pairs) {
+    const path = join(root, "dist", String(name));
+    if (!name || !existsSync(path)) {
+      problems.push(`nightside-form.json names ${name}, missing`);
+      continue;
+    }
+    const actual = createHash("sha256").update(readFileSync(path)).digest("hex");
+    if (actual !== sha256) problems.push(`dist/${name} does not have the SHA-256 nightside-form.json states`);
+  }
+  const script = readFileSync(join(root, "dist", info.script), "utf8");
+  const pinned = [...script.matchAll(/new URL\(\s*["'](nightside-form[^"'\/]*\.wasm)["']\s*,\s*import\.meta\.url/g)];
+  if (pinned.length !== 3) problems.push(`${info.script} pins ${pinned.length} modules, not 3`);
+  for (const [, name] of pinned) {
+    if (!existsSync(join(root, "dist", name))) problems.push(`${info.script} loads ${name}, missing`);
+  }
+}
+
+if (problems.length > 0) {
+  for (const problem of [...new Set(problems)]) console.error(`  ${problem}`);
+  process.exit(1);
+}
+console.log(`${files.length} files, ${entries.size} export targets and ${seen.size} files reached from them present`);
+CHECK
+
+# Pack and check all four first, so a bad tarball stops the run before
+# anything is published.
+tarballs=()
 for entry in "${packages[@]}"; do
   dir=${entry%% *}
   name=${entry#* }
@@ -147,6 +275,7 @@ for entry in "${packages[@]}"; do
   base=${name#@}
   tarball=$work/${base//\//-}-$version.tgz
   [ -f "$tarball" ] || die "pnpm pack wrote no tarball for $name ($tarball)"
+  tarballs+=("$tarball")
 
   printf '\npublish: %s\n' "$name"
   npm pack --dry-run "$tarball"
@@ -156,17 +285,26 @@ for entry in "${packages[@]}"; do
   if tar -xOzf "$tarball" package/package.json | grep -q '"workspace:'; then
     die "$name still has a workspace: range in its packed package.json"
   fi
+  extracted=$work/extract-$dir
+  mkdir -p "$extracted"
+  tar -xzf "$tarball" -C "$extracted"
+  printf 'publish: contents of %s: ' "$name"
+  node "$work/check-package.mjs" "$extracted/package" || die "$name: the tarball is missing files or holds files it should not"
+done
 
-  if [ "$dry_run" = true ]; then
-    continue
-  fi
+if [ "$dry_run" = true ]; then
+  printf '\npublish: dry run done, nothing was published\n'
+  exit 0
+fi
+
+index=0
+for entry in "${packages[@]}"; do
+  name=${entry#* }
+  tarball=${tarballs[$index]}
+  index=$((index + 1))
   if npm view "$name@$version" version >/dev/null 2>&1; then
     printf 'publish: %s@%s is already published\n' "$name" "$version"
     continue
   fi
   npm publish "$tarball" --access public --tag "$dist_tag" --provenance=false
 done
-
-if [ "$dry_run" = true ]; then
-  printf '\npublish: dry run done, nothing was published\n'
-fi

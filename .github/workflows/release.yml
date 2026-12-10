@@ -79,12 +79,16 @@ jobs:
             exit 1
           }
           version=${TAG#v}
-          crate=$(cargo metadata --locked --no-deps --format-version 1 |
-            jq -r '.packages[] | select(.name == "nightside-cli") | .version')
-          [ "$crate" = "$version" ] || {
-            echo "::error::tag $TAG does not match nightside-cli $crate"
+          # Every crate the crates job publishes (publish not false).
+          mismatched=$(cargo metadata --locked --no-deps --format-version 1 |
+            jq -r --arg v "$version" '.packages[] | select(.publish != []) | select(.version != $v) | "\(.name) \(.version)"')
+          [ -z "$mismatched" ] || {
+            echo "::error::tag $TAG does not match these crate versions: $(echo "$mismatched" | tr '\n' ',' | sed 's/,$//')"
             exit 1
           }
+          # The crates job's publish order lists every publishable crate,
+          # each after the nightside-* crates it depends on.
+          sh packaging/crates.sh check
           for package in js carrier-http drop form; do
             name=$(jq -r .name "packages/$package/package.json")
             found=$(jq -r .version "packages/$package/package.json")
@@ -558,8 +562,9 @@ jobs:
         id: auth
         if: env.HAS_CARGO_TOKEN != 'true'
 
-      # In dependency order. A crate with publish = false, or already on
-      # crates.io at this version (a re-run), is skipped. With the
+      # In the order of packaging/crates.sh, which the plan job checked
+      # against the dependency graph. A crate with publish = false, or
+      # already on crates.io at this version (a re-run), is skipped. With the
       # CARGO_REGISTRY_TOKEN secret of the release environment set, cargo
       # publishes with that token; without it, with the trusted publishing
       # token from the step above.
@@ -582,7 +587,7 @@ jobs:
           fi
           unset SECRET_TOKEN OIDC_TOKEN
           metadata=$(cargo metadata --locked --no-deps --format-version 1)
-          for crate in nightside-core nightside-armor nightside-protocol nightside-carriers nightside-drop nightside-cli; do
+          for crate in $(sh packaging/crates.sh order); do
             publish=$(printf '%s' "$metadata" |
               jq -c --arg name "$crate" '.packages[] | select(.name == $name) | .publish')
             if [ "$publish" = "[]" ]; then

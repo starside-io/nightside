@@ -9,7 +9,7 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["nightside", "cli", "post-quantum", "hpke", "encryption"]
 categories = ["command-line-utilities", "cryptography"]
-include = ["src/**/*", "README.md", "LICENSE-APACHE", "LICENSE-MIT"]
+include = ["src/**/*", "README.md", "NOTICE", "LICENSE-APACHE", "LICENSE-MIT"]
 
 [lib]
 name = "nightside_cli"

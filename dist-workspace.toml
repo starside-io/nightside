@@ -34,6 +34,11 @@ targets = [
     "aarch64-pc-windows-msvc",
     "x86_64-pc-windows-msvc",
 ]
+# Besides the binary and the files dist adds by itself (README.md and the
+# LICENSE-* files of nightside-cli), every archive carries nightside-cli's
+# NOTICE: the binary embeds the EFF large wordlist (CC BY 4.0), whose
+# attribution travels with it. The path is relative to this file.
+include = ["crates/nightside-cli/NOTICE"]
 unix-archive = ".tar.gz"
 windows-archive = ".zip"
 # GitHub already attaches the source archives of the tag.

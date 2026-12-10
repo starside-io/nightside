@@ -28,6 +28,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const WRAPPER = join(ROOT, "packages/cli");
 const LICENSES = ["LICENSE-APACHE", "LICENSE-MIT"];
+// The binary embeds the EFF large wordlist (CC BY 4.0), so its attribution
+// in nightside-cli's NOTICE goes into every package, as in the archives.
+const NOTICE = join(ROOT, "crates/nightside-cli/NOTICE");
 const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 const REPOSITORY = {
   type: "git",
@@ -61,6 +64,7 @@ async function copyLicenses(to) {
   for (const name of LICENSES) {
     await copyFile(join(ROOT, name), join(to, name));
   }
+  await copyFile(NOTICE, join(to, "NOTICE"));
 }
 
 /**
@@ -94,7 +98,7 @@ export async function buildPlatformPackage({ platform, binary, version, outDir }
     homepage: "https://github.com/starside-io/nightside",
     os: [platform.os],
     cpu: [platform.cpu],
-    files: ["bin", ...LICENSES, "README.md"],
+    files: ["bin", ...LICENSES, "NOTICE", "README.md"],
     publishConfig: { access: "public", provenance: true },
   });
   return dir;
@@ -117,6 +121,9 @@ export async function buildWrapperPackage({ version, platforms, outDir }) {
 
   delete manifest.private;
   delete manifest.scripts;
+  if (!manifest.files.includes("NOTICE")) {
+    manifest.files = [...manifest.files, "NOTICE"];
+  }
   delete manifest.devDependencies;
   manifest.version = version;
   manifest.optionalDependencies = Object.fromEntries(

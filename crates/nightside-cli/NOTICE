@@ -1,0 +1,22 @@
+nightside-cli
+Licensed under Apache-2.0 OR MIT, except for the material named below.
+
+The `nightside` binary includes the EFF large wordlist, compiled in from
+the file src/eff_large_wordlist.txt of the nightside-core crate (its
+cargo feature `receipt`, which nightside-cli enables).
+
+  The EFF large wordlist for passphrases, by Joseph Bonneau for the
+  Electronic Frontier Foundation (EFF), 2016, from
+  https://www.eff.org/dice
+  Source file: https://www.eff.org/files/2016/07/18/eff_large_wordlist.txt
+  (SHA-256 addd35536511597a02fa0a9ff1e5284677b8883b83e986e43f15a3db996b903e)
+
+  Licensed under the Creative Commons Attribution 4.0 International
+  License (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/, as
+  EFF states for the original material on its website at
+  https://www.eff.org/copyright.
+
+  Changes: the five-digit dice numbers and the tab after each were
+  removed, leaving the 7,776 words, one per line, in the original order.
+  The words themselves are unchanged. The crate's tests rebuild the
+  original file from this one and check its SHA-256.
