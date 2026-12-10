@@ -506,6 +506,22 @@ impl DropHandler {
         boxed(self.inner.start(request))
     }
 
+    /// Commits an envelope that came by another carrier than a request
+    /// body, with the compact cap `cap` (exact up to 2^53), at Unix time
+    /// `now`; returns the first step, driven by `resume` until its
+    /// `committed` step.
+    pub fn commit(&mut self, now: f64, cap: f64, envelope: &[u8]) -> Result<Box<[u8]>, JsValue> {
+        // Safe non-negative integers only.
+        let whole = |v: f64| {
+            (v.is_finite() && v >= 0.0 && v.fract() == 0.0 && v <= 9_007_199_254_740_991.0)
+                .then_some(v as u64)
+        };
+        match (whole(now), whole(cap)) {
+            (Some(now), Some(cap)) => boxed(self.inner.commit(now, cap, envelope)),
+            _ => boxed(Err(Error::Layout)),
+        }
+    }
+
     /// Resumes a waiting request with its store reply; returns the next
     /// step.
     pub fn resume(&mut self, reply: &[u8]) -> Result<Box<[u8]>, JsValue> {

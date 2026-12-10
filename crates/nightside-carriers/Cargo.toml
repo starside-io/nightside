@@ -17,6 +17,10 @@ nightside-core = { workspace = true }
 # (spec/carriers/http.md H18 step 5), for the drop side only. No feature;
 # it depends on nightside-core alone.
 nightside-armor = { workspace = true, optional = true }
+# The DNS message codec (spec/carriers/dns.md, Packages), for the `dns`
+# feature only. Already in the workspace; it depends on nightside-core
+# alone and does no I/O.
+nightside-discovery = { workspace = true, optional = true }
 
 # Test vector generation only (examples/http-vectors.rs and its tests):
 # raw signatures over chosen bytes and the generator draws, straight
@@ -40,7 +44,42 @@ client = ["nightside-core/open"]
 # An in-memory store (http::MemoryStore) for tests of this crate and of
 # the drops built on it. Enables no dependency.
 test-util = []
+# The file carrier (spec/carriers/file.md): the first-byte rule of E3,
+# which reads armor with nightside-armor (A3), the default name of E2 and
+# the reader steps of E7. No I/O.
+file = ["dep:nightside-armor"]
+# The QR carrier (spec/carriers/qr.md): the frame codec of Q2 and Q3 and
+# the set builder of Q4. No I/O, no dependency.
+qr = []
+# The DNS carrier (spec/carriers/dns.md): frame names (N3), the assembly
+# of N4 and the answers of N5, over the DNS message codec of
+# nightside-discovery. Handing a joined envelope to the H6 checks also
+# needs `drop`. No I/O.
+dns = ["dep:nightside-discovery"]
+# The folder carrier (spec/carriers/folder.md): the names of F2 and the
+# reader decisions of F4. No I/O, no dependency.
+folder = []
 
 [[example]]
 name = "http-vectors"
 required-features = ["drop", "client"]
+
+# The generators of the 0.5 carrier vectors, one per carrier, each writing
+# its own directory under test-vectors/v1/. `drop` verifies descriptors
+# (file E6, folder F6) and runs the H6 checks (dns N4); `test-util` gives
+# the dns generator an in-memory store.
+[[example]]
+name = "file-vectors"
+required-features = ["file", "drop"]
+
+[[example]]
+name = "qr-vectors"
+required-features = ["qr"]
+
+[[example]]
+name = "dns-vectors"
+required-features = ["dns", "drop", "test-util"]
+
+[[example]]
+name = "folder-vectors"
+required-features = ["folder", "drop"]

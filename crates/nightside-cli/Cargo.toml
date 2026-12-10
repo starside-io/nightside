@@ -28,8 +28,10 @@ nightside-core = { workspace = true, features = ["seal", "open", "std", "receipt
 # bytes.
 nightside-discovery = { workspace = true }
 # The HTTP carrier's requests and response checks (`client`), and the
-# compact cap of a carrier (`drop`, which adds no crate).
-nightside-carriers = { workspace = true, features = ["client", "drop"] }
+# compact cap of a carrier (`drop`, which adds no crate). The 0.5 carriers'
+# rules (`file`, `qr`, `dns`, `folder`), each with no I/O; `dns` adds
+# nightside-discovery, already a dependency here.
+nightside-carriers = { workspace = true, features = ["client", "drop", "file", "qr", "dns", "folder"] }
 # The armor text form of an envelope (spec/armor.md): `seal --armor`, and
 # `open` and `inspect` reading either form of a .nightside file.
 nightside-armor = { workspace = true, default-features = false }
@@ -39,7 +41,7 @@ zeroize.workspace = true
 
 # The end-to-end tests run the drop server in process, on a real socket.
 [dev-dependencies]
-nightside-drop = { workspace = true }
+nightside-drop = { workspace = true, features = ["dns"] }
 
 # The only crate dist packages (dist-workspace.toml sets dist = false for the
 # rest of the workspace, nightside-drop's binary included).

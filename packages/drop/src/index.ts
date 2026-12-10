@@ -175,11 +175,32 @@ export interface RequestInfo {
   via?: string;
 }
 
+/** What `commit` did with an envelope. */
+export interface CommitResult {
+  /**
+   * The status `POST {addr}/messages` gives the same envelope: 2xx when it
+   * is committed or already held.
+   */
+  status: number;
+  /** The error code (H4) of the check that failed; absent on success and on a bare 500. */
+  code?: string;
+}
+
 export interface Drop {
   /** Answers one request. Never rejects: a failure is a 500. */
   fetch(request: Request, info?: RequestInfo): Promise<Response>;
   /** The same, for host adapters that do not build a `Request` (see `serve.js`). */
   handle(request: RawRequest): Promise<RawResponse>;
+  /**
+   * Commits an envelope that came by another carrier than a request body,
+   * such as one the DNS carrier joined from its frames
+   * (spec/carriers/dns.md, N4): H6 steps 3 to 11 with the smaller of `cap`
+   * and the descriptor's `limits.compact` as the compact cap of step 3,
+   * then room and commit through the store, exactly as
+   * `POST {addr}/messages` commits. The rate (step 1) is the caller's.
+   * Never rejects: a failure is a 500.
+   */
+  commit(envelope: Uint8Array, options: { cap: number }): Promise<CommitResult>;
   /**
    * Removes dead chunks (H29: of uploads that expired uncommitted, or whose
    * message expired or was acknowledged), then calls the store's own
@@ -198,6 +219,7 @@ export interface Drop {
 
 const STEP_DONE = 0;
 const STEP_SWEPT = 2;
+const STEP_COMMITTED = 3;
 /** Store operations of one lazy sweep (see `DropOptions.lazySweep`). */
 export const LAZY_SWEEP_OPERATIONS = 256;
 const SWEEP_INTERVAL = 3_600;
@@ -617,8 +639,54 @@ export async function createDrop(options: DropOptions): Promise<Drop> {
     }
   }
 
+  async function commit(envelope: Uint8Array, { cap }: { cap: number }): Promise<CommitResult> {
+    if (!(Number.isSafeInteger(cap) && cap >= 0)) {
+      throw new RangeError("cap");
+    }
+    const now = Math.max(0, Math.floor(clock()));
+    let waiting: number | undefined;
+    try {
+      if (trapped) {
+        return { status: 500 };
+      }
+      let step = handler.commit(now, cap, envelope);
+      for (;;) {
+        const r = new LayoutReader(step);
+        if (r.u32() === STEP_COMMITTED) {
+          const status = r.u32();
+          const code = r.text();
+          r.finish();
+          return code === "" ? { status } : { status, code };
+        }
+        waiting = r.u32();
+        const reply = await perform(store, r, waiting, now);
+        if (trapped) {
+          return { status: 500 };
+        }
+        waiting = undefined;
+        step = handler.resume(reply);
+      }
+    } catch (e) {
+      if (isTrap(e)) {
+        trapped = true;
+      }
+      return { status: 500 };
+    } finally {
+      if (waiting !== undefined && !trapped) {
+        try {
+          handler.abort(waiting);
+        } catch (e) {
+          if (isTrap(e)) {
+            trapped = true;
+          }
+        }
+      }
+    }
+  }
+
   return {
     handle,
+    commit,
     sweep(sweepOptions: { maxOperations?: number } = {}): Promise<SweepResult> {
       if (trapped) {
         return Promise.resolve({ removed: 0, done: false });

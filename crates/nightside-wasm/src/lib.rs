@@ -391,6 +391,14 @@
 //! on (H32 to H34); they are on by default, and off every receipt and reply
 //! path answers 404 and nothing is filed.
 //!
+//! `commit(now, cap, envelope)` commits an envelope that came by another
+//! carrier than a request body, such as one the DNS carrier joined
+//! (spec/carriers/dns.md, N4): H6 steps 3 to 11 with the smaller of `cap`
+//! and `limits.compact` as the compact cap, then the store, as
+//! `POST {addr}/messages` commits. It is driven by `resume` like a request
+//! until its `committed` step, which carries the status the same body gets
+//! at `POST {addr}/messages` and the error code, empty on success.
+//!
 //! ```text
 //! request = text method, text target (exactly as received),
 //!           list Authorization values, list Content-Type values,
@@ -403,6 +411,7 @@
 //! step    = u32 0, u32 status, u32 n, n x (text name, text value), bytes body
 //!         | u32 1, u32 handle, op
 //!         | u32 2, u64 removed                          swept
+//!         | u32 3, u32 status, text code (empty: none)  committed
 //! op      = u32 0, bytes key, bytes value, u64 expiry     put
 //!         | u32 1, bytes key                              get
 //!         | u32 2, bytes prefix, bytes start, u32 limit   list

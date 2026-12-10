@@ -59,6 +59,21 @@ jobs:
       - name: Clippy (nightside-carriers, client)
         run: cargo clippy -p nightside-carriers --all-targets --no-default-features --features client -- -D warnings
 
+      - name: Clippy (nightside-carriers, file)
+        run: cargo clippy -p nightside-carriers --all-targets --no-default-features --features file -- -D warnings
+
+      - name: Clippy (nightside-carriers, qr)
+        run: cargo clippy -p nightside-carriers --all-targets --no-default-features --features qr -- -D warnings
+
+      - name: Clippy (nightside-carriers, dns)
+        run: cargo clippy -p nightside-carriers --all-targets --no-default-features --features dns -- -D warnings
+
+      - name: Clippy (nightside-carriers, folder)
+        run: cargo clippy -p nightside-carriers --all-targets --no-default-features --features folder -- -D warnings
+
+      - name: Clippy (nightside-drop, dns)
+        run: cargo clippy -p nightside-drop --all-targets --features dns -- -D warnings
+
       - name: Test (default features)
         run: cargo test --workspace
 
@@ -85,6 +100,18 @@ jobs:
 
       - name: Build nightside-carriers for wasm32 with client
         run: cargo build -p nightside-carriers --no-default-features --features client --target wasm32-unknown-unknown
+
+      - name: Build nightside-carriers for wasm32 with file
+        run: cargo build -p nightside-carriers --no-default-features --features file --target wasm32-unknown-unknown
+
+      - name: Build nightside-carriers for wasm32 with qr
+        run: cargo build -p nightside-carriers --no-default-features --features qr --target wasm32-unknown-unknown
+
+      - name: Build nightside-carriers for wasm32 with dns
+        run: cargo build -p nightside-carriers --no-default-features --features dns --target wasm32-unknown-unknown
+
+      - name: Build nightside-carriers for wasm32 with folder
+        run: cargo build -p nightside-carriers --no-default-features --features folder --target wasm32-unknown-unknown
 
       # "No unsafe in the core" (RELEASING.md, step 2). The compiler enforces
       # it through #![forbid(unsafe_code)] in nightside-core, which no inner
@@ -172,9 +199,10 @@ jobs:
           cargo install --locked --version "$version" --root target/tools wasm-bindgen-cli
 
       # The JS tests run target/debug/nightside and target/debug/nightside-drop
-      # and skip their cases when either binary is missing.
+      # and skip their cases when either binary is missing. The drop is built
+      # with its dns feature, for the DNS carrier's name server.
       - name: Build the nightside CLI and drop
-        run: cargo build -p nightside-cli -p nightside-drop
+        run: cargo build -p nightside-cli -p nightside-drop --features nightside-drop/dns
 
       # No version input: the action reads "packageManager" (pnpm@10.32.1)
       # from package.json, so the version lives in one place.

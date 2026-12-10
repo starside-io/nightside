@@ -1,0 +1,42 @@
+{
+  "name": "@starside-io/nightside-carrier-folder",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Folder carrier for Nightside: write sealed messages into a shared folder and read them back, in Node.",
+  "license": "Apache-2.0 OR MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/starside-io/nightside.git",
+    "directory": "packages/carrier-folder"
+  },
+  "homepage": "https://github.com/starside-io/nightside",
+  "keywords": [
+    "nightside",
+    "carrier",
+    "folder",
+    "encryption",
+    "post-quantum"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE-APACHE",
+    "LICENSE-MIT"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "lint": "biome check .",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@starside-io/nightside": "workspace:*"
+  }
+}

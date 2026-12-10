@@ -13,6 +13,7 @@ use nightside_core::{
 };
 
 use crate::args::{self, Opt, usage};
+use crate::carrier_file;
 use crate::cmd_receipt::show_phrase;
 use crate::entropy::entropy;
 use crate::envfile::{self, Input};
@@ -24,13 +25,16 @@ use crate::{Io, note, write_out};
 const CMD: &str = "seal";
 
 pub(crate) const HELP: &str = "\
-Usage: nightside seal --to DESCRIPTOR --out FILE [--fingerprint FP]
+Usage: nightside seal --to DESCRIPTOR --out FILE|DIR [--fingerprint FP]
          [--type TYPE] [--profile NAME] [--suite NAME] [--from TEXT]
          [--message FILE] [--file PATH]... [--armor] [--no-receipt]
 
 Verify the descriptor's owner signatures, then seal the message and files to
 every recipient in it that has a key for the chosen suite, and write the
 envelope to FILE ('-' for standard output). FILE is never overwritten.
+Given a directory DIR, write DIR/ID.nightside, ID the envelope id (52
+characters), under a temporary name renamed once it is complete
+(spec/carriers/file.md, E2 and E4).
 
 With --armor, FILE gets the envelope as an armor text block instead of the
 binary envelope: a -----BEGIN NIGHTSIDE MESSAGE----- line, base64 in lines
@@ -62,7 +66,8 @@ them down. Other profiles never carry a receipt.
 
 Options:
   --to DESCRIPTOR    The owner's signed descriptor ('-' for standard input)
-  --out FILE         Where to write the envelope
+  --out FILE|DIR     Where to write the envelope: a new file, '-', or a
+                     directory to write ID.nightside into
   --fingerprint FP   The owner fingerprint you expect (52 characters). If
                      given and the descriptor's differs, nothing is sealed.
                      If not given, the fingerprint is printed unchecked
@@ -107,6 +112,7 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
 
     // The descriptor: decoded and verified before anything else is read.
     let descriptor_bytes = read_input(to, io)?;
+    carrier_file::expect_descriptor(&descriptor_bytes)?;
     let descriptor = Descriptor::decode(&descriptor_bytes)
         .map_err(|e| CliError::failure(format!("not a valid descriptor: {e}")))?;
     descriptor
@@ -135,7 +141,9 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
             prepared.envelope_len
         )));
     }
-    if armor || is_dash(out) {
+    if let Some(dir) = carrier_file::out_dir(out)? {
+        carrier_file::seal_into_dir(&dir, prepared, armor, io)?;
+    } else if armor || is_dash(out) {
         let envelope = prepared.into_memory(io)?;
         let bytes = output_bytes(envelope, armor)?;
         crate::files::write_output(out, &bytes, Mode::Public, io)?;

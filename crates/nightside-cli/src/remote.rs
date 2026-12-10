@@ -434,6 +434,7 @@ pub(crate) fn descriptor(
         }
         Source::File(path) => {
             let bytes = read_input(path, io)?;
+            crate::carrier_file::expect_descriptor(&bytes)?;
             let descriptor = Descriptor::decode(&bytes)
                 .map_err(|e| CliError::failure(format!("not a valid descriptor: {e}")))?;
             descriptor

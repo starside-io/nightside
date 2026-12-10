@@ -791,6 +791,49 @@ impl HttpDrop {
         }
     }
 
+    /// Commits an envelope that came by another carrier than an HTTP
+    /// request body, such as one the DNS carrier joined from its frames
+    /// (spec/carriers/dns.md, N4): H6 steps 3 to 11 on `envelope`, with
+    /// the smaller of `cap` and `limits.compact` as the compact cap of
+    /// step 3, then room and commit through the store, exactly as
+    /// `POST {addr}/messages` commits (the same store entries, expiry and
+    /// receipt). Steps 1 and 2 (rate and media type) are the caller's.
+    ///
+    /// Returns the first step, as [`Self::start`] does. The final
+    /// response is the one `POST {addr}/messages` would give: 2xx when the
+    /// envelope is committed or already held, otherwise the error of the
+    /// first check that fails, named by [`Response::code`].
+    pub fn commit_envelope(&self, now: u64, cap: u64, envelope: &[u8]) -> Step {
+        // A carrier entry of its own, so that step 3 uses `cap` and not
+        // the `max` of an http or onion entry. Only its `max` is read.
+        let carrier = Carrier {
+            kind: CarrierKind::Dns,
+            addrs: Vec::new(),
+            max: Some(cap),
+        };
+        self.commit(now, Some(&carrier), envelope, None)
+    }
+
+    /// [`Self::commit_envelope`] against a synchronous store.
+    pub fn commit_envelope_sync<S: Store + ?Sized>(
+        &self,
+        now: u64,
+        cap: u64,
+        envelope: &[u8],
+        store: &mut S,
+    ) -> Response {
+        let mut step = self.commit_envelope(now, cap, envelope);
+        loop {
+            match step {
+                Step::Done(response) => return response,
+                Step::Store(op, pending) => {
+                    let reply = apply(store, &op, now);
+                    step = pending.resume(reply);
+                }
+            }
+        }
+    }
+
     /// Starts handling one request: every check that needs no store, in
     /// the order of H1, H6 and H7, then the first store operation, if
     /// any.

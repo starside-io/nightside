@@ -10,7 +10,7 @@
     { "id": "@starside-io/nightside/discovery", "kind": "js", "gzipBytes": 20480 },
     { "id": "@starside-io/nightside-carrier-http", "kind": "js", "gzipBytes": 31744 },
     { "id": "@starside-io/nightside-carrier-http/upload", "kind": "js", "gzipBytes": 27648 },
-    { "id": "@starside-io/nightside-drop", "kind": "js", "gzipBytes": 12288 },
+    { "id": "@starside-io/nightside-drop", "kind": "js", "gzipBytes": 15360 },
     { "id": "@starside-io/nightside-drop/file-store", "kind": "js", "gzipBytes": 6144 },
     { "id": "@starside-io/nightside-form", "kind": "js", "gzipBytes": 74752 },
     { "id": "@starside-io/nightside-form/nightside-form", "kind": "js", "gzipBytes": 25600 },

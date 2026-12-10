@@ -18,13 +18,35 @@ importers:
         specifier: 7.0.2
         version: 7.0.2
 
-  packages/carrier-dns: {}
+  packages/carrier-dns:
+    dependencies:
+      '@starside-io/nightside':
+        specifier: workspace:*
+        version: link:../js
+    devDependencies:
+      '@starside-io/nightside-drop':
+        specifier: workspace:*
+        version: link:../drop
+
+  packages/carrier-file:
+    dependencies:
+      '@starside-io/nightside':
+        specifier: workspace:*
+        version: link:../js
+
+  packages/carrier-folder:
+    dependencies:
+      '@starside-io/nightside':
+        specifier: workspace:*
+        version: link:../js
 
   packages/carrier-http:
     dependencies:
       '@starside-io/nightside':
         specifier: workspace:*
         version: link:../js
+
+  packages/carrier-qr: {}
 
   packages/cli: {}
 

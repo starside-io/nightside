@@ -72,6 +72,7 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
         return open_file(Path::new(envelope_path), &out_dir, &keys, io);
     }
     let file = read_input(envelope_path, io)?;
+    crate::carrier_file::expect_message(&file)?;
     let envelope = read_envelope_file(&file)?;
 
     let opened = open_message(&envelope, &keys)

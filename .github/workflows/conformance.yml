@@ -44,9 +44,10 @@ jobs:
           cargo install --locked --version "$version" --root target/tools wasm-bindgen-cli
 
       # The Rust binding: the suite runs target/debug/nightside and
-      # target/debug/nightside-drop.
+      # target/debug/nightside-drop, the drop with its dns feature for the
+      # DNS carrier's name server (check 14).
       - name: Build the nightside CLI and drop
-        run: cargo build -p nightside-cli -p nightside-drop
+        run: cargo build -p nightside-cli -p nightside-drop --features nightside-drop/dns
 
       # Check 5 runs target/debug/examples/armor-tool; built here so the
       # suite does not compile it during the run.

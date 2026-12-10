@@ -12,6 +12,8 @@
 //! - [`log`]: the optional request log, with only what H14 allows.
 //! - [`time`]: the clock and the two time formats.
 //! - `signal` (Unix): `SIGTERM` and `SIGINT` as a clean stop.
+//! - `dns` (feature `dns`): the DNS carrier's name server
+//!   (spec/carriers/dns.md, N4), started by `--dns-listen`. Not built yet.
 //!
 //! The drop holds the owner's signed descriptor and sealed envelopes. It
 //! never holds a private key and has no option to load one.
@@ -36,6 +38,8 @@ use std::time::Duration;
 
 use nightside_carriers::http::HttpDrop;
 
+#[cfg(feature = "dns")]
+pub mod dns;
 pub mod log;
 pub mod server;
 #[cfg(unix)]
@@ -77,6 +81,7 @@ Usage: nightside-drop --descriptor FILE --store DIR [--listen ADDR:PORT]
          [--form-script FILE --form-wasm FILE
           [--form-reply-wasm FILE] [--form-discovery-wasm FILE]]
          [--no-uploads | --max-open-uploads COUNT] [--no-receipts]
+         [--dns-listen ADDR:PORT]
 
 Serve the owner's signed descriptor and take sealed envelopes for the
 owner, over plain HTTP. Put a TLS reverse proxy or an onion service in
@@ -151,6 +156,14 @@ Options:
                      GET {addr}/receipts/{token} and POST
                      {addr}/replies/{receipt-id} with 404, as a drop
                      before 0.4 does. Messages are taken either way
+  --dns-listen ADDR:PORT
+                     Also answer DNS on ADDR:PORT, UDP and TCP, as the
+                     authoritative name server of the zone of the
+                     descriptor's dns carrier (spec/carriers/dns.md),
+                     committing the messages it receives into the same
+                     store. ADDR is an IP address, such as 0.0.0.0:53.
+                     Only in a nightside-drop built with the dns feature.
+                     Off by default
   -h, --help         Print this help
   -V, --version      Print the version
 
@@ -179,6 +192,9 @@ pub struct Options {
     /// Whether to offer receipts and replies (`--no-receipts` turns this
     /// off).
     pub receipts: bool,
+    /// `--dns-listen`: where the DNS carrier's name server listens, UDP
+    /// and TCP, if it is on. Only set with the `dns` feature.
+    pub dns_listen: Option<SocketAddr>,
 }
 
 impl Default for Options {
@@ -190,6 +206,7 @@ impl Default for Options {
             uploads: true,
             max_open_uploads: None,
             receipts: true,
+            dns_listen: None,
         }
     }
 }
@@ -273,7 +290,7 @@ fn number(name: &str, value: &OsStr) -> Result<u64, Failure> {
 /// [`Failure::Usage`] for an unknown, repeated or malformed option, or a
 /// missing required one.
 pub fn parse_args(args: &[OsString]) -> Result<Command, Failure> {
-    const VALUED: [&str; 11] = [
+    const VALUED: [&str; 12] = [
         "form-reply-wasm",
         "form-discovery-wasm",
         "descriptor",
@@ -285,6 +302,7 @@ pub fn parse_args(args: &[OsString]) -> Result<Command, Failure> {
         "form-script",
         "form-wasm",
         "max-open-uploads",
+        "dns-listen",
     ];
     const FLAGS: [&str; 4] = ["log", "no-script", "no-uploads", "no-receipts"];
     let mut values: Vec<(&'static str, Option<OsString>)> = Vec::new();
@@ -365,6 +383,7 @@ pub fn parse_args(args: &[OsString]) -> Result<Command, Failure> {
         ),
         None => None,
     };
+    let dns_listen = value("dns-listen").map(dns_listen).transpose()?;
     let no_script = values.iter().any(|(n, _)| *n == "no-script");
     let onion_location = match value("onion-location") {
         Some(v) if no_script => Some(
@@ -399,6 +418,7 @@ pub fn parse_args(args: &[OsString]) -> Result<Command, Failure> {
             uploads,
             max_open_uploads,
             receipts: !values.iter().any(|(n, _)| *n == "no-receipts"),
+            dns_listen,
         },
         pages: Pages {
             no_script,
@@ -408,6 +428,27 @@ pub fn parse_args(args: &[OsString]) -> Result<Command, Failure> {
             form_discovery_wasm,
         },
     })))
+}
+
+/// The value of `--dns-listen`: an IP address and a port.
+#[cfg(feature = "dns")]
+fn dns_listen(value: &OsStr) -> Result<SocketAddr, Failure> {
+    let text = value
+        .to_str()
+        .ok_or_else(|| usage("--dns-listen is not valid UTF-8"))?;
+    text.parse().map_err(|_| {
+        usage(format!(
+            "--dns-listen must be an IP address and a port, such as 0.0.0.0:53, got '{text}'"
+        ))
+    })
+}
+
+/// `--dns-listen` in a build without the `dns` feature: refused.
+#[cfg(not(feature = "dns"))]
+fn dns_listen(_: &OsStr) -> Result<SocketAddr, Failure> {
+    Err(usage(
+        "--dns-listen needs a nightside-drop built with the dns feature",
+    ))
 }
 
 /// Reads a file of at most `max` bytes; `what` names it in the error.
@@ -548,9 +589,27 @@ pub fn run_server(
     };
     let log = options.log.then(|| out.clone());
     let context = Arc::new(Context::new(drop, store, options.clock, log));
+    // The DNS carrier's name server (spec/carriers/dns.md, N4), on the
+    // same context: the same descriptor, handler and store.
+    #[cfg(feature = "dns")]
+    let dns = match options.dns_listen {
+        Some(addr) => match dns::spawn(addr, &context, out, stop) {
+            Ok(threads) => threads,
+            Err(failure) => {
+                stop.store(true, Ordering::Relaxed);
+                let _ = sweeper.join();
+                return Err(failure);
+            }
+        },
+        None => Vec::new(),
+    };
     server::serve(listener, &context, stop);
     stop.store(true, Ordering::Relaxed);
     let _ = sweeper.join();
+    #[cfg(feature = "dns")]
+    for thread in dns {
+        let _ = thread.join();
+    }
     Ok(())
 }
 
@@ -649,6 +708,39 @@ mod tests {
     }
 
     #[test]
+    fn dns_listen_needs_the_dns_feature() {
+        let parsed = parse_args(&os(&[
+            "--descriptor",
+            "d",
+            "--store",
+            "s",
+            "--dns-listen",
+            "127.0.0.1:5353",
+        ]));
+        #[cfg(feature = "dns")]
+        {
+            let Ok(Command::Serve(a)) = parsed else {
+                panic!("did not parse");
+            };
+            assert_eq!(
+                a.options.dns_listen,
+                Some(SocketAddr::from(([127, 0, 0, 1], 5353)))
+            );
+            let bad = parse_args(&os(&[
+                "--descriptor",
+                "d",
+                "--store",
+                "s",
+                "--dns-listen",
+                "localhost:53",
+            ]));
+            assert!(matches!(bad, Err(Failure::Usage(_))));
+        }
+        #[cfg(not(feature = "dns"))]
+        assert!(matches!(parsed, Err(Failure::Usage(_))));
+    }
+
+    #[test]
     fn parses() {
         let Ok(Command::Serve(a)) = parse_args(&os(&[
             "--descriptor",
@@ -672,6 +764,7 @@ mod tests {
                 uploads: true,
                 max_open_uploads: None,
                 receipts: true,
+                dns_listen: None,
             }
         );
         assert_eq!(parse_args(&os(&["--help"])), Ok(Command::Help));

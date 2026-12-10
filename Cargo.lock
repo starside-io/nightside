@@ -977,6 +977,7 @@ dependencies = [
  "libcrux-sha2",
  "nightside-armor",
  "nightside-core",
+ "nightside-discovery",
 ]
 
 [[package]]

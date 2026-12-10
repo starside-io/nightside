@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 //! `nightside inbox`: lists, fetches, opens and acknowledges the owner's
-//! messages at a drop (spec/carriers/http.md, H7 to H10).
+//! messages at a drop (spec/carriers/http.md, H7 to H10). `--folder` hands
+//! over to `carrier_folder` before anything else.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -15,6 +16,7 @@ use nightside_carriers::http::{
 use nightside_core::{Descriptor, EnvelopeId, FULL, Header, open_head, sealed_chunk_len};
 
 use crate::args::{self, Opt, usage};
+use crate::carrier_folder;
 use crate::cmd_open::{PartFail, open_message, open_part, place, write_parts};
 use crate::cmd_seal::SHOW_PROGRESS;
 use crate::entropy::entropy;
@@ -40,6 +42,8 @@ Usage: nightside inbox --at WHERE [--key KEYFILE] --out-dir DIR
          [--tor-proxy socks5h://HOST:PORT] [--via onion|http]
        nightside inbox --at WHERE [--key KEYFILE] --list [--doh URL]
          [--tor-proxy socks5h://HOST:PORT] [--via onion|http]
+       nightside inbox --folder DIR [--key KEYFILE] --out-dir DIR
+         [--no-ack]
 
 Fetch and verify the drop's descriptor, check that its owner key is the key
 file's, and call the drop's owner endpoints, each request signed with both
@@ -89,9 +93,19 @@ deletes, messages that failed to open.
 A request refused with 401 is often a clock more than 300 seconds off; the
 error shows the drop's Date and this computer's clock.
 
+Folders (spec/carriers/folder.md). With --folder DIR instead of --at, read
+the messages senders wrote into the folder DIR (ID.nightside, ID the
+envelope id): each one whose bytes give that id is opened and written to
+the output directory as above, then removed from DIR, its only
+acknowledgement; with --no-ack nothing is removed. A file that does not
+decode yet (still arriving) is left for the next run, and one whose
+bytes give another id is left and reported. A message already in the
+output directory is not opened again, and is removed.
+
 Options:
   --at WHERE      The drop's URL, key address or name address, or a
                   descriptor file
+  --folder DIR    Read the messages in the folder DIR instead of a drop
   --doh URL       The DNS over HTTPS server for a name address (see
                   'nightside send --help')
   --key KEYFILE   Key file (default: the key file 'init' writes)
@@ -135,6 +149,7 @@ const OPTS: &[Opt] = &[
     Opt::value(TOR_PROXY),
     Opt::value(VIA),
     Opt::flag(PLAIN_LOOPBACK),
+    Opt::value("folder"),
 ];
 
 /// The drop to call and the key to sign with.
@@ -219,6 +234,9 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
         return write_out(io, HELP.as_bytes());
     }
     args::no_positionals(CMD, &parsed)?;
+    if parsed.value("folder").is_some() {
+        return carrier_folder::inbox(&parsed, io);
+    }
     let at = parsed.required("at", CMD)?;
     let source = remote::source(CMD, "at", at)?;
     let list = parsed.flag("list");

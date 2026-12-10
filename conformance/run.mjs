@@ -24,6 +24,10 @@ import {
 } from "./lib/util.mjs";
 import { bodyOf, loadMessage } from "./lib/uploads.mjs";
 import { loadVectors } from "./lib/vectors.mjs";
+import * as dnsCarrier from "./carriers/dns.mjs";
+import * as fileCarrier from "./carriers/file.mjs";
+import * as folderCarrier from "./carriers/folder.mjs";
+import * as qrCarrier from "./carriers/qr.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
@@ -59,6 +63,11 @@ function options(argv) {
 
 // ---------------------------------------------------------------- results
 
+// The 0.5 carriers, checks 12 to 15: each in its own case file under
+// carriers/, which reads its own vectors and registers its own cases (see
+// carriers/file.mjs for the interface).
+const CARRIERS = [fileCarrier, qrCarrier, dnsCarrier, folderCarrier];
+
 const CHECKS = {
   vectors: "1 vectors in",
   deterministic: "2 deterministic seal",
@@ -71,6 +80,7 @@ const CHECKS = {
   replies: "9 replies",
   discovery: "10 discovery",
   dropReceipts: "11 drop receipts",
+  ...Object.fromEntries(CARRIERS.map((c) => [c.check.key, c.check.title])),
 };
 const results = [];
 
@@ -1896,7 +1906,7 @@ async function main() {
     }
   }
 
-  const v = loadVectors(opts.vectors);
+  const v = loadVectors(opts.vectors, CARRIERS);
   await checkVectors(ready, v);
   checkDeterministic(ready, v);
   // Owner keys and descriptors come from the first built binding that can
@@ -1928,6 +1938,19 @@ async function main() {
   await checkReplies(ready, v);
   await checkDiscovery(ready, v);
   await checkDropReceipts(ready, v, opts.vectors, maker);
+  for (const c of CARRIERS) {
+    await c.run({
+      adapters: ready,
+      maker,
+      vectors: v.carriers[c.check.key],
+      vectorsRoot: opts.vectors,
+      root,
+      record,
+      attempt,
+      rejects,
+      section,
+    });
+  }
   const failed = summary(adapters);
   process.stdout.write(`\n  ${((Date.now() - started) / 1000).toFixed(1)} s\n`);
   return failed;

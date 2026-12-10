@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Prints the raw and gzip size of each WebAssembly build and each
 // JavaScript entry point, and fails when a non-null budget in budgets.json
-// is exceeded. Run `pnpm build` first. No dependencies.
+// or in carriers/*.json (the 0.5 carrier packages, one file each) is
+// exceeded. Run `pnpm build` first. No dependencies.
 //
 // - A WebAssembly build is its module after wasm-opt -Oz: sender and owner
 //   in packages/js/dist/wasm, drop in packages/drop/dist/wasm, and form,
@@ -23,6 +24,10 @@ const dists = {
   "@starside-io/nightside-drop": new URL("packages/drop/dist/", root),
   "@starside-io/nightside-carrier-http": new URL("packages/carrier-http/dist/", root),
   "@starside-io/nightside-form": new URL("packages/form/dist/", root),
+  "@starside-io/nightside-carrier-file": new URL("packages/carrier-file/dist/", root),
+  "@starside-io/nightside-carrier-qr": new URL("packages/carrier-qr/dist/", root),
+  "@starside-io/nightside-carrier-dns": new URL("packages/carrier-dns/dist/", root),
+  "@starside-io/nightside-carrier-folder": new URL("packages/carrier-folder/dist/", root),
 };
 const wasmBuilds = {
   sender: new URL("wasm/sender/nightside_wasm_bg.wasm", dists["@starside-io/nightside"]),
@@ -34,7 +39,13 @@ const wasmBuilds = {
   "form-reply": new URL("nightside-form-reply.wasm", dists["@starside-io/nightside-form"]),
   "form-discovery": new URL("nightside-form-discovery.wasm", dists["@starside-io/nightside-form"]),
 };
-const { budgets } = JSON.parse(readFileSync(new URL("size/budgets.json", root), "utf8"));
+const readBudgets = (path) => JSON.parse(readFileSync(new URL(path, root), "utf8")).budgets;
+/** The 0.5 carrier packages each keep their budgets in a file of their own. */
+const CARRIERS = ["file", "qr", "dns", "folder"];
+const budgets = [
+  ...readBudgets("size/budgets.json"),
+  ...CARRIERS.flatMap((c) => readBudgets(`size/carriers/${c}.json`)),
+];
 
 function file(url) {
   try {

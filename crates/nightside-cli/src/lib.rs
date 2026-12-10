@@ -15,8 +15,14 @@
 //! envelope.
 //!
 //! Commands: `init`, `descriptor`, `seal`, `open`, `send`, `inbox`,
-//! `receipt`, `reply`, `inspect` and `fingerprint`. See [`HELP`] and the
-//! crate README.
+//! `receipt`, `reply`, `inspect`, `fingerprint` and `qr`. See [`HELP`] and
+//! the crate README.
+//!
+//! The 0.5 carriers each have a module of their own: `carrier_file`
+//! (spec/carriers/file.md, hooks in `seal`, `open` and descriptor files),
+//! `cmd_qr` (spec/carriers/qr.md, the `qr` command), `carrier_dns`
+//! (spec/carriers/dns.md, `send --via dns`) and `carrier_folder`
+//! (spec/carriers/folder.md, `send --folder` and `inbox --folder`).
 //!
 //! Errors go to standard error as one line, `nightside: <message>`. Exit
 //! codes: 0 success, 1 failure, 2 usage error.
@@ -28,12 +34,16 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 
 pub mod args;
+mod carrier_dns;
+mod carrier_file;
+mod carrier_folder;
 mod cmd_descriptor;
 mod cmd_fingerprint;
 mod cmd_inbox;
 mod cmd_init;
 mod cmd_inspect;
 mod cmd_open;
+mod cmd_qr;
 mod cmd_receipt;
 mod cmd_reply;
 mod cmd_seal;
@@ -77,6 +87,7 @@ Commands:
   reply        Answer a fetched message, as the owner
   inspect      Print a descriptor, envelope, header, manifest or key file
   fingerprint  Print the owner fingerprint of a descriptor or key file
+  qr           Show a sealed message or descriptor as QR codes; read them
 
 Options:
   -h, --help     Print this help
@@ -146,6 +157,7 @@ fn dispatch(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
         "reply" => cmd_reply::run(rest, io),
         "inspect" => cmd_inspect::run(rest, io),
         "fingerprint" => cmd_fingerprint::run(rest, io),
+        "qr" => cmd_qr::run(rest, io),
         other => Err(CliError::usage(format!(
             "unknown command '{other}' (see 'nightside --help')"
         ))),
@@ -204,6 +216,7 @@ mod tests {
             "reply",
             "inspect",
             "fingerprint",
+            "qr",
         ] {
             assert!(
                 out.contains(&format!("  {cmd} ")),
@@ -263,6 +276,7 @@ mod tests {
                 "socks5h://127.0.0.1",
             ],
             &["send", "--to", "d.cbor", "--via", "i2p"],
+            &["send", "--to", "d.cbor", "--dns-server", "127.0.0.1:53"],
             &["send", "--to", "d.cbor", "--via", "onion"],
             &[
                 "send",
@@ -336,6 +350,7 @@ mod tests {
             "reply",
             "inspect",
             "fingerprint",
+            "qr",
         ] {
             let (code, out, err) = run_args(&[cmd, "--help"]);
             assert_eq!((code, err.as_str()), (0, ""), "{cmd}");

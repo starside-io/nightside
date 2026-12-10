@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 //! `nightside send`: seals a message to a drop's descriptor and posts it
-//! (spec/carriers/http.md, H5 and H6).
+//! (spec/carriers/http.md, H5 and H6). `--via dns` hands over to
+//! `carrier_dns` once the descriptor is verified, and `--folder` to
+//! `carrier_folder` before anything else.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::Path;
 
@@ -10,6 +12,8 @@ use nightside_carriers::http::{read_send, send_caps, send_request};
 use nightside_core::EnvelopeId;
 
 use crate::args::{self, Opt, usage};
+use crate::carrier_dns::{self, DNS_SERVER};
+use crate::carrier_folder;
 use crate::cmd_receipt::show_phrase;
 use crate::cmd_seal::SealPlan;
 use crate::error::CliError;
@@ -27,6 +31,10 @@ Usage: nightside send --to WHERE [--fingerprint FP] [--type TYPE]
          [--profile NAME] [--suite NAME] [--from TEXT] [--message FILE]
          [--file PATH]... [--no-receipt] [--out FILE] [--state-dir DIR]
          [--doh URL] [--tor-proxy socks5h://HOST:PORT] [--via onion|http]
+       nightside send --to WHERE --via dns [--dns-server ADDR:PORT]
+         [--doh URL] [sealing options as above]
+       nightside send --folder DIR [--to DESCRIPTOR] [--fingerprint FP]
+         [sealing options as above]
        nightside send --resume ID [--state-dir DIR]
          [--tor-proxy socks5h://HOST:PORT]
        nightside send --pending [--state-dir DIR]
@@ -103,6 +111,24 @@ The address the envelope goes to:
   - no --tor-proxy: its first http address, over https; onion addresses
     are skipped, and an onion WHERE fails before anything is sent
   - --via http: its first http address, through Tor if --tor-proxy is given
+  - --via dns: the first zone of its first dns carrier, as DNS queries
+    (see DNS below)
+
+DNS (spec/carriers/dns.md). With --via dns, the envelope is sent as DNS
+queries for names under the zone of the descriptor's first dns carrier,
+which the drop answers as the zone's name server: through the system
+resolver, the DNS server --dns-server names, or, with --doh, DNS over
+HTTPS. Only when asked: never as a fallback. Every resolver on the way
+sees the whole sealed envelope, its size and the zone, and may keep them
+in its logs; the DNS carrier is for a few lines of text. An envelope
+over the zone's cap (at most 4,096 bytes) is refused before anything is
+sent, and so is --via dns with --tor-proxy.
+
+Folders (spec/carriers/folder.md). With --folder DIR, the envelope is
+written to DIR as ID.nightside, ID the envelope id, under a temporary name
+renamed once complete; nothing is sent over the network. The descriptor
+is --to DESCRIPTOR, a file, or else DIR/nightside-descriptor.cbor, and is
+verified and pinned as any descriptor.
 
 Options:
   --to WHERE         The drop's URL, key address or name address, or a
@@ -162,6 +188,16 @@ Tor:
                      --tor-proxy; fails rather than use http), or its first
                      http address (through Tor when --tor-proxy is given)
 
+DNS and folders:
+  --via dns          Send by DNS queries to the descriptor's first dns
+                     zone. Not with --tor-proxy
+  --dns-server ADDR:PORT
+                     With --via dns: send the queries over UDP to this DNS
+                     server (a resolver, or the zone's name server) instead
+                     of the system resolver
+  --folder DIR       Write the envelope into the folder DIR instead of
+                     sending it
+
 Test only:
   --insecure-plain-http-loopback
                      Send requests for an https address on a loopback host
@@ -190,6 +226,8 @@ const OPTS: &[Opt] = &[
     Opt::value(TOR_PROXY),
     Opt::value(VIA),
     Opt::flag(PLAIN_LOOPBACK),
+    Opt::value(DNS_SERVER),
+    Opt::value("folder"),
 ];
 
 /// The options a run on a pending upload may take besides its own.
@@ -224,6 +262,10 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
         return write_out(io, HELP.as_bytes());
     }
     args::no_positionals(CMD, &parsed)?;
+    // The folder carrier writes to a directory: no state, no network.
+    if parsed.value("folder").is_some() {
+        return carrier_folder::send(&parsed, io);
+    }
     let dir = state::state_dir(parsed.value("state-dir"))?;
     if parsed.flag("pending") {
         only(&parsed, "pending", &[])?;
@@ -237,6 +279,37 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
         only(&parsed, "resume", &[TOR_PROXY, PLAIN_LOOPBACK])?;
         return resume(&parsed, &dir, &id, io);
     }
+    let via = parsed.value(VIA);
+    if let Some(v) = via
+        && !["onion", "http", "dns"].iter().any(|n| v == OsStr::new(n))
+    {
+        let shown = v.to_string_lossy();
+        return Err(usage(
+            CMD,
+            format!("--{VIA} must be onion, http or dns, got '{shown}'"),
+        ));
+    }
+    let dns = via == Some(OsStr::new("dns"));
+    if dns || parsed.value(DNS_SERVER).is_some() {
+        carrier_dns::check_send_args(&parsed)?;
+    }
+    // remote::connect knows onion and http; dns is chosen here.
+    let routed;
+    let route = if dns {
+        routed = args::Parsed {
+            help: false,
+            positionals: Vec::new(),
+            opts: parsed
+                .opts
+                .iter()
+                .filter(|(n, _)| *n != VIA)
+                .cloned()
+                .collect(),
+        };
+        &routed
+    } else {
+        &parsed
+    };
     let to = parsed.required("to", CMD)?;
     let source = remote::source(CMD, "to", to)?;
     let stdin_inputs = match source {
@@ -253,13 +326,16 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
     }
     // Fails here, before any request, for an onion address without a
     // Tor proxy (spec/carriers/onion.md, O2).
-    let (client, choice) = remote::connect(CMD, "to", &parsed, &source, io)?;
+    let (client, choice) = remote::connect(CMD, "to", route, &source, io)?;
 
     // H5: verified, and the fingerprint checked (against the key address
     // or the DNS record too, D2 and D3), before any address, key or limit
     // in the descriptor is used.
     let (descriptor, pinned) = remote::descriptor(&client, &source, &choice, plan.expected(), io)?;
     plan.check_fingerprint(&descriptor, pinned.by(), io)?;
+    if dns {
+        return carrier_dns::send(&parsed, &client, &descriptor, plan, source.shown(), io);
+    }
     let addr = remote::choose_addr(&descriptor, &choice, "sending to", io)?;
     let (compact, message) = send_caps(&descriptor, &addr);
     // The address the sender asks a receipt with: the WHERE as given, in

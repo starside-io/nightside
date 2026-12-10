@@ -1,0 +1,39 @@
+{
+  "name": "@starside-io/nightside-carrier-qr",
+  "version": "0.0.0",
+  "private": true,
+  "description": "QR carrier for Nightside: a sealed message or descriptor as numbered QR frames, and the project's own alphanumeric QR encoder.",
+  "license": "Apache-2.0 OR MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/starside-io/nightside.git",
+    "directory": "packages/carrier-qr"
+  },
+  "homepage": "https://github.com/starside-io/nightside",
+  "keywords": [
+    "nightside",
+    "carrier",
+    "qr",
+    "encryption",
+    "post-quantum"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE-APACHE",
+    "LICENSE-MIT"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "lint": "biome check .",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test"
+  }
+}

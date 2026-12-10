@@ -37,3 +37,10 @@ libc = { version = "=0.2.191", default-features = false }
 [dev-dependencies]
 nightside-carriers = { workspace = true, features = ["drop", "client", "test-util"] }
 nightside-core = { workspace = true, features = ["seal", "open"] }
+
+[features]
+default = []
+# The DNS carrier's name server (spec/carriers/dns.md, N4): `--dns-listen`,
+# UDP and TCP on the standard library, over the dns feature of
+# nightside-carriers. Off by default; adds no crate.
+dns = ["nightside-carriers/dns"]

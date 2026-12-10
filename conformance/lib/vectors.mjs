@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Reads the vector indexes under a vectors root (test-vectors/v1 by
 // default), armor/index.json and the receipt, reply and discovery
-// indexes included, and checks that the indexes and the files on disk agree: every
+// indexes included, and the index of each 0.5 carrier through its own case
+// file (conformance/carriers/), and checks that the indexes and the files
+// on disk agree: every
 // index entry points to a file that exists, and every file on disk is an
 // index, the generator, a file an index names, or the .diag or .json
 // companion of one.
@@ -26,9 +28,11 @@ function walk(dir, out = []) {
 /**
  * Loads every index. Returns the vectors by family, each with absolute
  * paths, and `problems`: one { name, detail } per index entry whose file is
- * missing and per file on disk that no index names.
+ * missing and per file on disk that no index names. `carriers` are the case
+ * files of conformance/carriers/: each reads its own `KEY/index.json` with
+ * its `loadVectors`, and its result is `carriers[KEY]`.
  */
-export function loadVectors(root) {
+export function loadVectors(root, carriers = []) {
   const problems = [];
   const named = new Set();
   const name = (rel, by) => {
@@ -192,8 +196,22 @@ export function loadVectors(root) {
     })),
   };
 
+  const carrierVectors = {};
+  for (const c of carriers) {
+    const rel = `${c.check.key}/index.json`;
+    if (existsSync(join(root, rel))) {
+      carrierVectors[c.check.key] = c.loadVectors({
+        readJson: (path) => readJson(join(root, path)),
+        name,
+      });
+    } else {
+      problems.push({ name: rel, detail: `${rel} does not exist` });
+    }
+  }
+
   // Every file on disk must be accounted for.
   const indexes = [
+    ...carriers.map((c) => `${c.check.key}/index.json`),
     "index.json",
     "signed/index.json",
     "sealed/index.json",
@@ -264,6 +282,7 @@ export function loadVectors(root) {
     receipt,
     reply,
     discovery,
+    carriers: carrierVectors,
     problems,
   };
 }

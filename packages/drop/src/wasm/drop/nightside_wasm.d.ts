@@ -16,6 +16,7 @@ export class DropHandler {
   sweep_position(handle: number): Uint8Array | undefined;
   body_limit(method: string, target: string, via?: string): number;
   start(request: Uint8Array): Uint8Array;
+  commit(now: number, cap: number, envelope: Uint8Array): Uint8Array;
   resume(reply: Uint8Array): Uint8Array;
   abort(handle: number): void;
   pending(): number;

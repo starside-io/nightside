@@ -10,7 +10,8 @@ use nightside_carriers::http::{MemoryStore, PutOutcome, StoreOp, StoreReply, app
 
 use crate::error::{Code, Error};
 use crate::handler::{
-    Handler, OP_DELETE, OP_GET, OP_HAS_ROOM, OP_LIST, OP_PUT, REPLY_FAILED, STEP_DONE, STEP_STORE,
+    Handler, OP_DELETE, OP_GET, OP_HAS_ROOM, OP_LIST, OP_PUT, REPLY_FAILED, STEP_COMMITTED,
+    STEP_DONE, STEP_STORE,
 };
 use crate::layout::{ABSENT, Reader, Writer};
 
@@ -538,6 +539,62 @@ fn receipts_on_and_off() {
 }
 
 /// The request layout of `req` without the trailing random bytes.
+/// Drives one commit to its `committed` step: the status and the code.
+fn drive_commit(
+    h: &mut Handler,
+    now: u64,
+    cap: u64,
+    envelope: &[u8],
+    store: &mut MemoryStore,
+) -> (u32, Option<String>) {
+    let mut step = h.commit(now, cap, envelope).unwrap();
+    loop {
+        if step[..4] == STEP_COMMITTED.to_le_bytes() {
+            let mut r = Reader::new(&step);
+            r.u32().unwrap();
+            let status = r.u32().unwrap();
+            let code = Some(r.text().unwrap())
+                .filter(|c| !c.is_empty())
+                .map(String::from);
+            r.finish().unwrap();
+            return (status, code);
+        }
+        let Out::Store(handle, op) = parse_step(&step) else {
+            panic!("a commit ends with a committed step, not a response");
+        };
+        let reply = apply(store, &op, now);
+        step = h.resume(&reply_layout(handle, &reply)).unwrap();
+    }
+}
+
+#[test]
+fn commit_takes_an_envelope_from_another_carrier() {
+    let mut h = minimal();
+    let mut store = MemoryStore::new();
+    let now = 1_796_637_642;
+    let envelope = read("sealed/xwing-one-recipient.cbor");
+    let len = envelope.len() as u64;
+    assert_eq!(
+        drive_commit(&mut h, now, len, &envelope, &mut store),
+        (204, None)
+    );
+    // Held already: taken again.
+    assert_eq!(
+        drive_commit(&mut h, now, len, &envelope, &mut store),
+        (204, None)
+    );
+    assert_eq!(
+        drive_commit(&mut h, now, len - 1, &envelope, &mut store),
+        (413, Some("too-large".into()))
+    );
+    let bad = read("http/envelopes/trailing-byte.cbor");
+    assert_eq!(
+        drive_commit(&mut h, now, 4_096, &bad, &mut store),
+        (400, Some("malformed".into()))
+    );
+    assert_eq!(h.pending(), 0);
+}
+
 fn open_layout_without_random(req: &Req<'_>) -> Vec<u8> {
     let mut full = req.layout();
     full.truncate(full.len() - 20);

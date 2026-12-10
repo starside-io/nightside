@@ -26,6 +26,15 @@
 //! - `test-util`: an in-memory store, `http::MemoryStore`, for tests. It
 //!   is also compiled for this crate's own unit tests.
 //!
+//! The 0.5 carriers, each behind its own feature, each with no I/O (not
+//! built yet):
+//!
+//! - `file`: the file carrier, `file` (spec/carriers/file.md).
+//! - `qr`: the QR carrier, `qr` (spec/carriers/qr.md).
+//! - `dns`: the DNS carrier, `dns` (spec/carriers/dns.md), over the DNS
+//!   message codec of nightside-discovery.
+//! - `folder`: the folder carrier, `folder` (spec/carriers/folder.md).
+//!
 //! Rate limiting (429), TLS and reading the request off the network are
 //! the caller's.
 
@@ -35,3 +44,15 @@
 extern crate alloc;
 
 pub mod http;
+
+#[cfg(feature = "file")]
+pub mod file;
+
+#[cfg(feature = "qr")]
+pub mod qr;
+
+#[cfg(feature = "dns")]
+pub mod dns;
+
+#[cfg(feature = "folder")]
+pub mod folder;

@@ -50,6 +50,9 @@ pub const STEP_STORE: u32 = 1;
 /// First `u32` of a step: a sweep is done; a `u64` count of the chunk
 /// entries it deleted follows.
 pub const STEP_SWEPT: u32 = 2;
+/// First `u32` of a step: a commit (see [`Handler::commit`]) is done; its
+/// `u32` status and `text` error code (empty for none) follow.
+pub const STEP_COMMITTED: u32 = 3;
 
 /// Operation and reply kind: `put`.
 pub const OP_PUT: u32 = 0;
@@ -67,6 +70,7 @@ pub const REPLY_FAILED: u32 = 5;
 /// A request or a sweep waiting for a store reply.
 enum Waiting {
     Request(Pending),
+    Commit(Pending),
     Sweep(SweepPending),
 }
 
@@ -213,6 +217,16 @@ impl Handler {
         self.step(step)
     }
 
+    /// Commits an envelope that came by another carrier than a request
+    /// body (`HttpDrop::commit_envelope`): H6 steps 3 to 11 with the
+    /// smaller of `cap` and `limits.compact` as the compact cap, at time
+    /// `now`. Returns the first step; its last is a `committed` step, not
+    /// a response, driven by [`Self::resume`] like a request.
+    pub fn commit(&mut self, now: u64, cap: u64, envelope: &[u8]) -> Result<Vec<u8>, Error> {
+        let step = self.drop.commit_envelope(now, cap, envelope);
+        self.commit_step(step)
+    }
+
     /// Resumes the request of the handle at the front of `reply` with the
     /// store's reply (layout in the crate documentation). The request
     /// leaves the table first, so a malformed reply ends it too.
@@ -226,6 +240,7 @@ impl Handler {
         r.finish()?;
         match waiting {
             Waiting::Request(pending) => self.step(pending.resume(reply)),
+            Waiting::Commit(pending) => self.commit_step(pending.resume(reply)),
             Waiting::Sweep(sweep) => self.sweep_step(sweep.resume(reply)),
         }
     }
@@ -249,6 +264,20 @@ impl Handler {
         match step {
             Step::Done(response) => write_done(&response),
             Step::Store(op, pending) => self.wait(&op, Waiting::Request(pending)),
+        }
+    }
+
+    fn commit_step(&mut self, step: Step) -> Result<Vec<u8>, Error> {
+        match step {
+            Step::Done(response) => {
+                let code = response.code.map_or("", |c| c.name());
+                let mut w = Writer::with_capacity(32);
+                w.u32(STEP_COMMITTED);
+                w.u32(u32::from(response.status));
+                w.text(code)?;
+                Ok(w.finish())
+            }
+            Step::Store(op, pending) => self.wait(&op, Waiting::Commit(pending)),
         }
     }
 

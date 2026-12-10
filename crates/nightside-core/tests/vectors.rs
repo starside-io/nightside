@@ -278,14 +278,19 @@ fn table_matches_tree() {
     // and http/ the HTTP carrier vectors, checked by nightside-carriers'
     // tests/http_vectors.rs. receipt/ and reply/ are checked by
     // tests/receipt_vectors.rs, discovery/ by nightside-discovery's
-    // tests/vectors.rs.
+    // tests/vectors.rs. file/, qr/, dns/ and folder/ are the 0.5 carrier
+    // vectors, each checked by its own test in nightside-carriers.
     let top: BTreeSet<String> = [
         "armor",
         "discovery",
+        "dns",
+        "file",
+        "folder",
         "generate.py",
         "http",
         "index.json",
         "invalid",
+        "qr",
         "receipt",
         "reply",
         "sealed",
