@@ -2,30 +2,30 @@
 
 Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design/nightside-protocol.html`).
 
-This is the overview. The normative wire version 1 rules are in [spec/schema.md](schema.md), [spec/sealing.md](sealing.md), [spec/carriers/http.md](carriers/http.md) and [spec/suites.md](suites.md); where this page and those differ, they win. Receipts, replies, the multi-part upload API, the armor text block, the DNS and relay carriers and the no-JavaScript paths are not built in 0.1: what this page says about them is design intent and may change. The armor text block ([spec/armor.md](armor.md)), the no-JavaScript paths ([spec/carriers/http.md, H17 to H22](carriers/http.md#no-script-paths-h17)) and the client rules for onion addresses ([spec/carriers/onion.md](carriers/onion.md)) are built in 0.2. Receipts and replies ([spec/carriers/http.md, H32 to H35](carriers/http.md#receipts-get-addrreceiptstoken-h32)) and key addresses and the DNS record ([spec/discovery.md](discovery.md)) are built for 0.4, not yet released. The multi-part upload API and reading a message by part and chunk are built for 0.3, not yet released ([spec/carriers/http.md, H23 to H31](carriers/http.md#multi-part-messages-h23)).
+This is the overview. The normative wire version 1 rules are in [spec/schema.md](schema.md), [spec/sealing.md](sealing.md), [spec/carriers/http.md](carriers/http.md) and [spec/suites.md](suites.md); where this page and those differ, they win. Receipts, replies, the multi-part upload API, the armor text block, the DNS carrier and the no-JavaScript paths are not built in 0.1: what this page says about them is design intent and may change. The armor text block ([spec/armor.md](armor.md)), the no-JavaScript paths ([spec/carriers/http.md, H17 to H22](carriers/http.md#no-script-paths-h17)) and the client rules for onion addresses ([spec/carriers/onion.md](carriers/onion.md)) are built in 0.2. Receipts and replies ([spec/carriers/http.md, H32 to H35](carriers/http.md#receipts-get-addrreceiptstoken-h32)) and key addresses and the DNS record ([spec/discovery.md](discovery.md)) are built for 0.4, not yet released. The multi-part upload API and reading a message by part and chunk are built for 0.3, not yet released ([spec/carriers/http.md, H23 to H31](carriers/http.md#multi-part-messages-h23)).
 
 ## Principles, in order of priority
 
 When two of these conflict, the higher one wins.
 
 1. **Privacy and anonymity come first**: No accounts, no IP logs, no third-party requests, no sender identity unless the sender chooses to give one. Metadata is treated as content.
-2. **Every carrier is untrusted**: Hosts, relays, DNS servers and networks only ever touch sealed bytes. Losing or seizing one reveals nothing readable.
+2. **Every carrier is untrusted**: Hosts, drops, DNS servers and networks only ever touch sealed bytes. Losing or seizing one reveals nothing readable.
 3. **Works where people are**: Onion services, Tor Browser with JavaScript off, restricted networks, offline handoffs. The safest path must also be a working path.
-4. **Any medium that can hold bytes**: A function and a bucket, a folder, a browser, DNS records, relays, a file, a QR code. The envelope is the protocol, not the server.
-5. **Nothing gets lost when it matters**: Optional relays and witness logs keep messages alive even if a host is taken down.
+4. **Any medium that can hold bytes**: A function and a bucket, a folder, a browser, DNS records, a file, a QR code. The envelope is the protocol, not the server.
+5. **Nothing gets lost when it matters**: Planned for 0.6, not specified yet: a message held by several independent drops survives losing all but one ([spec/archive.md](archive.md#several-drops-one-inbox-06)).
 6. **No new cryptography**: Standard, audited building blocks only.
 
 ## The idea in one picture
 
-> Diagram: A sender seals a message to the owner's keys. Any carrier moves the sealed bytes: HTTP drop, onion service, DNS, relays, or a file. The owner collects from the carrier, decrypts locally, and acknowledges.
+> Diagram: A sender seals a message to the owner's keys. Any carrier moves the sealed bytes: HTTP drop, onion service, DNS, or a file. The owner collects from the carrier, decrypts locally, and acknowledges.
 
 #### Sealed at the source
 
-The sender encrypts to the owner's public keys before anything leaves the device: in the browser, or with the CLI when scripts are off. Relay sites only ever see sealed bytes.
+The sender encrypts to the owner's public keys before anything leaves the device: in the browser, or with the CLI when scripts are off. Drop sites only ever see sealed bytes.
 
 #### Carrier agnostic
 
-The same sealed envelope travels over HTTP, Tor, DNS, relays or as a file. Pick the carrier that fits the risk and the size.
+The same sealed envelope travels over HTTP, Tor, DNS or as a file. Pick the carrier that fits the risk and the size.
 
 #### Multi-part by design
 
@@ -51,7 +51,7 @@ Anyone or anything that can read a descriptor and encrypt: a browser, the CLI, a
 
 ### Carrier
 
-Moves or holds sealed bytes: a drop, a relay, a DNS server, a file. Can be one or many at once.
+Moves or holds sealed bytes: a drop, a DNS server, a file. Can be one or many at once.
 
 ### Owner
 
@@ -86,7 +86,7 @@ The descriptor is a CBOR map with integer keys, public keys and signatures as ra
 
 ### API over HTTP-like carriers
 
-HTTP and onion carriers share this API ([spec/carriers/http.md](carriers/http.md)); I2P is a later carrier kind. DNS, relays and files map the same operations onto their own medium.
+HTTP and onion carriers share this API ([spec/carriers/http.md](carriers/http.md)); I2P is a later carrier kind. DNS and files map the same operations onto their own medium; the `relay` kind is reserved, and no relay carrier is planned.
 
 `{addr}` is one carrier address from the descriptor, which by convention ends in `/v1`; the descriptor sits at `/.well-known/nightside` on its origin ([spec/carriers/http.md, H2](carriers/http.md#addresses-and-versioning-h2)). Only the descriptor, `POST {addr}/messages`, `GET {addr}/inbox`, `GET {addr}/messages/{id}` and `POST {addr}/inbox/ack` are built in 0.1, as [spec/carriers/http.md, H1](carriers/http.md#endpoints-h1) specifies them. `POST {addr}/paste` and `POST {addr}/file` are built in 0.2, as optional paths ([H17 to H19](carriers/http.md#no-script-paths-h17)). The upload rows and the head and chunk reads are built for 0.3, not yet released ([H23 to H28](carriers/http.md#multi-part-messages-h23)); the other rows are design intent and may change ([spec/carriers/http.md, Deferred](carriers/http.md#deferred)).
 
@@ -163,7 +163,7 @@ Chunks are idempotent by message, part and index. A source on a bad connection p
 
 #### Split across carriers
 
-The manifest can go by DNS or a relay while big chunks go by HTTP or onion. Each chunk is self-contained ciphertext.
+The manifest can go by DNS or another carrier while big chunks go by HTTP or onion. Each chunk is self-contained ciphertext.
 
 #### Fixed sizes
 

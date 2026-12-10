@@ -120,7 +120,7 @@ A drop is just an HTTP API, so it runs as a Tor onion service, an I2P site or on
 
 #### Works with JavaScript off
 
-Tor Browser's safest setting disables scripts. The page then shows three steps instead of a form: get the CLI, seal locally, paste or upload the result. The relay never receives plaintext, whoever runs it. In 0.1 the form with scripts off shows only a note to seal with the `nightside` CLI ([spec/carriers/http.md, H16](http.md#browser-form-in-01-h16), decision 33). The no-script page and the paste and file paths are built in 0.2 ([H17 to H20](http.md#no-script-paths-h17)).
+Tor Browser's safest setting disables scripts. The page then shows three steps instead of a form: get the CLI, seal locally, paste or upload the result. The drop never receives plaintext, whoever runs it. In 0.1 the form with scripts off shows only a note to seal with the `nightside` CLI ([spec/carriers/http.md, H16](http.md#browser-form-in-01-h16), decision 33). The no-script page and the paste and file paths are built in 0.2 ([H17 to H20](http.md#no-script-paths-h17)).
 
 #### Nothing from anywhere else
 

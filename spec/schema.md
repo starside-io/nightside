@@ -148,6 +148,8 @@ Recipient: 1 `kid`, 2 `keys`. Carrier: 1 `kind`, 2 `addrs`, 3 `max`. Limits: 1 `
 
 **Carrier addresses.** For carrier kinds `http` and `onion`, each entry of `addrs` is the base address of the HTTP API, as [spec/carriers/http.md, H2](carriers/http.md#addresses-and-versioning-h2) defines it: an absolute URL with no trailing `/`, no query and no fragment, `https` unless the host is a `.onion` address.
 
+**The `relay` kind.** Informative: the `relay` carrier kind (4) is a reserved name. No relay carrier is specified, and 0.6 does not use it: several drops are `http` or `onion` carriers ([spec/archive.md](archive.md#several-drops-one-inbox-06)).
+
 **Compact cap.** A sender MUST NOT send a compact envelope larger than `limits.compact`, or larger than the `max` of the carrier entry it sends through when that entry has one: the compact cap of [spec/carriers/http.md, H6](carriers/http.md#sending-post-addrmessages-h6) step 3 (decision 23 there).
 
 ```cbor-diag
@@ -213,7 +215,7 @@ Wrap: 1 `kid`, 2 `enc`, 3 `key`.
 
 **Unique kids.** No two wraps in a header share a `kid`. A decoder rejects a header with a duplicate ([spec/sealing.md, S13](sealing.md#wrapping-the-content-key-s2)). CDDL cannot express uniqueness, so this is a prose rule.
 
-**Envelope id.** The envelope id is never carried. It is SHA-256 over the deterministic CBOR bytes of the header. It commits to everything in the header: version, suite, receipt id, profile, every wrap, the padded sizes, the gate and the sealing marker. It does not commit to the manifest or any chunk, because `POST /v1/uploads` returns the id before either exists. Two envelopes with the same header and different chunks share an id. Chunk integrity comes from the AEAD on each chunk and the part hashes in the manifest, which only the owner can check. A relay cannot alter a chunk without the owner noticing, but it can serve a bad chunk under a good id.
+**Envelope id.** The envelope id is never carried. It is SHA-256 over the deterministic CBOR bytes of the header. It commits to everything in the header: version, suite, receipt id, profile, every wrap, the padded sizes, the gate and the sealing marker. It does not commit to the manifest or any chunk, because `POST /v1/uploads` returns the id before either exists. Two envelopes with the same header and different chunks share an id. Chunk integrity comes from the AEAD on each chunk and the part hashes in the manifest, which only the owner can check. A drop cannot alter a chunk without the owner noticing, but it can serve a bad chunk under a good id.
 
 ```cbor-diag
 {
@@ -414,7 +416,7 @@ The owner accepted decisions 1 to 37 as proposed for wire version 1. Decision 38
 | 13 | Keys per recipient | `keys` map from suite id to public key | One key per recipient entry | suites.md says several keys per recipient; the header's single suite picks one. |
 | 14 | Descriptor `suites` | Kept, as preference order | Drop it and derive from recipient keys | It is in the spec as the CIRG answer, but it may be redundant: owner may drop it. |
 | 15 | Carrier shape | One shape: `kind`, `addrs` list, optional `max` | Per-kind maps (`url`, `zone`, `urls`) | One shape is simpler to decode; dns puts its zone in `addrs`. |
-| 16 | Chunk size | Fixed by wire version 1 at 1,048,576 plaintext bytes, 1,048,592 sealed (spec/sealing.md, S5); `limits.chunk` dropped | Keep it in the descriptor; carry it in the header | A per-drop value would have to travel with every message for relays and archives. |
+| 16 | Chunk size | Fixed by wire version 1 at 1,048,576 plaintext bytes, 1,048,592 sealed (spec/sealing.md, S5); `limits.chunk` dropped | Keep it in the descriptor; carry it in the header | A per-drop value would have to travel with every message for drops and archives. |
 | 17 | Per-profile overrides | Only `ttl` and `archive` | Full override set; none | `thirdParty` is fixed by the profile table and loosening it in a descriptor weakens a privacy rule. |
 | 18 | Form pin | Kept as one SHA-256; `noscript` dropped | Drop `form` until the form ships | THREAT_MODEL relies on the pinned form hash; which no-JS path a page offers is not a wire concern. It covers the bytes of the one published form script file, which checks the WebAssembly module it loads (spec/carriers/http.md, H16, decision 31). |
 | 19 | Descriptor freshness | No serial or expiry | Add a serial number or an expiry | Left out for size. A hostile host can replay an older signed descriptor with a revoked key until one is added. |
@@ -457,7 +459,7 @@ Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE
 | A slow password hash for a shorter receipt phrase | A primitive outside the tree; an owner decision (spec/sealing.md, S17) |
 | Replies to a reply, and replies larger than the compact cap | After 0.4 |
 | I2P, file, QR and folder carrier kinds | 0.5 |
-| Relay retention promises, erasure coding, witness logs, Nostr wrapping | 0.6 |
-| SLH-DSA for witness logs and release signatures | 0.6 and the release process |
+| Sending one message to several drops, and merging them on the owner side ([spec/archive.md](archive.md#several-drops-one-inbox-06)) | Planned for 0.6, not specified yet. Erasure coding, witness logs and Nostr wrapping are not planned |
+| SLH-DSA, for a signature made rarely and kept for a long time | No version: nothing signs with it today, release signatures are Sigstore attestations, and witness logs are not planned |
 | Descriptor serial or expiry (decision 19) | Before 1.0 |
 | Test vectors | From code, in `test-vectors/` |

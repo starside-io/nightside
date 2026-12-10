@@ -23,7 +23,7 @@ const { receipt } = await send(drop, sealed);
 
 #### Tauri apps skip the wrapper
 
-Fellowship and Reverie style desktop apps call the Rust crate straight from their Rust side. No WebAssembly, smallest build, and Tor through Arti is available.
+Fellowship and Reverie style desktop apps call the Rust crate straight from their Rust side. No WebAssembly, smallest build.
 
 #### Browsers can seal, not route
 
@@ -42,7 +42,7 @@ Every package is split by job, and every job is opt-in. A contact form that only
 | **JavaScript entry points** | `@starside-io/nightside/seal`, `/open`, `/carrier`, `/armor` (from 0.2), `/upload` (from 0.3) and `/discovery` (from 0.4) as separate exports. `/upload` and `/discovery` are built and not yet released: the published 0.2.0 package has the first four. ESM only, `"sideEffects": false`, so bundlers drop what isn't imported. The bare `@starside-io/nightside` import is a convenience that re-exports them. |
 | **WebAssembly** | A sender build with sealing only, an owner build that also opens, and the drop's build; from 0.4 (built, not yet released) also a reply build and a discovery build. Each is loaded lazily on the first call, compiled with size settings (`opt-level = "z"`, LTO, one codegen unit, `panic = "abort"`, stripped) and shrunk again with `wasm-opt -Oz`. |
 | **JS dependencies** | None at runtime. The glue code is generated, the rest is ours, minified in the published build with source maps alongside. |
-| **Carriers** | Their own packages: `@starside-io/nightside-carrier-http`, `-dns`, `-relay`. HTTP is the default inside `send`; the others are installed only by apps that need them. |
+| **Carriers** | Their own packages: `@starside-io/nightside-carrier-http`, and `-dns` when the DNS carrier is built (0.5). HTTP is the default inside `send`; the others are installed only by apps that need them. |
 | **Rust features** | `nightside-core` builds with `default-features = false` to the bare envelope. Features add `seal`, `open`, `archive-suites` and `std`, and from 0.4 (built, not yet released) `receipt`, which embeds the EFF large wordlist. The HTTP server and DNS live in other crates, so a library user never compiles them by accident. No package embeds Tor; an embedded Tor (Arti), if ever built, is its own transport package. |
 | **Suites** | Both launch suites are built in. Reserved suites like FrodoKEM become features and separate lazy WASM modules, fetched only when a descriptor asks for them. |
 | **Size budgets** | Each entry point and WASM build has a gzip budget checked on every pull request. Going over fails CI and needs a written reason. Gzip sizes measured at 0.1.0 with Rust 1.94: sender WebAssembly module 198 KB (197,978 bytes), owner module 267 KB (267,484 bytes), drop module 110 KB (109,929 bytes), and the one-file form script 8 KB (8,481 bytes), which loads the sender module. Most of each module is post-quantum signature verification and key encapsulation. The budgets live in `size/budgets.json`. |
@@ -85,8 +85,8 @@ nightside/
 │   ├── suites.md              suite ids and their status
 │   ├── armor.md               text block and .nightside file
 │   ├── discovery.md           key address, DNS, well-known
-│   ├── carriers/              http and onion today; dns, relay, file, folder planned
-│   ├── archive.md             relays, erasure coding, witness logs
+│   ├── carriers/              http and onion today; dns, file, folder planned; relay a reserved kind
+│   ├── archive.md             archive on tip, several drops for one message (0.6, planned)
 │   └── LICENSE                spec: CC BY 4.0
 ├── test-vectors/              CBOR vectors every implementation must match byte for byte
 ├── crates/
@@ -94,7 +94,7 @@ nightside/
 │   ├── nightside-core/        seal, open, chunks, streaming, descriptor, receipts and replies. No I/O
 │   ├── nightside-armor/       armor text block and .nightside file, no I/O
 │   ├── nightside-discovery/   key and name addresses, DNS TXT record, DNS over HTTPS codec, no I/O (0.4, not yet published)
-│   ├── nightside-carriers/    http today, onion addresses included; dns, relay, folder planned
+│   ├── nightside-carriers/    http today, onion addresses included; dns, folder planned
 │   ├── nightside-drop/        the drop server, its folder store, the optional no-script paths, uploads, receipts
 │   ├── nightside-cli/         the nightside binary, onion addresses through a Tor the user runs
 │   ├── nightside-wasm/        sender, owner, drop, reply and discovery WebAssembly builds
@@ -103,10 +103,8 @@ nightside/
 │   ├── js/                    @starside-io/nightside: seal, open, carrier, armor, upload, discovery entry points
 │   ├── carrier-http/          @starside-io/nightside-carrier-http
 │   ├── carrier-dns/           @starside-io/nightside-carrier-dns (planned: private stub)
-│   ├── carrier-relay/         @starside-io/nightside-carrier-relay (planned: private stub)
 │   ├── form/                  @starside-io/nightside-form: web components for sending and receipts (the paste page is on the drop)
 │   ├── drop/                  @starside-io/nightside-drop: web-standard handler, stores, no-script paths, uploads, receipts
-│   ├── owner-web/             @starside-io/nightside-owner-web: owner in a browser tab (planned: private stub)
 │   ├── cli/                   @starside-io/nightside-cli: npm wrapper for the native binary
 │   └── mcp/                   @starside-io/nightside-mcp: tools for Emissary and agents (planned: private stub)
 ├── bindings/                  planned, not in the repository yet
@@ -121,7 +119,7 @@ nightside/
 ├── size/                      size budgets per entry point and WASM build
 ├── fuzz/                      cargo-fuzz targets for every parser (planned, not in the repository yet)
 ├── examples/                  contact-form today; tip line, secret request, webhook inbox, file transfer planned
-├── docs/                      install.md and design/; guides for owners, senders and relay operators planned
+├── docs/                      install.md and design/; guides for owners, senders and drop operators planned
 ├── research/                  benches behind the crypto and encoding picks
 ├── scripts/
 │   └── publish.sh             fallback publish of the four JavaScript libraries
@@ -143,7 +141,7 @@ nightside/
 
 #### Carriers are separate
 
-Adding Nostr or IPFS means a new carrier crate and package, never a change to the core. Third-party carriers pass the same conformance suite.
+A new carrier, if one is ever added (IPFS, say), means a new carrier crate and package, never a change to the core. Third-party carriers pass the same conformance suite.
 
 #### The paste page is static
 

@@ -15,7 +15,7 @@ Nightside has to run in browsers, phones, servers, serverless functions and a CL
 | Target | Built with | Ships as | Who uses it |
 |---|---|---|---|
 | **CLI** | Rust, with no Tor inside: from 0.2 it reaches onion addresses through the SOCKS port of a Tor the user runs | Static binaries for macOS, Linux and Windows, x64 and arm64 | Sources with scripts off, owners, scripts and servers |
-| **Browser** | WebAssembly | `@starside-io/nightside` and the drop form, with a pinned hash | Senders with scripts on, the browser-only owner |
+| **Browser** | WebAssembly | `@starside-io/nightside` and the drop form, with a pinned hash | Senders with scripts on; the owner opens only on their own machine (Node or a local app), never in a browser |
 | **Node and serverless** | napi-rs, or the WASM build where native code can't load | npm packages | Drops on Workers, Lambda, Vercel, Deno |
 | **Apple and Android** | UniFFI | Swift package, Kotlin library | Mobile apps, the Emissary desktop app |
 | **Python, Go and C** | PyO3, a C ABI | PyPI wheels, a C header for Go and anything else | Newsroom tooling, scripts, other servers |

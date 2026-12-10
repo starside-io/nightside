@@ -16,7 +16,7 @@ The HTTP API that the `http` carrier (carrier kind 1) and the `onion` carrier (k
 
 - Built for 0.4, not yet released: receipts (`GET {addr}/receipts/{token}`, H32), replies (`POST {addr}/replies/{receipt-id}`, H33), their storage (H34) and their clients (H35). Key addresses and the DNS record that lead a client to a drop are in [spec/discovery.md](../discovery.md).
 
-Out of scope, and listed under [Deferred](#deferred): the service sealed form, the DNS and relay carriers, and any proof of work algorithm.
+Out of scope, and listed under [Deferred](#deferred): the service sealed form, the DNS carrier, sending one message to several drops, and any proof of work algorithm.
 
 A drop is the server side of this API. It holds the owner's signed descriptor (public keys only) and sealed envelopes. It never holds a private key and never reads a plaintext.
 
@@ -514,7 +514,7 @@ The signed `owner-request` has `2: "POST"`, `3: "/inbox/ack"` and `4: h'b85fa513
 
 **Expiry.** With `hour` the message's `time` (its commit time rounded down to a multiple of 3,600), the message expires at `hour + 3,600 + ttl` (decision 17). That is at least `ttl` and less than `ttl + 3,600` seconds after the commit, and it is computed from the hour only, so the stored expiry reveals no more than the hour does. The drop enforces it: from that second on, the message is absent from every listing and fetch, acknowledged or not, and is removed from storage as H13 says. An unacknowledged message that expires is gone; the drop tells no one. An owner who wants longer sets a larger `ttl` in the descriptor.
 
-**Archive.** A 0.1 drop is not a relay and implements nothing of spec/archive.md. Where a profile's rules have `archive: true` (only `tip` can, spec/schema.md decision 37), the drop does the smallest thing that keeps archive.md item 6 ("Ack doesn't delete"): an ack of that message changes nothing on the drop, and the message stays listed and fetchable until it expires (decision 16). The owner's client keeps its own record of what it has acknowledged.
+**Archive.** A 0.1 drop implements nothing of spec/archive.md. Where a profile's rules have `archive: true` (only `tip` can, spec/schema.md decision 37), the drop does the smallest thing that keeps archive.md item 6 ("Ack doesn't delete"): an ack of that message changes nothing on the drop, and the message stays listed and fetchable until it expires (decision 16). The owner's client keeps its own record of what it has acknowledged.
 
 **Read once.** Read once applies to `secret`, which a 0.1 drop does not take, so there is no delete on fetch in this document (schema decision 36).
 
@@ -599,7 +599,7 @@ THREAT_MODEL.md promises no IP logs, coarse timestamps, and nothing readable on 
 
 **Onion.** An `onion` carrier address MAY be plain `http` with a `.onion` host: the onion service already authenticates the host by its address and encrypts end to end. It MAY be `https`. Everything else in this document is the same for both carrier kinds. A clearnet drop MAY send `Onion-Location` on its no-script page (spec/carriers/onion.md, O7). How a client reaches an onion address (through a Tor SOCKS proxy, never through DNS) is in [spec/carriers/onion.md](onion.md).
 
-**CORS.** A form on another origin must be able to post, and an owner app in a browser tab must be able to call the owner endpoints, so every response on every endpoint carries `Access-Control-Allow-Origin: *`, and a drop answers a preflight `OPTIONS` on any endpoint with 204 and (decision 27):
+**CORS.** A form or a receipt checker on another origin must be able to call the drop, so every response on every endpoint carries `Access-Control-Allow-Origin: *`, and a drop answers a preflight `OPTIONS` on any endpoint with 204 and (decision 27):
 
 ```
 Access-Control-Allow-Origin: *
@@ -1278,7 +1278,7 @@ Specified for 0.2, and so no longer deferred: the no-JavaScript paths `POST {add
 | A receipt body on the `POST {addr}/messages` response, and a receipt on the success page of H19 | Not planned (decision 71) |
 | Several replies to a message, replies to a reply, and replies larger than the compact cap | After 0.4 (decision 74) |
 | DNS carrier | 0.5 |
-| Relay carrier, and archive retention on relays | 0.6 |
+| Sending one message to several drops, and merging them on the owner side ([spec/archive.md](../archive.md#several-drops-one-inbox-06)) | Planned for 0.6, not specified yet. No relay carrier is specified or planned, and relay retention promises are not planned |
 | Proof of work algorithm, gate bytes and difficulty (decision 19), for messages from the browser, the CLI and a pasted block alike | A gate specification, before `contact` requires proof of work; not in 0.2 |
 | Invite tokens, and so the `secret` profile on a drop, with read once on fetch | Before the `secret` profile ships |
 | Signed app and agent keys (`report`, `agent`) and edge sealing (`hook`) on a drop | When those profiles ship; no roadmap step yet |

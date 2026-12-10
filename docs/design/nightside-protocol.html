@@ -153,7 +153,7 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
       <span class="meta">PROTOCOL DRAFT 2 · DECEMBER 2026</span>
     </div>
     <h1>Nightside Protocol</h1>
-    <p class="lede">A private, anonymous mailbox for sealed messages that runs over anything that can carry bytes: a serverless function, an onion service, DNS, a relay network, a file on a USB stick. Anyone can drop a message, multi-part and of any size. No one in between can read it, and the sender never has to say who they are.</p>
+    <p class="lede">A private, anonymous mailbox for sealed messages that runs over anything that can carry bytes: a serverless function, an onion service, DNS, a file on a USB stick. Anyone can drop a message, multi-part and of any size. No one in between can read it, and the sender never has to say who they are.</p>
   </div>
 </header>
 
@@ -166,7 +166,7 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
     <button role="tab" id="t-carriers" data-tab="carriers" aria-controls="carriers">Carriers</button>
     <button role="tab" id="t-onion" data-tab="onion" aria-controls="onion">Onion and overlays</button>
     <button role="tab" id="t-discovery" data-tab="discovery" aria-controls="discovery">Discovery</button>
-    <button role="tab" id="t-archive" data-tab="archive" aria-controls="archive">Relays and archive</button>
+    <button role="tab" id="t-archive" data-tab="archive" aria-controls="archive">Several drops</button>
     <button role="tab" id="t-compare" data-tab="compare" aria-controls="compare">Compared</button>
     <button role="tab" id="t-uses" data-tab="uses" aria-controls="uses">Use cases</button>
     <button role="tab" id="t-roadmap" data-tab="roadmap" aria-controls="roadmap">Roadmap</button>
@@ -186,16 +186,16 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
   <p class="muted">When two of these conflict, the higher one wins.</p>
   <ol class="principles">
     <li><div><b>Privacy and anonymity come first</b>No accounts, no IP logs, no third-party requests, no sender identity unless the sender chooses to give one. Metadata is treated as content.</div></li>
-    <li><div><b>Every carrier is untrusted</b>Hosts, relays, DNS servers and networks only ever touch sealed bytes. Losing or seizing one reveals nothing readable.</div></li>
+    <li><div><b>Every carrier is untrusted</b>Hosts, drops, DNS servers and networks only ever touch sealed bytes. Losing or seizing one reveals nothing readable.</div></li>
     <li><div><b>Works where people are</b>Onion services, Tor Browser with JavaScript off, restricted networks, offline handoffs. The safest path must also be a working path.</div></li>
-    <li><div><b>Any medium that can hold bytes</b>A function and a bucket, a folder, a browser, DNS records, relays, a file, a QR code. The envelope is the protocol, not the server.</div></li>
-    <li><div><b>Nothing gets lost when it matters</b>Optional relays and witness logs keep messages alive even if a host is taken down.</div></li>
+    <li><div><b>Any medium that can hold bytes</b>A function and a bucket, a folder, a browser, DNS records, a file, a QR code. The envelope is the protocol, not the server.</div></li>
+    <li><div><b>Nothing gets lost when it matters</b>Planned for 0.6: a message held by several independent drops survives losing all but one.</div></li>
     <li><div><b>No new cryptography</b>Standard, audited building blocks only.</div></li>
   </ol>
 
   <h2>The idea in one picture</h2>
   <figure class="fig">
-    <svg viewBox="0 0 760 260" role="img" aria-label="A sender seals a message to the owner's keys. Any carrier moves the sealed bytes: HTTP drop, onion service, DNS, relays, or a file. The owner collects from the carrier, decrypts locally, and acknowledges.">
+    <svg viewBox="0 0 760 260" role="img" aria-label="A sender seals a message to the owner's keys. Any carrier moves the sealed bytes: HTTP drop, onion service, DNS, or a file. The owner collects from the carrier, decrypts locally, and acknowledges.">
       <rect x="20" y="50" width="180" height="120" rx="10" class="d-box"></rect>
       <text x="40" y="80" class="d-b">Sender</text>
       <text x="40" y="104" class="d-t">browser, app, CLI,</text>
@@ -207,7 +207,7 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
       <text x="290" y="76" class="d-m">HTTP drop + storage</text>
       <text x="290" y="98" class="d-m">onion or I2P service</text>
       <text x="290" y="120" class="d-m">DNS queries and TXT</text>
-      <text x="290" y="142" class="d-m">relay network</text>
+      <text x="290" y="142" class="d-m">several drops (0.6)</text>
       <text x="290" y="164" class="d-m">file, USB, QR, email</text>
       <text x="290" y="198" class="d-w">sealed bytes only</text>
 
@@ -226,8 +226,8 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
   </figure>
 
   <div class="grid3">
-    <div class="card"><h4>Sealed at the source</h4><p>The sender encrypts to the owner's public keys before anything leaves the device: in the browser, or with the CLI when scripts are off. Relay sites only ever see sealed bytes.</p></div>
-    <div class="card"><h4>Carrier agnostic</h4><p>The same sealed envelope travels over HTTP, Tor, DNS, relays or as a file. Pick the carrier that fits the risk and the size.</p></div>
+    <div class="card"><h4>Sealed at the source</h4><p>The sender encrypts to the owner's public keys before anything leaves the device: in the browser, or with the CLI when scripts are off. Drop sites only ever see sealed bytes.</p></div>
+    <div class="card"><h4>Carrier agnostic</h4><p>The same sealed envelope travels over HTTP, Tor, DNS or as a file. Pick the carrier that fits the risk and the size.</p></div>
     <div class="card"><h4>Multi-part by design</h4><p>A message is a manifest plus parts: text, JSON, files of any size, secrets. Parts move in chunks and download on demand.</p></div>
     <div class="card"><h4>Typed payloads and profiles</h4><p>Every message names its type, like <code>tip/v1</code>, and a profile that sets its rules. One protocol for many jobs.</p></div>
     <div class="card"><h4>Replies without accounts</h4><p>A receipt passphrase lets an anonymous sender come back and read a sealed reply. No logins on either side.</p></div>
@@ -249,7 +249,7 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
         <tr><td><b>Network</b></td><td>IP address, location</td><td>Carriers must not log IPs. Onion, I2P and other overlay carriers are first-class. Tip profiles warn senders who arrive over the clearnet.</td></tr>
         <tr><td><b>Third parties</b></td><td>Calls to CDNs, font hosts, captcha vendors, analytics</td><td>Privacy profiles forbid them. The form script, fonts and proof of work ship from the drop itself. No Cloudflare Turnstile, no reCAPTCHA in tip or secret profiles.</td></tr>
         <tr><td><b>Size</b></td><td>The size of a document can identify it</td><td>Fixed-size chunks and part sizes rounded up to buckets. Optional cover padding to a fixed message size.</td></tr>
-        <tr><td><b>Timing</b></td><td>When it was sent, matched to who was online</td><td>Coarse timestamps. Relays and drops can hold messages for a random delay. Owners pull on a schedule, not on push.</td></tr>
+        <tr><td><b>Timing</b></td><td>When it was sent, matched to who was online</td><td>Coarse timestamps. Drops can hold messages for a random delay. Owners pull on a schedule, not on push.</td></tr>
         <tr><td><b>Device</b></td><td>Traces left on the sender's computer</td><td>The form keeps nothing in browser storage. The receipt is a passphrase to memorise or write down, not a cookie. Works in Tor Browser at its safest setting.</td></tr>
         <tr><td><b>Files themselves</b></td><td>Author names, GPS, printer dots inside documents</td><td>Owner-side scrubbing plugins, and a sender-side warning with a scrub option for common formats before sealing.</td></tr>
       </tbody>
@@ -258,14 +258,14 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
 
   <h3>Four sealing modes</h3>
   <div class="grid2">
-    <div class="card pick"><h4>Browser sealed</h4><p>The default when scripts run. The drop page seals in the browser, so any relay site, shared or third party, can host the form and still never hold plaintext.</p></div>
+    <div class="card pick"><h4>Browser sealed</h4><p>The default when scripts run. The drop page seals in the browser, so any drop site, shared or third party, can host the form and still never hold plaintext.</p></div>
     <div class="card pick"><h4>Locally sealed</h4><p>For Tor users with JavaScript off, and anyone who won't trust a page's script. The <code>nightside</code> CLI or desktop app seals on the sender's own machine, offline. The sender pastes the sealed text block into a plain form, uploads the <code>.nightside</code> file, or lets the CLI send it over Tor itself.</p></div>
-    <div class="card"><h4>Service sealed</h4><p>Only for an onion service the owner runs on their own machine. The onion connection is end to end to that machine, so the owner is the one sealing. A shared or third-party relay must never offer this: it would receive plaintext.</p></div>
+    <div class="card"><h4>Service sealed</h4><p>Only for an onion service the owner runs on their own machine. The onion connection is end to end to that machine, so the owner is the one sealing. A shared or third-party drop must never offer this: it would receive plaintext.</p></div>
     <div class="card"><h4>Edge sealed</h4><p>For machines that only speak plain HTTP, such as webhooks or email gateways. The drop seals on arrival. The header says so, and privacy profiles refuse it.</p></div>
   </div>
   <div class="callout ink">
     <h4>Fixed in draft 2</h4>
-    <p>Draft 1 sent no-JavaScript senders to a service-sealed form. That only works when the owner runs their own onion service, and most won't. Most Tor users just use Tor: they reach relay sites run by someone else. Those relays now accept sealed bytes only, and a sender without scripts seals locally with the CLI. The Onion tab walks through the decision.</p>
+    <p>Draft 1 sent no-JavaScript senders to a service-sealed form. That only works when the owner runs their own onion service, and most won't. Most Tor users just use Tor: they reach drop sites run by someone else. Those drops now accept sealed bytes only, and a sender without scripts seals locally with the CLI. The Onion tab walks through the decision.</p>
   </div>
 
   <h3>Threats</h3>
@@ -273,13 +273,13 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
     <table>
       <thead><tr><th>Threat</th><th>Mitigation</th></tr></thead>
       <tbody>
-        <tr><td>A host or relay is seized</td><td>It holds ciphertext and public keys only. No tokens, no passwords, no IP logs.</td></tr>
+        <tr><td>A host or drop is seized</td><td>It holds ciphertext and public keys only. No tokens, no passwords, no IP logs.</td></tr>
         <tr><td>A hostile host swaps in its own keys</td><td>The descriptor is signed by the owner key, which senders pin from DNS, a QR code, a printed fingerprint or a self-authenticating onion address.</td></tr>
         <tr><td>A hostile host serves a modified form</td><td>The form is versioned and its hash is pinned in the signed descriptor. Senders who distrust any page script seal with the CLI, which they verify once against a signed release, and paste the result.</td></tr>
         <tr><td>Spam and floods</td><td>Proof of work computed on the sender's device, Tor's own onion proof of work, invite tokens, quotas. All checked without reading content and without third parties.</td></tr>
         <tr><td>Replay of owner requests</td><td>Signatures cover method, path, body hash and a timestamp, with a nonce.</td></tr>
         <tr><td>A device key leaks</td><td>Revoke and rotate in the descriptor. Secret profiles use one-time keys, so a leak can't open older secrets.</td></tr>
-        <tr><td>Correlating relays</td><td>Random delays per relay, the same padded envelope everywhere, and no sender key reused across messages.</td></tr>
+        <tr><td>Correlating copies across drops</td><td>Planned for 0.6, not built: the same envelope on several drops is the same bytes everywhere, so copies can be matched; sending through Tor hides the sender's address, not that the copies belong together.</td></tr>
       </tbody>
     </table>
   </div>
@@ -294,7 +294,7 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
   <h2>Roles and objects</h2>
   <div class="grid3">
     <div class="card"><h3>Sender</h3><p>Anyone or anything that can read a descriptor and encrypt: a browser, the CLI, an app or an agent. Without scripts, the sender pastes a block the CLI sealed.</p></div>
-    <div class="card"><h3>Carrier</h3><p>Moves or holds sealed bytes: a drop, a relay, a DNS server, a file. Can be one or many at once.</p></div>
+    <div class="card"><h3>Carrier</h3><p>Moves or holds sealed bytes: a drop, a DNS server, a file. Can be one or many at once.</p></div>
     <div class="card"><h3>Owner</h3><p>Holds device keys and a signing key. Collects, decrypts, acknowledges, replies.</p></div>
   </div>
 
@@ -341,7 +341,7 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
     { <span class="k">"kind"</span>: <span class="s">"http"</span>,  <span class="k">"url"</span>: <span class="s">"https://drop.example.com/v1"</span> },
     { <span class="k">"kind"</span>: <span class="s">"onion"</span>, <span class="k">"url"</span>: <span class="s">"http://exampleabc…xyz.onion/v1"</span> },
     { <span class="k">"kind"</span>: <span class="s">"dns"</span>,   <span class="k">"zone"</span>: <span class="s">"in.drop.example.com"</span>, <span class="k">"max"</span>: <span class="s">"2KiB"</span> },
-    { <span class="k">"kind"</span>: <span class="s">"relay"</span>, <span class="k">"urls"</span>: [<span class="s">"wss://relay-one.example"</span>, <span class="s">"wss://relay-two.example"</span>] }
+    { <span class="k">"kind"</span>: <span class="s">"http"</span>,  <span class="k">"url"</span>: <span class="s">"https://drop-two.example.org/v1"</span> }
   ],
   <span class="k">"limits"</span>: { <span class="k">"compact"</span>: <span class="s">"256KiB"</span>, <span class="k">"message"</span>: <span class="s">"2GiB"</span>, <span class="k">"chunk"</span>: <span class="s">"1MiB"</span> },
   <span class="k">"accepts"</span>: [<span class="s">"contact/v1"</span>, <span class="s">"tip/v1"</span>, <span class="s">"secret/v1"</span>],
@@ -352,7 +352,7 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
 }</code></pre>
 
   <h3>API over HTTP-like carriers</h3>
-  <p class="muted">HTTP, onion and I2P carriers share this API. DNS, relays and files map the same operations onto their own medium.</p>
+  <p class="muted">HTTP, onion and I2P carriers share this API. DNS and files map the same operations onto their own medium.</p>
   <div class="tablebox">
     <table>
       <thead><tr><th>Call</th><th>Who</th><th>Does</th></tr></thead>
@@ -476,7 +476,7 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
   <div class="grid2">
     <div class="card"><h4>Lazy download</h4><p>The owner reads the manifest first and pulls only what it wants. A suspected spam message never downloads its 400 MB attachment.</p></div>
     <div class="card"><h4>Resumable</h4><p>Chunks are idempotent by message, part and index. A source on a bad connection picks up where it stopped. Nothing is visible until sealed.</p></div>
-    <div class="card"><h4>Split across carriers</h4><p>The manifest can go by DNS or a relay while big chunks go by HTTP or onion. Each chunk is self-contained ciphertext.</p></div>
+    <div class="card"><h4>Split across carriers</h4><p>The manifest can go by DNS or another carrier while big chunks go by HTTP or onion. Each chunk is self-contained ciphertext.</p></div>
     <div class="card"><h4>Fixed sizes</h4><p>Chunks are one fixed size, and part sizes in the header are rounded up to buckets, so size reveals as little as possible.</p></div>
   </div>
 </section>
@@ -494,7 +494,7 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
         <tr><td><b>DNS queries and TXT</b></td><td class="num">up to ~2 KiB</td><td>An authoritative name server</td><td>Tiny secrets, signals, restricted networks where only DNS gets out</td></tr>
         <tr><td><b>QR codes</b></td><td class="num">~2 KiB per code</td><td>None</td><td>Handing a key or password across a table, offline</td></tr>
         <tr><td><b>HTTP compact</b></td><td class="num">256 KiB</td><td>Any function</td><td>Forms, reports, webhooks</td></tr>
-        <tr><td><b>Relays</b></td><td class="num">64 KiB per event, chunked</td><td>Someone else's relays</td><td>Resilience, no host of your own</td></tr>
+        <tr><td><b>Several drops (0.6, planned)</b></td><td class="num">As HTTP or onion</td><td>Several independent drops</td><td>A message that survives losing all but one drop</td></tr>
         <tr><td><b>HTTP or onion multi-part</b></td><td class="num">GiB</td><td>A function or server plus storage</td><td>Documents, footage, tips</td></tr>
         <tr><td><b>File envelope</b></td><td class="num">any</td><td>None</td><td>USB, email attachment, AirDrop, any chat app</td></tr>
       </tbody>
@@ -522,11 +522,11 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
   <div class="grid2">
     <div class="card">
       <h3>The browser as owner and store</h3>
-      <p>An owner app can run entirely in a browser tab: keys as non-extractable WebCrypto keys, the inbox in IndexedDB or the browser's private file system. No install, nothing on a server. Good for a journalist on a borrowed laptop with Tails, or a one-off secret request.</p>
+      <p>Not planned, by the owner's decision of 10 December 2026: reading and decrypting happen only where the owner's key is, on the owner's own machine. The original sketch had an owner app running entirely in a browser: keys as non-extractable WebCrypto keys, the inbox in IndexedDB or the browser's private file system. No install, nothing on a server. Good for a journalist on a borrowed laptop with Tails, or a one-off secret request.</p>
     </div>
     <div class="card">
       <h3>The owner as its own drop</h3>
-      <p>While the owner app is running it can serve the drop itself, over an onion address or the local network, with no host at all. When it goes offline, senders fall back to the next carrier in the descriptor, such as relays.</p>
+      <p>While the owner app is running it can serve the drop itself, over an onion address or the local network, with no host at all. When it goes offline, senders fall back to the next carrier in the descriptor, such as another drop.</p>
     </div>
     <div class="card">
       <h3>File envelopes</h3>
@@ -589,7 +589,7 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
 
   <h3>What onion compatibility requires</h3>
   <div class="grid2">
-    <div class="card"><h4>Works with JavaScript off</h4><p>Tor Browser's safest setting disables scripts. The page then shows three steps instead of a form: get the CLI, seal locally, paste or upload the result. The relay never receives plaintext, whoever runs it.</p></div>
+    <div class="card"><h4>Works with JavaScript off</h4><p>Tor Browser's safest setting disables scripts. The page then shows three steps instead of a form: get the CLI, seal locally, paste or upload the result. The drop never receives plaintext, whoever runs it.</p></div>
     <div class="card"><h4>Nothing from anywhere else</h4><p>No CDN, web fonts, captcha or analytics. Every byte the page needs is served by the onion service itself, so nothing leaks to the clearnet.</p></div>
     <div class="card"><h4>Self-authenticating address</h4><p>A v3 onion address is a public key. The descriptor's owner signature can be checked against it, so a sender who has the address needs nothing else.</p></div>
     <div class="card"><h4>Abuse control native to Tor</h4><p>Tor's onion service proof of work protects against floods. On top of that, message proof of work runs in the browser when scripts are on, and in the CLI when they are off, so a pasted block carries its own proof.</p></div>
@@ -599,15 +599,15 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
 
 
   <h2>Without JavaScript: seal locally</h2>
-  <p>Most Tor users won't run an onion service. They use Tor to reach sites run by someone else: a newsroom's relay, a shared community relay, a public archive. Those relays may serve a script that seals in the browser. For people with scripts off, the work moves to a small program on their own machine.</p>
+  <p>Most Tor users won't run an onion service. They use Tor to reach sites run by someone else: a newsroom's drop, a shared community drop, a public archive. Those drops may serve a script that seals in the browser. For people with scripts off, the work moves to a small program on their own machine.</p>
 
   <figure class="fig">
-    <svg viewBox="0 0 760 340" role="img" aria-label="Sealing decision. If scripts are on, the browser seals and any relay site works. If not, and the sender can run the CLI, the CLI seals offline and the sender pastes, uploads or sends over Tor. If not, only an onion service on the owner's own machine may seal for them. Any other site refuses plaintext and shows the CLI steps.">
+    <svg viewBox="0 0 760 340" role="img" aria-label="Sealing decision. If scripts are on, the browser seals and any drop site works. If not, and the sender can run the CLI, the CLI seals offline and the sender pastes, uploads or sends over Tor. If not, only an onion service on the owner's own machine may seal for them. Any other site refuses plaintext and shows the CLI steps.">
       <rect x="20" y="20" width="150" height="50" rx="10" class="d-box"></rect><text x="36" y="50" class="d-b">Sender</text>
       <rect x="220" y="20" width="190" height="50" rx="8" class="d-sunk"></rect><text x="236" y="50" class="d-t">Scripts on?</text>
       <rect x="220" y="130" width="190" height="50" rx="8" class="d-sunk"></rect><text x="236" y="160" class="d-t">Can run the CLI?</text>
       <rect x="220" y="240" width="190" height="50" rx="8" class="d-sunk"></rect><text x="236" y="270" class="d-t">Owner's own onion?</text>
-      <rect x="480" y="14" width="260" height="62" rx="10" class="d-ink"></rect><text x="496" y="40" class="d-b">Browser seals</text><text x="496" y="62" class="d-m">any relay site, shared or not</text>
+      <rect x="480" y="14" width="260" height="62" rx="10" class="d-ink"></rect><text x="496" y="40" class="d-b">Browser seals</text><text x="496" y="62" class="d-m">any drop site, shared or not</text>
       <rect x="480" y="124" width="260" height="62" rx="10" class="d-ink"></rect><text x="496" y="150" class="d-b">CLI seals offline</text><text x="496" y="172" class="d-m">paste, upload, or send over Tor</text>
       <rect x="480" y="222" width="260" height="44" rx="8" class="d-wax"></rect><text x="496" y="249" class="d-t">Owner's service seals, end to end</text>
       <rect x="480" y="280" width="260" height="44" rx="8" class="d-box"></rect><text x="496" y="307" class="d-t">Refuse plaintext, show CLI steps</text>
@@ -619,7 +619,7 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
       <path d="M410 258 L478 245" class="d-line-w" marker-end="url(#ahw)"></path><text x="428" y="242" class="d-m">yes</text>
       <path d="M410 272 L478 300" class="d-line" marker-end="url(#ah)"></path><text x="428" y="300" class="d-m">no</text>
     </svg>
-    <figcaption>A shared or third-party relay never receives plaintext. Only an onion service on the owner's own machine may seal for a sender.</figcaption>
+    <figcaption>A shared or third-party drop never receives plaintext. Only an onion service on the owner's own machine may seal for a sender.</figcaption>
   </figure>
 
   <h3>What the sender does</h3>
@@ -641,7 +641,7 @@ nightside send ns1:4fQk…@exam…xyz.onion --file report.pdf --via tor
 receipt: anchor-velvet-orbit-mango-tidal-crane</code></pre>
 
   <div class="grid3">
-    <div class="card"><h4>What the relay checks</h4><p>That the block is well formed, addressed to a key it serves, under the size limit, and carries enough proof of work. It cannot check more, because it cannot read it.</p></div>
+    <div class="card"><h4>What the drop checks</h4><p>That the block is well formed, addressed to a key it serves, under the size limit, and carries enough proof of work. It cannot check more, because it cannot read it.</p></div>
     <div class="card"><h4>Getting the descriptor</h4><p>The recipient keys are too long for a link (an ML-KEM-1024 with P-384 key is 1,665 bytes), so the CLI fetches the descriptor over Tor or reads a descriptor file the page offers as a plain download. Either way it checks the owner signature against the key address.</p></div>
     <div class="card"><h4>Leaving no trace</h4><p>One static binary that runs from a USB stick or Tails, works in memory, writes nothing but its output, and keeps no history. The receipt is printed once, to write down.</p></div>
   </div>
@@ -651,10 +651,10 @@ receipt: anchor-velvet-orbit-mango-tidal-crane</code></pre>
     <table>
       <thead><tr><th>Setup</th><th>Scripts on</th><th>Scripts off</th></tr></thead>
       <tbody>
-        <tr><td><b>Shared or third-party relay</b></td><td>Browser seals</td><td>CLI seals, paste or upload. No service-sealed form, ever.</td></tr>
-        <tr><td><b>Newsroom relay on rented servers</b></td><td>Browser seals</td><td>CLI seals, paste or upload. Same rule: the server is not the owner's machine.</td></tr>
+        <tr><td><b>Shared or third-party drop</b></td><td>Browser seals</td><td>CLI seals, paste or upload. No service-sealed form, ever.</td></tr>
+        <tr><td><b>Newsroom drop on rented servers</b></td><td>Browser seals</td><td>CLI seals, paste or upload. Same rule: the server is not the owner's machine.</td></tr>
         <tr><td><b>Owner's own machine as an onion service</b></td><td>Browser seals</td><td>Plain form, sealed by the owner's service on arrival, or CLI as above</td></tr>
-        <tr><td><b>No website at all</b></td><td>Not needed</td><td>CLI sends straight to relays from the key address or DNS record</td></tr>
+        <tr><td><b>No website at all</b></td><td>Not needed</td><td>CLI sends to the drop that the key address or DNS record leads to</td></tr>
       </tbody>
     </table>
   </div>
@@ -663,7 +663,7 @@ receipt: anchor-velvet-orbit-mango-tidal-crane</code></pre>
   <ul class="plain">
     <li>One Docker image or binary with the drop only. Tor runs next to it, as its own container or the host's tor daemon, and its onion service forwards to the drop.</li>
     <li>Runs on a VPS, a home server, a Raspberry Pi or Tails with persistence. The machine never needs a public IP.</li>
-    <li>Several onion drops can share a relay set, so a seized server loses no messages.</li>
+    <li>Planned for 0.6: a descriptor that lists several onion drops lets each hold a copy, so a seized server loses no messages.</li>
   </ul>
 </section>
 
@@ -699,14 +699,14 @@ receipt: anchor-velvet-orbit-mango-tidal-crane</code></pre>
 <pre><code><span class="c">; the short form: points at the descriptor and pins the owner key</span>
 _nightside.tips.example.com.  TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=https://drop.example.com/v1"</span>
 
-<span class="c">; add an onion carrier and relays, still one record</span>
-_nightside.tips.example.com.  TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; o=exam…xyz.onion; r=wss://relay-one.example,wss://relay-two.example"</span>
+<span class="c">; add an onion carrier, still one record</span>
+_nightside.tips.example.com.  TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; o=exam…xyz.onion"</span>
 
 <span class="c">; a catch-all for every address at the domain</span>
 _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=https://drop.example.com/v1"</span></code></pre>
 
   <div class="grid3">
-    <div class="card"><h4>No website at all</h4><p>A domain with one TXT record plus a relay set is a working drop. Nothing to host.</p></div>
+    <div class="card"><h4>No website at all</h4><p>A domain with one TXT record and a drop hosted anywhere is a working drop, with no website of its own.</p></div>
     <div class="card"><h4>No domain at all</h4><p>A key address like <code>ns1:4fQk…@exam…xyz.onion</code> or a QR code carries everything. Good for individuals and sources.</p></div>
     <div class="card"><h4>Checking the key by eye</h4><p>The owner key also shows as six words, like a safety number, to read over the phone or print on a card.</p></div>
   </div>
@@ -715,18 +715,18 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
 
 <!-- ============ ARCHIVE ============ -->
 <section class="panel" id="archive" role="tabpanel" aria-labelledby="t-archive" hidden>
-  <h2>Relays and the public archive</h2>
-  <p>An optional extension, inspired by Nostr, for cases where losing a message is worse than revealing that one was sent. A company or newsroom publishes a tip line on the public internet and guarantees that tips survive a takedown, a raid, a hostile hosting provider, or its own staff deleting them.</p>
+  <h2>Several drops, one inbox</h2>
+  <p>Planned for 0.6, not specified yet. A sealed message held by several independent drops survives losing all but one; a single drop stays the one to one case. The project does not deploy or operate a relay network, and does not bridge to one. Not planned, by the owner's decision of 10 December 2026: the Nostr bridge, erasure coding and witness logs of the original design sketch.</p>
 
   <figure class="fig">
-    <svg viewBox="0 0 760 300" role="img" aria-label="Archive mode. The sender publishes the same sealed envelope to several independent relays on different networks. Witness logs record the envelope hash. The owner can collect from any relay, and the sender's receipt includes proof from the witness log.">
+    <svg viewBox="0 0 760 300" role="img" aria-label="Several drops, one inbox. The sender posts the same sealed envelope to every drop the descriptor lists. One drop is stopped and its copy is lost. The owner collects from whichever drops are reachable and discards duplicates by envelope id.">
       <rect x="20" y="110" width="150" height="70" rx="10" class="d-box"></rect>
       <text x="36" y="140" class="d-b">Sender</text><text x="36" y="162" class="d-m">one envelope</text>
-      <rect x="260" y="20" width="200" height="44" rx="8" class="d-sunk"></rect><text x="274" y="47" class="d-t">Relay A · clearnet, Iceland</text>
-      <rect x="260" y="76" width="200" height="44" rx="8" class="d-sunk"></rect><text x="274" y="103" class="d-t">Relay B · onion</text>
-      <rect x="260" y="132" width="200" height="44" rx="8" class="d-sunk"></rect><text x="274" y="159" class="d-t">Relay C · public Nostr relays</text>
-      <rect x="260" y="188" width="200" height="44" rx="8" class="d-sunk"></rect><text x="274" y="215" class="d-t">Relay D · IPFS or Git mirror</text>
-      <rect x="260" y="246" width="200" height="40" rx="8" class="d-wax"></rect><text x="274" y="271" class="d-t">Witness logs · hashes only</text>
+      <rect x="260" y="20" width="200" height="44" rx="8" class="d-sunk"></rect><text x="274" y="47" class="d-t">Drop A · clearnet</text>
+      <rect x="260" y="76" width="200" height="44" rx="8" class="d-sunk"></rect><text x="274" y="103" class="d-t">Drop B · onion</text>
+      <rect x="260" y="132" width="200" height="44" rx="8" class="d-sunk"></rect><text x="274" y="159" class="d-t">Drop C · another host</text>
+      <rect x="260" y="188" width="200" height="44" rx="8" class="d-sunk"></rect><text x="274" y="215" class="d-t">Drop D · another country</text>
+      <rect x="260" y="246" width="200" height="40" rx="8" class="d-wax"></rect><text x="274" y="271" class="d-t">Drop E · stopped, copy lost</text>
       <rect x="560" y="110" width="180" height="70" rx="10" class="d-ink"></rect>
       <text x="576" y="140" class="d-b">Owner</text><text x="576" y="162" class="d-m">collects from any</text>
       <path d="M170 135 L258 42" class="d-line-w" marker-end="url(#ahw)"></path>
@@ -739,18 +739,17 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
       <path d="M462 154 L558 145" class="d-line-i" marker-end="url(#ahi)"></path>
       <path d="M462 210 L558 158" class="d-line-i" marker-end="url(#ahi)"></path>
     </svg>
-    <figcaption>Any one surviving relay is enough to deliver. The witness logs prove the tip existed and when.</figcaption>
+    <figcaption>Any one drop that is left is enough to deliver. The owner keeps one copy per envelope id.</figcaption>
   </figure>
 
   <h3>How it works</h3>
   <ol class="plain">
-    <li><b>Same envelope everywhere.</b> The sender publishes the identical sealed envelope, or its chunks, to every relay the descriptor lists. Its id is the hash of the ciphertext, so copies dedupe and can't be altered.</li>
-    <li><b>Independent relays.</b> Different operators, countries and networks. The descriptor says how long each one promises to keep messages, from 90 days to forever.</li>
-    <li><b>Erasure coding for large files.</b> Big parts are split so that any k of n relays can rebuild them. No relay needs the whole file, and losing a few relays loses nothing.</li>
-    <li><b>Witness logs.</b> Append-only logs, like Certificate Transparency, record the envelope hash and time. They never hold content.</li>
-    <li><b>Proof for the sender.</b> The receipt carries a log inclusion proof. The sender can later prove the organisation received the tip on that date, and the organisation can't quietly deny it.</li>
-    <li><b>Ack doesn't delete.</b> In archive profiles, acknowledging only updates the owner's own state. Retention is the relays' promise, not the owner's choice.</li>
-    <li><b>Nostr as a ready-made network.</b> Envelopes can be posted as Nostr events of a dedicated kind, wrapped with a one-time key so no two messages share a sender identity. Thousands of existing relays become carriers on day one.</li>
+    <li><b>Same envelope everywhere.</b> The sender posts the identical sealed envelope to every drop the descriptor lists. Its id is the hash of the header, so the owner discards duplicates by envelope id.</li>
+    <li><b>Independent drops.</b> Different hosts, operators and networks. A single drop stays the one to one case.</li>
+    <li><b>One inbox.</b> The owner collects from whichever drops are reachable, on the owner's own machine.</li>
+    <li><b>Drops copying to each other.</b> A possible later option, not part of 0.6.</li>
+    <li><b>Ack doesn't delete.</b> When the <code>tip</code> profile archives, an ack changes nothing on the drop, and the message stays until it expires.</li>
+    <li><b>No relay network.</b> The project does not deploy or operate one, and does not bridge to one.</li>
   </ol>
 
   <h3>What it costs in privacy</h3>
@@ -758,18 +757,18 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
     <table>
       <thead><tr><th>Trade-off</th><th>Answer</th></tr></thead>
       <tbody>
-        <tr><td>Ciphertext becomes public, possibly forever</td><td>Archive profiles require hybrid post-quantum keys and fixed padding. Content stays sealed, but treat the existence of a message as public.</td></tr>
-        <tr><td>Relays can line up timings</td><td>Random publish delays per relay, and senders can post through Tor.</td></tr>
-        <tr><td>"Someone sent this newsroom a tip" is visible</td><td>That is the point for public-interest lines. Senders who don't want it choose the private path; the form asks, with archive off by default.</td></tr>
-        <tr><td>Relays may refuse or drop messages</td><td>Many relays, erasure coding, and witness logs that make missing copies detectable.</td></tr>
+        <tr><td>More hosts hold the message</td><td>Each drop host sees what any drop sees: the sealed envelope, its size and when it came. Content stays sealed.</td></tr>
+        <tr><td>Copies can be matched</td><td>Every copy is the same bytes with the same envelope id. Sending through Tor hides the sender's address, not that the copies belong together.</td></tr>
+        <tr><td>"Someone sent this newsroom a tip" is visible to every drop host</td><td>An owner who does not want more hosts to see it lists a single drop.</td></tr>
+        <tr><td>Drops may refuse or lose a message</td><td>The other drops still hold it. How many must take it before it counts as sent is an open question.</td></tr>
       </tbody>
     </table>
   </div>
 
   <div class="grid3">
-    <div class="card"><h4>Newsrooms</h4><p>Tips survive a raid on the office or a court order against one host.</p></div>
-    <div class="card"><h4>Regulated whistleblowing</h4><p>Companies that must run a reporting channel, as under the EU Whistleblower Directive, can prove every report was received.</p></div>
-    <div class="card"><h4>Human rights evidence</h4><p>Footage and documents from the field stay retrievable even if an organisation is shut down.</p></div>
+    <div class="card"><h4>Newsrooms</h4><p>Tips survive a raid on the office or a court order against one host, as long as one drop is left.</p></div>
+    <div class="card"><h4>Regulated whistleblowing</h4><p>A reporting channel keeps taking reports when one of its servers is taken down.</p></div>
+    <div class="card"><h4>Human rights evidence</h4><p>Footage and documents from the field stay retrievable while any one drop is left.</p></div>
   </div>
 </section>
 
@@ -779,9 +778,9 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
   <p class="muted">Based on each project's public documentation as of 2026. Details change; check before quoting.</p>
   <div class="tablebox">
     <table class="matrix">
-      <thead><tr><th>System</th><th>Open protocol</th><th>Sealed before upload</th><th>Anonymous sender</th><th>Works with JS off</th><th>Large files</th><th>Reply to anonymous</th><th>Runs serverless</th><th>Multi-relay archive</th><th>Many uses</th></tr></thead>
+      <thead><tr><th>System</th><th>Open protocol</th><th>Sealed before upload</th><th>Anonymous sender</th><th>Works with JS off</th><th>Large files</th><th>Reply to anonymous</th><th>Runs serverless</th><th>Copies on several servers</th><th>Many uses</th></tr></thead>
       <tbody>
-        <tr class="us"><td>Nightside</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes, CLI paste</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Optional</td><td>Yes</td></tr>
+        <tr class="us"><td>Nightside</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes, CLI paste</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Planned for 0.6</td><td>Yes</td></tr>
         <tr><td>SecureDrop</td><td class="n">No, an app</td><td class="p">On the server</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">No</td><td class="n">No</td><td class="n">Tips only</td></tr>
         <tr><td>Hush Line</td><td class="n">No, an app</td><td class="p">In browser or server</td><td class="y">Yes</td><td class="p">Partly</td><td class="p">Limited</td><td class="p">Limited</td><td class="n">No</td><td class="n">No</td><td class="n">Tips only</td></tr>
         <tr><td>GlobaLeaks</td><td class="n">No, an app</td><td class="p">On the server</td><td class="y">Yes</td><td class="p">Partly</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">No</td><td class="n">No</td><td class="p">Reports</td></tr>
@@ -807,7 +806,7 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
     <div class="card">
       <h3>What none of them do</h3>
       <ul class="plain">
-        <li>One open envelope format across HTTP, onion, DNS, relays and files</li>
+        <li>One open envelope format across HTTP, onion, DNS and files</li>
         <li>Serverless deployment for a full tip line</li>
         <li>Lazy multi-part downloads from untrusted senders</li>
         <li>Public-archive tips with proof of receipt</li>
@@ -822,12 +821,12 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
     <table>
       <thead><tr><th>Plugin point</th><th>Runs where</th><th>Fills the gap</th><th>Examples</th></tr></thead>
       <tbody>
-        <tr><td><b>Carrier</b></td><td>Sender and owner</td><td>New ways to move envelopes</td><td>HTTP, onion, I2P, DNS, Nostr, IPFS, Git, email, QR, USB</td></tr>
+        <tr><td><b>Carrier</b></td><td>Sender and owner</td><td>New ways to move envelopes</td><td>HTTP, onion, I2P, DNS, IPFS, Git, email, QR, USB</td></tr>
         <tr><td><b>Store</b></td><td>Drop</td><td>New places to keep them</td><td>R2, S3, KV, SQLite, folder, IndexedDB</td></tr>
         <tr><td><b>Gate</b></td><td>Drop</td><td>Abuse control without reading content</td><td>Proof of work, Privacy Pass tokens, invite tokens, quotas</td></tr>
         <tr><td><b>Processor</b></td><td>Owner, after decrypting</td><td>What SecureDrop and GlobaLeaks build in</td><td>Metadata scrubbing, safe document conversion in a sandbox (Dangerzone style), malware scan, transcription, translation, classification with Fellowship and Reverie</td></tr>
         <tr><td><b>Workflow</b></td><td>Owner</td><td>Case handling for teams</td><td>Assign to an editor, notes, status, export a legal bundle, retention rules</td></tr>
-        <tr><td><b>Witness</b></td><td>Anywhere</td><td>Proof and permanence</td><td>Transparency logs, timestamping services, public archives</td></tr>
+        <tr><td><b>Witness</b></td><td>Anywhere</td><td>Proof and permanence</td><td>None planned: witness logs are out of scope by the owner's decision of 10 December 2026</td></tr>
       </tbody>
     </table>
   </div>
@@ -842,10 +841,10 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
     <header><h3>Journalist tip line</h3><span class="tag">tip/v1 · onion first · archive optional</span></header>
     <div class="uc-meta"><div><b>Sender</b>Anonymous, Tor Browser, scripts off works with the CLI</div><div><b>Parts</b>A message plus documents of any size</div><div><b>Recipients</b>Two editors and an offline backup key</div></div>
     <figure class="fig">
-      <svg viewBox="0 0 760 200" role="img" aria-label="An anonymous source seals a tip in Tor Browser, or with the CLI when scripts are off, and sends it to the newsroom's onion relay. The tip is sealed to two editors and a backup key. The source later returns with a receipt passphrase to read a sealed reply.">
+      <svg viewBox="0 0 760 200" role="img" aria-label="An anonymous source seals a tip in Tor Browser, or with the CLI when scripts are off, and sends it to the newsroom's onion drop. The tip is sealed to two editors and a backup key. The source later returns with a receipt passphrase to read a sealed reply.">
         <rect x="20" y="60" width="150" height="70" rx="10" class="d-box"></rect><text x="36" y="90" class="d-b">Source</text><text x="36" y="112" class="d-m">browser or CLI seals</text>
-        <rect x="230" y="60" width="150" height="70" rx="10" class="d-wax"></rect><text x="246" y="90" class="d-b">Onion relay</text><text x="246" y="112" class="d-m">holds sealed bytes</text>
-        <rect x="440" y="60" width="130" height="70" rx="10" class="d-sunk"></rect><text x="456" y="90" class="d-b">Relays</text><text x="456" y="112" class="d-m">optional archive</text>
+        <rect x="230" y="60" width="150" height="70" rx="10" class="d-wax"></rect><text x="246" y="90" class="d-b">Onion drop</text><text x="246" y="112" class="d-m">holds sealed bytes</text>
+        <rect x="440" y="60" width="130" height="70" rx="10" class="d-sunk"></rect><text x="456" y="90" class="d-b">Other drops</text><text x="456" y="112" class="d-m">copies, 0.6</text>
         <rect x="620" y="14" width="120" height="44" rx="8" class="d-ink"></rect><text x="634" y="41" class="d-t">Editor A</text>
         <rect x="620" y="73" width="120" height="44" rx="8" class="d-ink"></rect><text x="634" y="100" class="d-t">Editor B</text>
         <rect x="620" y="132" width="120" height="44" rx="8" class="d-wax"></rect><text x="634" y="159" class="d-t">Backup key</text>
@@ -878,14 +877,14 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
 
   <div class="grid2">
     <article class="usecase"><header><h3>Contact form for Emissary</h3><span class="tag">contact/v1</span></header><p>A visitor writes from your site. Emissary on your Mac collects it and sorts it with Fellowship and Reverie: known people, work, spam.</p></article>
-    <article class="usecase"><header><h3>Regulated whistleblowing channel</h3><span class="tag">tip/v1 · archive</span></header><p>A company runs its legally required reporting channel on relays with witness logs, so every report is provably received and can't be quietly lost.</p></article>
+    <article class="usecase"><header><h3>Regulated whistleblowing channel</h3><span class="tag">tip/v1 · archive</span></header><p>A company runs its legally required reporting channel on several independent drops (planned for 0.6, not built), so a report survives losing all but one of them.</p></article>
     <article class="usecase"><header><h3>Webhook inbox for local apps</h3><span class="tag">hook/v1 · edge sealed</span></header><p>GitHub or Stripe posts while your laptop sleeps. The drop seals each body; your app collects the backlog when it wakes.</p></article>
     <article class="usecase"><header><h3>Large file transfer</h3><span class="tag">file/v1 · resumable</span></header><p>Footage or archives in chunks, resumable, readable by nobody in between. A private alternative to WeTransfer built on the same envelope.</p></article>
     <article class="usecase"><header><h3>Crash and feedback reports</h3><span class="tag">report/v1</span></header><p>Desktop apps send logs and screenshots as parts, signed with the app's key, with no analytics vendor in the loop.</p></article>
     <article class="usecase"><header><h3>Client document collection</h3><span class="tag">docs/v1</span></header><p>Accountants and lawyers send one link; clients drop passports and contracts as parts of one message.</p></article>
     <article class="usecase"><header><h3>Messages out of restricted networks</h3><span class="tag">note/v1 · DNS carrier</span></header><p>A short sealed note leaves a network that blocks everything but name lookups.</p></article>
     <article class="usecase"><header><h3>Agent to agent mail</h3><span class="tag">agent/v1 · signed sender</span></header><p>Another person's agent drops a signed proposal; your Emissary answers through the reply channel.</p></article>
-    <article class="usecase"><header><h3>Human rights documentation</h3><span class="tag">evidence/v1 · archive</span></header><p>Field teams upload footage over Tor to an archive spread across relays, so evidence survives shutdowns.</p></article>
+    <article class="usecase"><header><h3>Human rights documentation</h3><span class="tag">evidence/v1 · archive</span></header><p>Field teams upload footage over Tor to several independent drops (planned for 0.6, not built), so evidence survives a shutdown of all but one.</p></article>
     <article class="usecase"><header><h3>Offline handoff</h3><span class="tag">any type · file or QR</span></header><p>A sealed file on a USB stick or a sheet of QR codes, opened only by the owner's key. No network involved.</p></article>
   </div>
 </section>
@@ -898,11 +897,11 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
       <thead><tr><th>Step</th><th>Scope</th><th>Proves</th></tr></thead>
       <tbody>
         <tr><td><b>0.1</b></td><td>Rust core, test vectors, envelope, descriptor, compact messages, HTTP carrier, CLI</td><td>A form reaches a Mac sealed end to end</td></tr>
-        <tr><td><b>0.2</b></td><td>Onion carrier, CLI through a Tor the user runs, paste and file upload paths, one Docker image with the drop only</td><td>Tor Browser at its safest setting can submit through a relay it does not trust</td></tr>
+        <tr><td><b>0.2</b></td><td>Onion carrier, CLI through a Tor the user runs, paste and file upload paths, one Docker image with the drop only</td><td>Tor Browser at its safest setting can submit through a drop it does not trust</td></tr>
         <tr><td><b>0.3</b></td><td>Multi-part: chunks, manifest, lazy download, resume</td><td>A 1 GB tip over a flaky connection</td></tr>
         <tr><td><b>0.4</b></td><td>DNS discovery record, key addresses, receipts and replies</td><td>Send to <code>tips@domain</code> with no website, and get an answer back</td></tr>
-        <tr><td><b>0.5</b></td><td>Carriers: file envelope, QR, DNS, folders, browser owner</td><td>The same message moves by any medium</td></tr>
-        <tr><td><b>0.6</b></td><td>Relays, Nostr bridge, erasure coding, witness logs</td><td>A tip survives losing all but one relay, with proof of receipt</td></tr>
+        <tr><td><b>0.5</b></td><td>Carriers: file envelope, QR, DNS, folders</td><td>The same message moves by any medium</td></tr>
+        <tr><td><b>0.6</b></td><td>Several drops, one inbox: the same sealed message held by several independent drops, read from whichever are reachable. No relay network deployed or bridged; the Nostr bridge, erasure coding and witness logs are not planned</td><td>A tip survives losing all but one drop</td></tr>
         <tr><td><b>0.7</b></td><td>Plugin points, plugin-seed module, MCP tools, Emissary on top</td><td>Fellowship and Reverie context sorts real messages</td></tr>
         <tr><td><b>1.0</b></td><td>Written spec, test vectors, conformance suite, an outside audit</td><td>Others build compatible carriers and clients</td></tr>
       </tbody>
@@ -914,11 +913,10 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
       <h3>Open questions</h3>
       <ul class="plain">
                 <li>Is the receipt a passphrase of words, and how many, for sources who can't keep files?</li>
-        <li>How long should relays promise to keep archive messages, and who pays for that?</li>
-        <li>Which Nostr event kind and wrapping to use, and whether to propose it as a NIP.</li>
         <li>Should the clearnet form refuse tip submissions and send people to the onion address instead?</li>
         <li>Is a desktop app with a drag and drop window worth shipping next to the CLI for sources who never open a terminal?</li>
-        <li>Who runs default public relays and witness logs at the start?</li>
+        <li>With several drops, how many of them must take a message before the sender is told it was sent?</li>
+        <li>How does an owner acknowledge a message that several drops hold, and what happens to the copies on drops it cannot reach?</li>
       </ul>
     </div>
     <div class="card">
@@ -969,7 +967,7 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
         <tr><td><b>Use the highest security level the application supports</b></td><td>ML-KEM-1024 for every privacy profile (tip, secret, archive), ML-DSA-87 for owner signatures. Under 1 ms per recipient, which no sender notices. X-Wing, at the ML-KEM-768 level, only where size matters: light profiles and the DNS carrier.</td><td>ML-KEM-768 raised to ML-KEM-1024 for privacy profiles. ML-DSA added beside Ed25519.</td></tr>
         <tr><td><b>Use hybrids that mix different mathematics</b></td><td>Elliptic curves (P-384 or X25519) plus ML-KEM (module lattices): the key stays as strong as the stronger half. FrodoKEM, an unstructured lattice scheme, and HQC, a code-based scheme, are reserved suites until they have standard hybrids and audited Rust code.</td><td>Only standardized hybrids, no combiner of our own</td></tr>
         <tr><td><b>Build systems that can swap schemes quickly</b></td><td>Every header names a suite id. Descriptors list the suites they accept and several keys per recipient. Retiring a suite is a descriptor update.</td><td>Suite ids and a <code>suites</code> list added</td></tr>
-        <tr><td><b>Prefer diverse designs, even at some cost in efficiency</b></td><td>Witness logs and release signatures use SLH-DSA, a hash-based scheme that depends on no lattice at all. Slow and large, which suits signatures made rarely and kept forever.</td><td>Added</td></tr>
+        <tr><td><b>Prefer diverse designs, even at some cost in efficiency</b></td><td>SLH-DSA, a hash-based scheme that depends on no lattice at all, is the choice for any signature made rarely and kept for a long time. Nothing signs with it today, and witness logs are not planned.</td><td>Added</td></tr>
         <tr><td><b>Keep assessing the threat</b></td><td>The release process tracks CIRG and NIST advisories, and each one gets a written answer: no change, a new default suite, or a deprecation.</td><td>Added to the release process</td></tr>
       </tbody>
     </table>
@@ -1060,7 +1058,7 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
       <thead><tr><th>Target</th><th>Built with</th><th>Ships as</th><th>Who uses it</th></tr></thead>
       <tbody>
         <tr><td><b>CLI</b></td><td>Rust, reaching onion addresses through the SOCKS port of a Tor the user runs</td><td>Static binaries for macOS, Linux and Windows, x64 and arm64</td><td>Sources with scripts off, owners, scripts and servers</td></tr>
-        <tr><td><b>Browser</b></td><td>WebAssembly</td><td><code>@starside-io/nightside</code> and the drop form, with a pinned hash</td><td>Senders with scripts on, the browser-only owner</td></tr>
+        <tr><td><b>Browser</b></td><td>WebAssembly</td><td><code>@starside-io/nightside</code> and the drop form, with a pinned hash</td><td>Senders with scripts on; the owner opens only on their own machine</td></tr>
         <tr><td><b>Node and serverless</b></td><td>napi-rs, or the WASM build where native code can't load</td><td>npm packages</td><td>Drops on Workers, Lambda, Vercel, Deno</td></tr>
         <tr><td><b>Apple and Android</b></td><td>UniFFI</td><td>Swift package, Kotlin library</td><td>Mobile apps, the Emissary desktop app</td></tr>
         <tr><td><b>Python, Go and C</b></td><td>PyO3, a C ABI</td><td>PyPI wheels, a C header for Go and anything else</td><td>Newsroom tooling, scripts, other servers</td></tr>
@@ -1215,7 +1213,7 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
 <span class="k">const</span> { receipt } = <span class="k">await</span> send(drop, sealed);</code></pre>
 
   <div class="grid3">
-    <div class="card"><h4>Tauri apps skip the wrapper</h4><p>Fellowship and Reverie style desktop apps call the Rust crate straight from their Rust side. No WebAssembly, smallest build, and Tor through Arti is available.</p></div>
+    <div class="card"><h4>Tauri apps skip the wrapper</h4><p>Fellowship and Reverie style desktop apps call the Rust crate straight from their Rust side. No WebAssembly, smallest build.</p></div>
     <div class="card"><h4>Browsers can seal, not route</h4><p>A browser can seal and send, but it cannot run Tor itself. Senders who need Tor use Tor Browser, the CLI or a desktop app.</p></div>
     <div class="card"><h4>Large files stream</h4><p>The JS API takes a <code>File</code> or a stream and seals chunk by chunk, so a 2 GB upload never sits in memory.</p></div>
   </div>
@@ -1229,8 +1227,8 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
         <tr><td><b>JavaScript entry points</b></td><td><code>@starside-io/nightside/seal</code>, <code>/open</code>, <code>/carrier</code> and <code>/armor</code> (from 0.2) as separate exports. <code>/upload</code> (0.3) and <code>/discovery</code> (0.4) are built and not yet released. ESM only, <code>"sideEffects": false</code>, so bundlers drop what isn't imported. The bare <code>@starside-io/nightside</code> import is a convenience that re-exports them.</td></tr>
         <tr><td><b>WebAssembly</b></td><td>Two builds: a sender build with sealing only, and an owner build that also opens. Each is loaded lazily on the first call, compiled with size settings (<code>opt-level = "z"</code>, LTO, one codegen unit, <code>panic = "abort"</code>, stripped) and shrunk again with <code>wasm-opt -Oz</code>.</td></tr>
         <tr><td><b>JS dependencies</b></td><td>None at runtime. The glue code is generated, the rest is ours, minified in the published build with source maps alongside.</td></tr>
-        <tr><td><b>Carriers</b></td><td>Their own packages: <code>@starside-io/nightside-carrier-http</code>, <code>-dns</code>, <code>-relay</code>. HTTP is the default inside <code>send</code>; the others are installed only by apps that need them.</td></tr>
-        <tr><td><b>Rust features</b></td><td><code>nightside-core</code> builds with <code>default-features = false</code> to the bare envelope. Features add <code>seal</code>, <code>open</code>, <code>archive-suites</code> and <code>std</code>. Tor (Arti), the HTTP server and DNS live in other crates, so a library user never compiles them by accident.</td></tr>
+        <tr><td><b>Carriers</b></td><td>Their own packages: <code>@starside-io/nightside-carrier-http</code>, <code>-dns</code>. HTTP is the default inside <code>send</code>; the others are installed only by apps that need them.</td></tr>
+        <tr><td><b>Rust features</b></td><td><code>nightside-core</code> builds with <code>default-features = false</code> to the bare envelope. Features add <code>seal</code>, <code>open</code>, <code>archive-suites</code> and <code>std</code>. The HTTP server and DNS live in other crates, so a library user never compiles them by accident. No package embeds Tor.</td></tr>
         <tr><td><b>Suites</b></td><td>Both launch suites are built in. Reserved suites like FrodoKEM become features and separate lazy WASM modules, fetched only when a descriptor asks for them.</td></tr>
         <tr><td><b>Size budgets</b></td><td>Each entry point and WASM build has a gzip budget checked on every pull request. Going over fails CI and needs a written reason. Gzip sizes measured at 0.1.0 with Rust 1.94: sender WebAssembly module 198 KB (197,978 bytes), owner module 267 KB (267,484 bytes), drop module 110 KB (109,929 bytes), and the one-file form script 8 KB (8,481 bytes), which loads the sender module. The budgets are set in <code>size/budgets.json</code> and enforced by the <code>size</code> workflow.</td></tr>
         <tr><td><b>Dependency review</b></td><td><code>cargo deny</code> and a lockfile diff on every change. A new dependency in the core needs two approvals.</td></tr>
@@ -1278,8 +1276,8 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
 │   ├── suites.md              <span class="c">suite ids and their status</span>
 │   ├── armor.md               <span class="c">text block and .nightside file</span>
 │   ├── discovery.md           <span class="c">key address, DNS, well-known</span>
-│   ├── carriers/              <span class="c">http, onion, dns, relay, file, folder</span>
-│   ├── archive.md             <span class="c">relays, erasure coding, witness logs</span>
+│   ├── carriers/              <span class="c">http, onion, dns, file, folder</span>
+│   ├── archive.md             <span class="c">archive on tip, several drops (0.6, planned)</span>
 │   └── LICENSE                <span class="c">spec: CC BY 4.0</span>
 ├── test-vectors/              <span class="c">CBOR vectors every implementation must match byte for byte</span>
 ├── crates/
@@ -1287,7 +1285,7 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
 │   ├── nightside-core/        <span class="c">seal, open, chunks, descriptor. No I/O</span>
 │   ├── nightside-armor/       <span class="c">text block and file format</span>
 │   ├── nightside-discovery/   <span class="c">DNS TXT, well-known, key addresses</span>
-│   ├── nightside-carriers/    <span class="c">http, onion, dns, relay, folder</span>
+│   ├── nightside-carriers/    <span class="c">http, onion, dns, folder</span>
 │   ├── nightside-drop/        <span class="c">the drop server and its stores</span>
 │   ├── nightside-cli/         <span class="c">the nightside binary</span>
 │   ├── nightside-wasm/        <span class="c">sender and owner WebAssembly builds</span>
@@ -1296,10 +1294,8 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
 │   ├── js/                    <span class="c">@starside-io/nightside: seal, open, discovery, armor entry points</span>
 │   ├── carrier-http/          <span class="c">@starside-io/nightside-carrier-http</span>
 │   ├── carrier-dns/           <span class="c">@starside-io/nightside-carrier-dns</span>
-│   ├── carrier-relay/         <span class="c">@starside-io/nightside-carrier-relay</span>
 │   ├── form/                  <span class="c">@starside-io/nightside-form: web component + no-script paste page</span>
 │   ├── drop/                  <span class="c">@starside-io/nightside-drop: serverless handler and store adapters</span>
-│   ├── owner-web/             <span class="c">@starside-io/nightside-owner-web: owner in a browser tab</span>
 │   ├── cli/                   <span class="c">@starside-io/nightside-cli: npm wrapper for the native binary</span>
 │   └── mcp/                   <span class="c">@starside-io/nightside-mcp: tools for Emissary and agents</span>
 ├── bindings/
@@ -1314,7 +1310,7 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
 ├── size/                      <span class="c">size budgets per entry point and WASM build</span>
 ├── fuzz/                      <span class="c">cargo-fuzz targets for every parser</span>
 ├── examples/                  <span class="c">tip line, secret request, webhook inbox, file transfer</span>
-├── docs/                      <span class="c">guides for owners, senders and relay operators</span>
+├── docs/                      <span class="c">guides for owners, senders and drop operators</span>
 ├── THREAT_MODEL.md
 ├── SECURITY.md                <span class="c">disclosure policy and advisory process</span>
 ├── RELEASING.md
@@ -1326,7 +1322,7 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
 
   <div class="grid2">
     <div class="card"><h4>The core does no I/O</h4><p><code>nightside-core</code> takes bytes and returns bytes. No network, no files, no clock it doesn't receive. That keeps it small to audit and lets it run anywhere WebAssembly does.</p></div>
-    <div class="card"><h4>Carriers are separate</h4><p>Adding Nostr or IPFS means a new carrier crate and package, never a change to the core. Third-party carriers pass the same conformance suite.</p></div>
+    <div class="card"><h4>Carriers are separate</h4><p>A new carrier, if one is ever added (IPFS, say), means a new carrier crate and package, never a change to the core. Third-party carriers pass the same conformance suite.</p></div>
     <div class="card"><h4>The paste page is static</h4><p><code>deploy/static</code> is a single HTML file with a textarea and a file input, so anyone can host a no-script entry point on any static host, onion included. The drop behind it does the checking.</p></div>
     <div class="card"><h4>Emissary sits outside</h4><p>Emissary is a plugin-seed app that uses the Rust crate through Tauri and <code>@starside-io/nightside-mcp</code>. The protocol never depends on it, so anyone can build their own owner app.</p></div>
   </div>

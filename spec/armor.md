@@ -197,11 +197,11 @@ Not specified. What follows is the design artifact's sketch, kept for the later 
 
 ### Without JavaScript: seal locally
 
-Most Tor users won't run an onion service. They use Tor to reach sites run by someone else: a newsroom's relay, a shared community relay, a public archive. Those relays may serve a script that seals in the browser. For people with scripts off, the work moves to a small program on their own machine.
+Most Tor users won't run an onion service. They use Tor to reach sites run by someone else: a newsroom's drop, a shared community drop, a public archive. Those drops may serve a script that seals in the browser. For people with scripts off, the work moves to a small program on their own machine.
 
-> Diagram: Sealing decision. If scripts are on, the browser seals and any relay site works. If not, and the sender can run the CLI, the CLI seals offline and the sender pastes, uploads or sends over Tor. If not, only an onion service on the owner's own machine may seal for them. Any other site refuses plaintext and shows the CLI steps.
+> Diagram: Sealing decision. If scripts are on, the browser seals and any drop site works. If not, and the sender can run the CLI, the CLI seals offline and the sender pastes, uploads or sends over Tor. If not, only an onion service on the owner's own machine may seal for them. Any other site refuses plaintext and shows the CLI steps.
 
-*A shared or third-party relay never receives plaintext. Only an onion service on the owner's own machine may seal for a sender.*
+*A shared or third-party drop never receives plaintext. Only an onion service on the owner's own machine may seal for a sender.*
 
 #### What the sender does
 
@@ -229,7 +229,7 @@ nightside send ns1:4fqk…@exam…xyz.onion --file report.pdf --via tor
 receipt: anchor-velvet-orbit-mango-tidal-crane
 ```
 
-#### What the relay checks
+#### What the drop checks
 
 That the block is well formed, addressed to a key it serves, and under the size limit: in 0.2, exactly the checks of `POST {addr}/messages` after de-armoring ([spec/carriers/http.md, H18](carriers/http.md#paste-and-file-post-addrpaste-and-post-addrfile-h18)). It cannot check more, because it cannot read it. There is no proof of work check until a gate specification exists ([spec/carriers/http.md, H12](carriers/http.md#sender-gate-in-01-h12), decision 19).
 
@@ -245,13 +245,13 @@ One static binary that runs from a USB stick or Tails, works in memory, writes n
 
 | Setup | Scripts on | Scripts off |
 |---|---|---|
-| **Shared or third-party relay** | Browser seals | CLI seals, paste or upload. No service-sealed form, ever. |
-| **Newsroom relay on rented servers** | Browser seals | CLI seals, paste or upload. Same rule: the server is not the owner's machine. |
+| **Shared or third-party drop** | Browser seals | CLI seals, paste or upload. No service-sealed form, ever. |
+| **Newsroom drop on rented servers** | Browser seals | CLI seals, paste or upload. Same rule: the server is not the owner's machine. |
 | **Owner's own machine as an onion service** | Browser seals | Plain form, sealed by the owner's service on arrival (not scheduled, [spec/carriers/http.md, Deferred](carriers/http.md#deferred)), or CLI as above |
-| **No website at all** | Not needed | CLI sends straight to relays from the key address or DNS record |
+| **No website at all** | Not needed | CLI sends to the drop that the key address or DNS record leads to |
 
 ### Deploying on hidden networks
 
 - One Docker image or binary with the drop. Tor runs next to it, as its own process or container, and is never compiled into the drop ([spec/carriers/onion.md](carriers/onion.md)). The machine never needs a public IP.
 - Runs on a VPS, a home server, a Raspberry Pi or Tails with persistence.
-- Several onion drops can share a relay set, so a seized server loses no messages.
+- Planned for 0.6, not specified yet: a descriptor that lists several onion drops lets each hold a copy, so a seized server loses no messages ([spec/archive.md](archive.md#several-drops-one-inbox-06)).

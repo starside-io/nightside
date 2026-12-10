@@ -16,7 +16,7 @@ Same envelope, different type, profile and carrier.
 
 **Recipients**Two editors and an offline backup key
 
-> Diagram: An anonymous source seals a tip in Tor Browser, or with the CLI when scripts are off, and sends it to the newsroom's onion relay. The tip is sealed to two editors and a backup key. The source later returns with a receipt passphrase to read a sealed reply.
+> Diagram: An anonymous source seals a tip in Tor Browser, or with the CLI when scripts are off, and sends it to the newsroom's onion drop. The tip is sealed to two editors and a backup key. The source later returns with a receipt passphrase to read a sealed reply.
 
 ### API key and password handoff
 
@@ -40,7 +40,7 @@ A visitor writes from your site. Emissary on your Mac collects it and sorts it w
 
 *tip/v1 · archive*
 
-A company runs its legally required reporting channel on relays with witness logs, so every report is provably received and can't be quietly lost.
+A company runs its legally required reporting channel on several independent drops (planned for 0.6, not built), so a report survives losing all but one of them.
 
 ### Webhook inbox for local apps
 
@@ -82,7 +82,7 @@ Another person's agent drops a signed proposal; your Emissary answers through th
 
 *evidence/v1 · archive*
 
-Field teams upload footage over Tor to an archive spread across relays, so evidence survives shutdowns.
+Field teams upload footage over Tor to several independent drops (planned for 0.6, not built), so evidence survives a shutdown of all but one.
 
 ### Offline handoff
 

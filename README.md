@@ -1,6 +1,6 @@
 # Nightside
 
-A protocol for sealed drops: a sender encrypts a message to an owner's keys before it leaves the device, any carrier moves the sealed bytes (HTTP, onion services, DNS, relays, a file, a QR code), and only the owner opens it.
+A protocol for sealed drops: a sender encrypts a message to an owner's keys before it leaves the device, any carrier moves the sealed bytes (HTTP drops, onion services, DNS, a file, a QR code), and only the owner opens it.
 
 Status: version 0.2.0, released on 9 December 2026, built on specification draft 2. Nothing has been audited: do not rely on it to protect sources yet ([SECURITY.md](SECURITY.md)).
 
@@ -52,7 +52,7 @@ Receipts, replies and discovery (0.4):
 - CLI: receipts by default on `tip` and `contact` (`--no-receipt`), the `receipt` and `reply` commands, and `descriptor --print-dns`. The ten words are shown on screen when typed into `nightside receipt`.
 - `@starside-io/nightside`: `seal`'s `receipt` option, `ReceiptPhrase`, `checkReceipt`, `sealReply` and `postReply`. The form shows the ten words once, offers a `<nightside-receipt>` element, and takes key and name addresses in `to`, with a `doh` attribute.
 
-Not built yet: an embedded Tor (it would be its own package), the service sealed form, proof of work, relays, the DNS carrier, multi-part on the no-script paths, rate limiting on the drops (neither drop has a limiter on any path), and IDN conversion (name addresses take A-labels only). See [docs/design/roadmap.md](docs/design/roadmap.md).
+Not built yet: an embedded Tor (it would be its own package), the service sealed form, proof of work, several drops for one message (planned for 0.6), the DNS carrier, multi-part on the no-script paths, rate limiting on the drops (neither drop has a limiter on any path), and IDN conversion (name addresses take A-labels only). See [docs/design/roadmap.md](docs/design/roadmap.md).
 
 ## Proofs
 
@@ -70,7 +70,7 @@ Proofs live in their own repository, [starside-io/nightside-proofs](https://gith
 | [spec/discovery.md](spec/discovery.md) | From an address to a drop: key address, DNS TXT, well-known |
 | [spec/carriers/](spec/carriers/) | Carriers, onion services and other networks |
 | [spec/carriers/http.md](spec/carriers/http.md) | The HTTP carrier: drop API and browser form |
-| [spec/archive.md](spec/archive.md) | Relays, erasure coding, witness logs |
+| [spec/archive.md](spec/archive.md) | Archive on the `tip` profile, and several drops for one message (planned for 0.6) |
 | [THREAT_MODEL.md](THREAT_MODEL.md) | Privacy, sealing modes, threats |
 | [RELEASING.md](RELEASING.md) | Build targets, versions, release steps, signing |
 | [docs/install.md](docs/install.md) | CLI install channels at launch and later |

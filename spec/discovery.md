@@ -2,7 +2,7 @@
 
 Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design/nightside-protocol.html`).
 
-In 0.1 to 0.3 a client takes a drop URL and fetches the signed descriptor from `/.well-known/nightside` on its origin ([spec/carriers/http.md, H2 and H5](carriers/http.md#addresses-and-versioning-h2)). Sections D1 to D8 below are normative for wire version 1 and built for 0.4, not yet released: the two address forms a person can share instead of a URL, the DNS record behind the `name@domain` form, how a client looks it up and what it must verify. The sections under [Design intent](#design-intent) (relays, the six words) are not specified and may change.
+In 0.1 to 0.3 a client takes a drop URL and fetches the signed descriptor from `/.well-known/nightside` on its origin ([spec/carriers/http.md, H2 and H5](carriers/http.md#addresses-and-versioning-h2)). Sections D1 to D8 below are normative for wire version 1 and built for 0.4, not yet released: the two address forms a person can share instead of a URL, the DNS record behind the `name@domain` form, how a client looks it up and what it must verify. The sections under [Design intent](#design-intent) (sending without a website, the six words) are not specified and may change.
 
 ## Notation
 
@@ -71,7 +71,7 @@ tag-value = 1*(%x21-3A / %x3C-7E)        ; printable, no space, no ";"
 | `k` | yes | 52 characters of lowercase base32 | The owner fingerprint. Pins the descriptor |
 | `d` | one of `d` and `o` | An `https` URL with no query, fragment or user information | Where to fetch the descriptor: `/.well-known/nightside` on this URL's origin. It may be an origin or a carrier address |
 | `o` | one of `d` and `o` | An `http` or `https` URL whose host ends in `.onion`, same rules | The same, on an onion address |
-| `r` | no | Relay URLs, comma separated | Relays are 0.6. A 0.4 client MUST accept a record that has `r`, and MUST NOT use it |
+| `r` | no | Relay URLs, comma separated | Reserved and ignored: no relay network is planned. A 0.4 client MUST accept a record that has `r`, and MUST NOT use it |
 
 The record only says where the descriptor is and which owner key to expect. The addresses a sender sends to come from the verified descriptor, never from the record.
 
@@ -171,9 +171,9 @@ People should be able to send to an address as easy to share as an email: `tips@
 
 > Diagram: Resolution order: a key address needs no lookup; otherwise a DNS TXT record; otherwise the well-known file; otherwise a direct descriptor link or QR code. Every path ends with a signed descriptor checked against the owner key.
 
-#### No website, with relays
+#### No website of your own
 
-A domain with one TXT record plus a relay set is a working drop, nothing to host. Relays, and the record's `r` tag, are 0.6; in 0.4 the record points at a drop (D7).
+A domain with one TXT record and a drop hosted anywhere is a working drop, with no website of its own: the record points at the drop (D7). The record's `r` tag stays reserved and ignored; no relay network is planned.
 
 #### No domain at all
 

@@ -83,7 +83,7 @@ Eleven packages, all under the `@starside-io` scope:
 | `@starside-io/nightside-cli` | `packages/cli`, copied by `npm/build-platform-packages.mjs` | `npm` |
 | `@starside-io/nightside-cli-darwin-arm64`, `-darwin-x64`, `-linux-arm64`, `-linux-x64`, `-win32-arm64`, `-win32-x64` | the release binaries, by `npm/build-platform-packages.mjs` | `npm` |
 
-pnpm publishes each `workspace:*` dependency as an exact version pin, so the three libraries that depend on `@starside-io/nightside` require exactly the version published with them. The four libraries are therefore always published together, at one version. Packages marked `"private": true` (`carrier-dns`, `carrier-relay`, `mcp`, `owner-web`, and the repository copy of `packages/cli`) are never published.
+pnpm publishes each `workspace:*` dependency as an exact version pin, so the three libraries that depend on `@starside-io/nightside` require exactly the version published with them. The four libraries are therefore always published together, at one version. Packages marked `"private": true` (`carrier-dns`, `mcp`, and the repository copy of `packages/cli`) are never published.
 
 ## Publishing the libraries by script
 

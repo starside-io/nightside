@@ -2,7 +2,7 @@
 
 Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design/nightside-protocol.html`).
 
-In 0.1 only the `http` and `onion` carriers are built, as one HTTP API carrying one compact envelope per message ([http.md](http.md)), and a `.nightside` file holds the same bytes ([spec/schema.md, Compact envelope](../schema.md#compact-envelope)). The text block ([spec/armor.md](../armor.md)) is built in 0.2. The multi-part upload API is built for 0.3, not yet released ([http.md, H23 to H31](http.md#multi-part-messages-h23)). The DNS (0.5), relay (0.6), file, QR and folder carriers are not built ([spec/schema.md, Deferred](../schema.md#deferred)); what this document says about them is design intent and may change.
+In 0.1 only the `http` and `onion` carriers are built, as one HTTP API carrying one compact envelope per message ([http.md](http.md)), and a `.nightside` file holds the same bytes ([spec/schema.md, Compact envelope](../schema.md#compact-envelope)). The text block ([spec/armor.md](../armor.md)) is built in 0.2. The multi-part upload API is built for 0.3, not yet released ([http.md, H23 to H31](http.md#multi-part-messages-h23)). The DNS (0.5), file, QR and folder carriers are not built ([spec/schema.md, Deferred](../schema.md#deferred)); what this document says about them is design intent and may change.
 
 ## Carriers: anything that can hold bytes
 
@@ -15,7 +15,7 @@ The protocol is the sealed envelope. How it moves is a separate choice, and a me
 | **DNS queries and TXT** | up to ~2 KiB | An authoritative name server | Tiny secrets, signals, restricted networks where only DNS gets out |
 | **QR codes** | ~2 KiB per code | None | Handing a key or password across a table, offline |
 | **HTTP compact** | The smaller of the descriptor's `limits.compact` and the carrier's `max` ([http.md, H6](http.md#sending-post-addrmessages-h6)); 256 KiB in the schema example | Any function | Forms, reports, webhooks |
-| **Relays** | 64 KiB per event, chunked | Someone else's relays | Resilience, no host of your own |
+| **Several drops** (0.6, planned, not specified) | As HTTP or onion | Several independent drops | A message that survives losing all but one drop ([spec/archive.md](../archive.md#several-drops-one-inbox-06)) |
 | **HTTP or onion multi-part** | GiB | A function or server plus storage | Documents, footage, tips |
 | **File envelope** | any | None | USB, email attachment, AirDrop, any chat app |
 
@@ -38,11 +38,11 @@ The drop needs only five storage operations: put, get, list, delete, expire, wit
 
 ### The browser as owner and store
 
-An owner app can run entirely in a browser tab: keys as non-extractable WebCrypto keys, the inbox in IndexedDB or the browser's private file system. No install, nothing on a server. Good for a journalist on a borrowed laptop with Tails, or a one-off secret request.
+Not planned, by the owner's decision of 10 December 2026. Sending happens anywhere, a browser included; reading and decrypting happen only where the owner's key is, on the owner's own machine (the CLI, the owner's own application, or tools running locally). No package holds owner keys in a browser. Whether a page that only generates an owner key and hands it over as a downloaded file is worth offering is an open question ([docs/design/roadmap.md](../../docs/design/roadmap.md#open-questions)).
 
 ### The owner as its own drop
 
-While the owner app is running it can serve the drop itself, over an onion address or the local network, with no host at all. When it goes offline, senders fall back to the next carrier in the descriptor, such as relays.
+While the owner app is running it can serve the drop itself, over an onion address or the local network, with no host at all. When it goes offline, senders fall back to the next carrier in the descriptor, such as another drop.
 
 ### File envelopes
 

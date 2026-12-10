@@ -6,9 +6,9 @@ Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design
 
 Based on each project's public documentation as of 2026. Details change; check before quoting.
 
-| System | Open protocol | Sealed before upload | Anonymous sender | Works with JS off | Large files | Reply to anonymous | Runs serverless | Multi-relay archive | Many uses |
+| System | Open protocol | Sealed before upload | Anonymous sender | Works with JS off | Large files | Reply to anonymous | Runs serverless | Copies on several servers | Many uses |
 |---|---|---|---|---|---|---|---|---|---|
-| Nightside | Yes | Yes | Yes | Yes, CLI paste | Yes | Yes | Yes | Optional | Yes |
+| Nightside | Yes | Yes | Yes | Yes, CLI paste | Yes | Yes | Yes | Planned for 0.6, as several drops | Yes |
 | SecureDrop | No, an app | On the server | Yes | Yes | Yes | Yes | No | No | Tips only |
 | Hush Line | No, an app | In browser or server | Yes | Partly | Limited | Limited | No | No | Tips only |
 | GlobaLeaks | No, an app | On the server | Yes | Partly | Yes | Yes | No | No | Reports |
@@ -27,10 +27,10 @@ Based on each project's public documentation as of 2026. Details change; check b
 
 ### What none of them do
 
-- One open envelope format across HTTP, onion, DNS, relays and files
+- One open envelope format across HTTP, onion, DNS and files
 - Serverless deployment for a full tip line
 - Lazy multi-part downloads from untrusted senders
-- Public-archive tips with proof of receipt
+- One message held by several independent drops at once (planned for 0.6, not built)
 - One protocol for tips, secrets, files, forms, reports and agents
 
 ## Gaps that become plugins
@@ -39,9 +39,9 @@ The protocol stays small. Everything else plugs in at one of six points.
 
 | Plugin point | Runs where | Fills the gap | Examples |
 |---|---|---|---|
-| **Carrier** | Sender and owner | New ways to move envelopes | HTTP, onion, I2P, DNS, Nostr, IPFS, Git, email, QR, USB |
+| **Carrier** | Sender and owner | New ways to move envelopes | HTTP, onion, I2P, DNS, IPFS, Git, email, QR, USB |
 | **Store** | Drop | New places to keep them | R2, S3, KV, SQLite, folder, IndexedDB |
 | **Gate** | Drop | Abuse control without reading content | Proof of work, Privacy Pass tokens, invite tokens, quotas |
 | **Processor** | Owner, after decrypting | What SecureDrop and GlobaLeaks build in | Metadata scrubbing, safe document conversion in a sandbox (Dangerzone style), malware scan, transcription, translation, classification with Fellowship and Reverie |
 | **Workflow** | Owner | Case handling for teams | Assign to an editor, notes, status, export a legal bundle, retention rules |
-| **Witness** | Anywhere | Proof and permanence | Transparency logs, timestamping services, public archives |
+| **Witness** | Anywhere | Proof and permanence | None planned: witness logs are out of scope by the owner's decision of 10 December 2026; a third party could build one on the envelope id |
