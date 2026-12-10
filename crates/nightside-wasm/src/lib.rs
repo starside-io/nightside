@@ -375,6 +375,10 @@
 //! state stays inside the module under a handle. `abort(handle)` forgets
 //! a waiting request; `pending()` counts them.
 //!
+//! `configure_form_modules(reply, discovery)` serves the modules the form
+//! script loads on demand next to the bundle (H21, decision 78), each when
+//! given; it throws `request-invalid` when the bundle is not set.
+//!
 //! `configure_uploads(uploads, max_open)` turns uploads off, or on when the
 //! descriptor allows them, and caps the uploads held at once (H23, H27);
 //! `takes_uploads()` says whether they are on. `sweep(after)` starts a

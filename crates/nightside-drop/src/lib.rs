@@ -74,7 +74,8 @@ nightside-drop: the Nightside drop server (HTTP carrier)
 
 Usage: nightside-drop --descriptor FILE --store DIR [--listen ADDR:PORT]
          [--quota BYTES] [--log] [--no-script [--onion-location ADDR]]
-         [--form-script FILE --form-wasm FILE]
+         [--form-script FILE --form-wasm FILE
+          [--form-reply-wasm FILE] [--form-discovery-wasm FILE]]
          [--no-uploads | --max-open-uploads COUNT] [--no-receipts]
 
 Serve the owner's signed descriptor and take sealed envelopes for the
@@ -128,6 +129,14 @@ Options:
                      {addr}/nightside-form.wasm. Both or neither. Refuses to
                      start unless SHA-256 of the script is the descriptor's
                      form hash. Off by default (404)
+  --form-reply-wasm FILE, --form-discovery-wasm FILE
+                     With --form-script and --form-wasm: also serve the
+                     modules the form script loads on demand,
+                     nightside-form-reply.wasm (to open a reply) and
+                     nightside-form-discovery.wasm (for key and name
+                     addresses), at {addr}/ and the same name. Each on its
+                     own; one not given is 404. Not checked against the
+                     descriptor: the pinned script checks their SHA-256
   --no-uploads       Take no uploads: POST {addr}/uploads and every path
                      under {addr}/uploads/ answer 404. Uploads are
                      otherwise on when the descriptor's limits.message is
@@ -211,6 +220,10 @@ pub struct Pages {
     pub onion_location: Option<String>,
     /// `--form-script` and `--form-wasm`, both or neither.
     pub form_bundle: Option<(PathBuf, PathBuf)>,
+    /// `--form-reply-wasm`, only with the bundle.
+    pub form_reply_wasm: Option<PathBuf>,
+    /// `--form-discovery-wasm`, only with the bundle.
+    pub form_discovery_wasm: Option<PathBuf>,
 }
 
 /// The parsed command line.
@@ -236,7 +249,7 @@ pub enum Command {
     /// Print the version.
     Version,
     /// Run the server.
-    Serve(Args),
+    Serve(Box<Args>),
 }
 
 fn number(name: &str, value: &OsStr) -> Result<u64, Failure> {
@@ -260,7 +273,9 @@ fn number(name: &str, value: &OsStr) -> Result<u64, Failure> {
 /// [`Failure::Usage`] for an unknown, repeated or malformed option, or a
 /// missing required one.
 pub fn parse_args(args: &[OsString]) -> Result<Command, Failure> {
-    const VALUED: [&str; 9] = [
+    const VALUED: [&str; 11] = [
+        "form-reply-wasm",
+        "form-discovery-wasm",
         "descriptor",
         "store",
         "listen",
@@ -365,7 +380,15 @@ pub fn parse_args(args: &[OsString]) -> Result<Command, Failure> {
         (None, None) => None,
         _ => return Err(usage("--form-script and --form-wasm go together")),
     };
-    Ok(Command::Serve(Args {
+    let module = |name: &str| match value(name) {
+        Some(_) if form_bundle.is_none() => Err(usage(format!(
+            "--{name} needs --form-script and --form-wasm"
+        ))),
+        v => Ok(v.map(PathBuf::from)),
+    };
+    let form_reply_wasm = module("form-reply-wasm")?;
+    let form_discovery_wasm = module("form-discovery-wasm")?;
+    Ok(Command::Serve(Box::new(Args {
         descriptor,
         store,
         listen,
@@ -381,8 +404,10 @@ pub fn parse_args(args: &[OsString]) -> Result<Command, Failure> {
             no_script,
             onion_location,
             form_bundle,
+            form_reply_wasm,
+            form_discovery_wasm,
         },
-    }))
+    })))
 }
 
 /// Reads a file of at most `max` bytes; `what` names it in the error.
@@ -423,6 +448,16 @@ pub fn configure(drop: &mut HttpDrop, pages: &Pages) -> Result<(), Failure> {
         let wasm = read_capped(wasm, MAX_BUNDLE_LEN, "a form module")?;
         drop.set_form_bundle(script, wasm)
             .map_err(|e| Failure::Start(format!("refusing to start: --form-script: {e}")))?;
+        let module = |path: &Option<PathBuf>| {
+            path.as_deref()
+                .map(|p| read_capped(p, MAX_BUNDLE_LEN, "a form module"))
+                .transpose()
+        };
+        drop.set_form_modules(
+            module(&pages.form_reply_wasm)?,
+            module(&pages.form_discovery_wasm)?,
+        )
+        .map_err(|e| Failure::Start(format!("refusing to start: {e}")))?;
     }
     Ok(())
 }
@@ -552,7 +587,7 @@ fn start(args: &[OsString], out: &Log, stderr: &mut dyn Write) -> Result<(), Fai
             out.line(&format!("nightside-drop {VERSION}"));
             return Ok(());
         }
-        Command::Serve(args) => args,
+        Command::Serve(args) => *args,
     };
     if let Clock::Fixed(t) = args.options.clock {
         let _ = writeln!(
@@ -705,7 +740,25 @@ mod tests {
                 no_script: true,
                 onion_location: Some("http://x.onion/v1".into()),
                 form_bundle: Some((PathBuf::from("f.js"), PathBuf::from("f.wasm"))),
+                form_reply_wasm: None,
+                form_discovery_wasm: None,
             }
+        );
+        let Ok(Command::Serve(a)) = parse_args(&os(&[
+            "--descriptor",
+            "d",
+            "--store",
+            "s",
+            "--form-script=f.js",
+            "--form-wasm=f.wasm",
+            "--form-discovery-wasm",
+            "d.wasm",
+        ])) else {
+            panic!("did not parse");
+        };
+        assert_eq!(
+            (a.pages.form_reply_wasm, a.pages.form_discovery_wasm),
+            (None, Some(PathBuf::from("d.wasm")))
         );
     }
 
@@ -716,6 +769,24 @@ mod tests {
             &["--store", "s"],
             &["--descriptor", "d"],
             &["--descriptor", "d", "--store", "s", "--quota", "1k"],
+            &[
+                "--descriptor",
+                "d",
+                "--store",
+                "s",
+                "--form-reply-wasm",
+                "r.wasm",
+            ],
+            &[
+                "--descriptor",
+                "d",
+                "--store",
+                "s",
+                "--form-script",
+                "f.js",
+                "--form-discovery-wasm",
+                "d.wasm",
+            ],
             &["--descriptor", "d", "--store", "s", "--log=yes"],
             &["--descriptor", "d", "--descriptor", "e", "--store", "s"],
             &["--descriptor", "d", "--store", "s", "--key", "k"],

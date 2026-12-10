@@ -25,6 +25,25 @@ import { join } from "node:path";
 import { decode, encode } from "../lib/cbor.mjs";
 import { chunkFiles, makeTemp, run, startServer, utf8 } from "../lib/util.mjs";
 
+/**
+ * The drop flags of a form bundle `{ script, wasm, replyWasm?, discoveryWasm? }`
+ * of file paths (spec/carriers/http.md H21, decision 78), the same for both
+ * drops.
+ */
+export function bundleFlags(bundle) {
+  if (bundle === undefined) {
+    return [];
+  }
+  return [
+    "--form-script",
+    bundle.script,
+    "--form-wasm",
+    bundle.wasm,
+    ...(bundle.replyWasm === undefined ? [] : ["--form-reply-wasm", bundle.replyWasm]),
+    ...(bundle.discoveryWasm === undefined ? [] : ["--form-discovery-wasm", bundle.discoveryWasm]),
+  ];
+}
+
 const ARMOR_TOOL_BUILD = ["build", "-p", "nightside-armor", "--example", "armor-tool"];
 const RECEIPT_TOOL_BUILD = [
   "build",
@@ -405,7 +424,7 @@ export function create(root) {
     // Owner keys and a descriptor: `init`, then `descriptor` with an http
     // carrier at `address`. The key file is read back so that every other
     // binding gets the same keys.
-    async makeOwner(address) {
+    async makeOwner(address, { form } = {}) {
       const dir = fresh("owner");
       await nightside(["init", "--dir", join(dir, "keys")], "init");
       const keyPath = join(dir, "keys", "key.cbor");
@@ -427,6 +446,7 @@ export function create(root) {
           "tip/v1",
           "--profile",
           "tip",
+          ...(form === undefined ? [] : ["--form", form]),
         ],
         "descriptor",
       );
@@ -476,6 +496,7 @@ export function create(root) {
         uploads = true,
         maxOpenUploads,
         receipts = true,
+        formBundle,
       },
     ) {
       return startServer(dropBin, [
@@ -494,6 +515,7 @@ export function create(root) {
         ...(uploads ? [] : ["--no-uploads"]),
         ...(maxOpenUploads === undefined ? [] : ["--max-open-uploads", String(maxOpenUploads)]),
         ...(receipts ? [] : ["--no-receipts"]),
+        ...bundleFlags(formBundle),
       ]);
     },
     /** Chunk files of the drop's store in `dir` (the folder store: store/c/GROUP/SLOT). */

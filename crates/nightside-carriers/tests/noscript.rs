@@ -235,6 +235,9 @@ fn off_by_default() {
         ("OPTIONS", "/v1/file"),
         ("GET", "/v1/nightside-form.js"),
         ("GET", "/v1/nightside-form.wasm"),
+        ("GET", "/v1/nightside-form-reply.wasm"),
+        ("HEAD", "/v1/nightside-form-discovery.wasm"),
+        ("OPTIONS", "/v1/nightside-form-reply.wasm"),
     ] {
         let r = Request {
             method,
@@ -556,4 +559,90 @@ fn nothing_from_the_request_reaches_a_page() {
         assert!(fixed.contains(&response.body), "{}", def.name);
     }
     assert_eq!(fixed.len(), 2 + PAGE_CODES.len());
+}
+
+/// The modules the form loads on demand (H21, decision 78): refused
+/// without the bundle, each served on its own like the main module, 404
+/// when not given, never checked against the descriptor.
+#[test]
+fn form_modules_on_demand() {
+    let script = b"/* nightside-form.js */ export {};".to_vec();
+    let wasm = b"\0asm\x01\0\0\0".to_vec();
+    let reply = b"\0asm\x01\0\0\0reply".to_vec();
+    let discovery = b"\0asm\x01\0\0\0discovery".to_vec();
+    let carriers = vec![Carrier {
+        kind: CarrierKind::Http,
+        addrs: vec![ADDR.into()],
+        max: None,
+    }];
+    let pinned = Sha256(support::sha256(&script));
+    let mut drop = HttpDrop::new(descriptor_with(carriers, Some(pinned))).unwrap();
+    assert_eq!(
+        drop.set_form_modules(Some(reply.clone()), None),
+        Err(ConfigError::FormModulesWithoutBundle)
+    );
+    assert_eq!(drop.set_form_modules(None, None), Ok(()));
+    drop.set_form_bundle(script, wasm).unwrap();
+    let mut store = MemoryStore::new();
+    fn request<'a>(method: &'a str, target: &'a str) -> Request<'a> {
+        Request {
+            method,
+            target,
+            authorization: &[],
+            content_type: &[],
+            content_length: None,
+            body: &[],
+            via: None,
+            now: NOW,
+            random: [0; 16],
+        }
+    }
+    // The bundle without modules: both paths are 404, as when it is off.
+    for target in [
+        "/v1/nightside-form-reply.wasm",
+        "/v1/nightside-form-discovery.wasm",
+    ] {
+        let response = drop.handle(&request("GET", target), &mut store);
+        assert_eq!(response.code, Some(ErrorCode::NotFound), "{target}");
+    }
+    // The reply module only.
+    drop.set_form_modules(Some(reply.clone()), None).unwrap();
+    let response = drop.handle(
+        &request("GET", "/v1/nightside-form-discovery.wasm"),
+        &mut store,
+    );
+    assert_eq!(response.status, 404);
+    // Both: served exactly as the main module is.
+    drop.set_form_modules(Some(reply.clone()), Some(discovery.clone()))
+        .unwrap();
+    for (target, body) in [
+        ("/v1/nightside-form-reply.wasm", &reply),
+        ("/v1/nightside-form-discovery.wasm", &discovery),
+    ] {
+        for method in ["GET", "HEAD"] {
+            let response = drop.handle(&request(method, target), &mut store);
+            assert_eq!(response.status, 200);
+            assert_eq!(response.header("Content-Type"), Some("application/wasm"));
+            assert_eq!(
+                response.header("Cache-Control"),
+                Some("public, max-age=300")
+            );
+            assert_eq!(response.header("Access-Control-Allow-Origin"), Some("*"));
+            let want: &[u8] = if method == "GET" { body } else { &[] };
+            assert_eq!(response.body, want);
+        }
+        let response = drop.handle(&request("OPTIONS", target), &mut store);
+        assert_eq!(response.status, 204);
+        assert_eq!(
+            response.header("Access-Control-Allow-Methods"),
+            Some("GET, POST, PUT")
+        );
+        let response = drop.handle(&request("POST", target), &mut store);
+        assert_eq!(response.code, Some(ErrorCode::Method));
+        assert_eq!(response.header("Allow"), Some("GET, HEAD, OPTIONS"));
+        let with_query = format!("{target}?x");
+        let response = drop.handle(&request("GET", &with_query), &mut store);
+        assert_eq!(response.code, Some(ErrorCode::Malformed));
+        assert_eq!(drop.body_limit("GET", target, None), 0);
+    }
 }

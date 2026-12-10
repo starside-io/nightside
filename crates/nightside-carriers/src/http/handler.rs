@@ -30,7 +30,8 @@
 //! decision 35); [`HttpDrop::set_onion_location`] adds `Onion-Location` to
 //! their HTML pages when served through a clearnet `http` address
 //! (spec/carriers/onion.md, O7); [`HttpDrop::set_form_bundle`] serves the
-//! form script and its module (H21). The two `POST` paths parse the
+//! form script and its module (H21), and [`HttpDrop::set_form_modules`]
+//! the two modules the script loads on demand (decision 78). The two `POST` paths parse the
 //! `multipart/form-data` body ([`super::form`]), unwrap the armor block or
 //! `.nightside` file (nightside-armor), then run the very code of `POST
 //! {addr}/messages` from H6 step 3 on, so an envelope gets the same status,
@@ -258,6 +259,9 @@ pub enum ConfigError {
     /// SHA-256 of the form script is not the descriptor's `form` (H21,
     /// decision 48).
     FormMismatch,
+    /// A module the form loads on demand was given, but the form bundle
+    /// is not served (H21, decision 78).
+    FormModulesWithoutBundle,
 }
 
 impl fmt::Display for ConfigError {
@@ -268,6 +272,9 @@ impl fmt::Display for ConfigError {
             }
             Self::FormNotPinned => "the descriptor has no form hash, so no form bundle is served",
             Self::FormMismatch => "SHA-256 of the form script is not the descriptor's form hash",
+            Self::FormModulesWithoutBundle => {
+                "the form's on-demand modules are served only with the form bundle"
+            }
         })
     }
 }
@@ -447,6 +454,10 @@ pub struct HttpDrop {
     onion_location: Option<String>,
     /// The form script and module, when served (H21).
     bundle: Option<(Vec<u8>, Vec<u8>)>,
+    /// The modules the form script loads on demand, reply and discovery,
+    /// each when given (decision 78).
+    reply_wasm: Option<Vec<u8>>,
+    discovery_wasm: Option<Vec<u8>>,
     /// Whether uploads are allowed by the operator; they are on only when
     /// the descriptor also allows them (decision 51).
     uploads: bool,
@@ -490,6 +501,8 @@ impl HttpDrop {
             no_script: false,
             onion_location: None,
             bundle: None,
+            reply_wasm: None,
+            discovery_wasm: None,
             uploads: true,
             max_open_uploads: None,
             receipts: true,
@@ -604,6 +617,30 @@ impl HttpDrop {
             return Err(ConfigError::FormMismatch);
         }
         self.bundle = Some((script, wasm));
+        Ok(())
+    }
+
+    /// Serves the modules the form script loads on demand, each when given
+    /// (H21, decision 78): `reply` at `GET {addr}/nightside-form-reply.wasm`
+    /// and `discovery` at `GET {addr}/nightside-form-discovery.wasm`,
+    /// unchanged, as the main module. A path whose module is `None` is 404
+    /// `not-found`. Neither is checked against the descriptor: the pinned
+    /// script checks the SHA-256 of each before it instantiates it.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::FormModulesWithoutBundle`] when a module is given
+    /// and [`HttpDrop::set_form_bundle`] has not set the bundle.
+    pub fn set_form_modules(
+        &mut self,
+        reply: Option<Vec<u8>>,
+        discovery: Option<Vec<u8>>,
+    ) -> Result<(), ConfigError> {
+        if self.bundle.is_none() && (reply.is_some() || discovery.is_some()) {
+            return Err(ConfigError::FormModulesWithoutBundle);
+        }
+        self.reply_wasm = reply;
+        self.discovery_wasm = discovery;
         Ok(())
     }
 
@@ -770,6 +807,8 @@ impl HttpDrop {
         let off = match found {
             Route::Paste | Route::File => !self.no_script,
             Route::FormScript | Route::FormWasm => self.bundle.is_none(),
+            Route::FormReplyWasm => self.bundle.is_none() || self.reply_wasm.is_none(),
+            Route::FormDiscoveryWasm => self.bundle.is_none() || self.discovery_wasm.is_none(),
             Route::Uploads | Route::UploadChunk { .. } | Route::UploadCommit(_) => {
                 !self.takes_uploads()
             }
@@ -806,7 +845,10 @@ impl HttpDrop {
             Route::Paste | Route::File => {
                 self.no_script_path(request, found, query, has_body, base)
             }
-            Route::FormScript | Route::FormWasm => {
+            Route::FormScript
+            | Route::FormWasm
+            | Route::FormReplyWasm
+            | Route::FormDiscoveryWasm => {
                 Step::Done(self.bundle_response(request, found, query, has_body))
             }
             Route::Receipt(token) => self.receipt(request, query, has_body, token),
@@ -908,8 +950,8 @@ impl HttpDrop {
         self.replay_then(now, replay, time, plan)
     }
 
-    /// `GET {addr}/nightside-form.js` and `GET {addr}/nightside-form.wasm`
-    /// (H21), once the bundle is set.
+    /// `GET {addr}/nightside-form.js`, `GET {addr}/nightside-form.wasm`
+    /// (H21) and the on-demand modules (decision 78), once set.
     fn bundle_response(
         &self,
         request: &Request<'_>,
@@ -929,10 +971,19 @@ impl HttpDrop {
         let Some((script, wasm)) = &self.bundle else {
             return error(now, ErrorCode::NotFound);
         };
-        let (bytes, media) = if found == Route::FormScript {
-            (script, FORM_SCRIPT_MEDIA_TYPE)
+        let module = match found {
+            Route::FormScript => Some(script),
+            Route::FormWasm => Some(wasm),
+            Route::FormReplyWasm => self.reply_wasm.as_ref(),
+            _ => self.discovery_wasm.as_ref(),
+        };
+        let Some(bytes) = module else {
+            return error(now, ErrorCode::NotFound);
+        };
+        let media = if found == Route::FormScript {
+            FORM_SCRIPT_MEDIA_TYPE
         } else {
-            (wasm, FORM_WASM_MEDIA_TYPE)
+            FORM_WASM_MEDIA_TYPE
         };
         let mut headers = base_headers(now, "public, max-age=300");
         headers.push(header("Content-Type", media));

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { decode } from "../lib/cbor.mjs";
 import { chunkFiles, startServer } from "../lib/util.mjs";
+import { bundleFlags } from "./rust.mjs";
 
 /** The bytes of a fileStore name: lower-case base32hex without padding. */
 function base32hex(name) {
@@ -472,6 +473,7 @@ export function create(root) {
         uploads = true,
         maxOpenUploads,
         receipts = true,
+        formBundle,
       },
     ) {
       return startServer(process.execPath, [
@@ -488,6 +490,7 @@ export function create(root) {
         ...(uploads ? [] : ["--no-uploads"]),
         ...(maxOpenUploads === undefined ? [] : ["--max-open-uploads", String(maxOpenUploads)]),
         ...(receipts ? [] : ["--no-receipts"]),
+        ...bundleFlags(formBundle),
       ]);
     },
     /** Chunk files of the drop's store in `dir` (fileStore: store/c/GROUP/SLOT). */

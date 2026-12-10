@@ -451,3 +451,139 @@ fn sigterm_and_sigint_stop_cleanly() {
     assert_eq!(reply.status, 200);
     assert_eq!(server.wait_exit(Duration::from_secs(3)), Some(0));
 }
+
+/// The modules the form loads on demand (H21, decision 78): served with
+/// the bundle, each on its own, as the main module; 404 when not given;
+/// refused without the bundle.
+#[test]
+fn form_modules_on_demand() {
+    let scratch = Scratch::new("form-modules");
+    let script = b"export {}; // nightside-form.js with modules".to_vec();
+    let wasm = b"\0asm\x01\0\0\0main".to_vec();
+    let reply_wasm = b"\0asm\x01\0\0\0reply".to_vec();
+    let discovery_wasm = b"\0asm\x01\0\0\0discovery".to_vec();
+    for (name, bytes) in [
+        ("form.js", &script),
+        ("form.wasm", &wasm),
+        ("reply.wasm", &reply_wasm),
+        ("discovery.wasm", &discovery_wasm),
+    ] {
+        fs::write(scratch.path(name), bytes).unwrap();
+    }
+    let carriers = vec![Carrier {
+        kind: CarrierKind::Http,
+        addrs: vec!["https://drop.example.com/v1".into()],
+        max: None,
+    }];
+    let descriptor = scratch.path("descriptor.cbor");
+    fs::write(
+        &descriptor,
+        descriptor_with(carriers, Some(Sha256(sha256(&script)))),
+    )
+    .unwrap();
+    let path = |name: &str| scratch.path(name).to_str().unwrap().to_owned();
+    let (js, main, reply, discovery) = (
+        path("form.js"),
+        path("form.wasm"),
+        path("reply.wasm"),
+        path("discovery.wasm"),
+    );
+
+    // The reply module only: it is served, the discovery path is 404.
+    let server = Server::start(
+        &descriptor,
+        &scratch.path("store"),
+        &[
+            "--form-script",
+            &js,
+            "--form-wasm",
+            &main,
+            "--form-reply-wasm",
+            &reply,
+        ],
+    );
+    let got = request(
+        server.port,
+        "GET",
+        "/v1/nightside-form-reply.wasm",
+        &[],
+        b"",
+    );
+    assert_eq!((got.status, &got.body), (200, &reply_wasm));
+    assert_eq!(got.header("Content-Type"), Some("application/wasm"));
+    assert_eq!(got.header("Cache-Control"), Some("public, max-age=300"));
+    assert_eq!(got.header("Access-Control-Allow-Origin"), Some("*"));
+    let head = request(
+        server.port,
+        "HEAD",
+        "/v1/nightside-form-reply.wasm",
+        &[],
+        b"",
+    );
+    assert_eq!((head.status, head.body.len()), (200, 0));
+    assert_eq!(head.header("Content-Type"), Some("application/wasm"));
+    let options = request(
+        server.port,
+        "OPTIONS",
+        "/v1/nightside-form-reply.wasm",
+        &[],
+        b"",
+    );
+    assert_eq!(options.status, 204);
+    let post = request(
+        server.port,
+        "POST",
+        "/v1/nightside-form-reply.wasm",
+        &[],
+        b"",
+    );
+    assert_eq!(post.status, 405);
+    assert_eq!(post.header("Allow"), Some("GET, HEAD, OPTIONS"));
+    let missing = request(
+        server.port,
+        "GET",
+        "/v1/nightside-form-discovery.wasm",
+        &[],
+        b"",
+    );
+    assert_eq!(missing.status, 404);
+    drop(server);
+
+    // Both modules.
+    let server = Server::start(
+        &descriptor,
+        &scratch.path("store-both"),
+        &[
+            "--form-script",
+            &js,
+            "--form-wasm",
+            &main,
+            "--form-reply-wasm",
+            &reply,
+            "--form-discovery-wasm",
+            &discovery,
+        ],
+    );
+    for (target, bytes) in [
+        ("/v1/nightside-form.js", &script),
+        ("/v1/nightside-form.wasm", &wasm),
+        ("/v1/nightside-form-reply.wasm", &reply_wasm),
+        ("/v1/nightside-form-discovery.wasm", &discovery_wasm),
+    ] {
+        let got = request(server.port, "GET", target, &[], b"");
+        assert_eq!((got.status, &got.body), (200, bytes), "{target}");
+    }
+    drop(server);
+
+    // Without the bundle: a usage error.
+    let (code, _, err) = run_bin(&[
+        OsStr::new("--descriptor"),
+        descriptor.as_os_str(),
+        OsStr::new("--store"),
+        scratch.path("store-none").as_os_str(),
+        OsStr::new("--form-discovery-wasm"),
+        OsStr::new(&discovery),
+    ]);
+    assert_eq!(code, 2);
+    assert!(err.contains("needs --form-script"), "{err}");
+}

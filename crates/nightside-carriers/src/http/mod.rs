@@ -41,10 +41,10 @@ pub mod upload;
 pub mod wire;
 
 pub use addr::{
-    ACK_PATH, AddrError, COMMIT_SEGMENT, DESCRIPTOR_PATH, FILE_PATH, FORM_SCRIPT_PATH,
-    FORM_WASM_PATH, HEAD_SEGMENT, INBOX_PATH, MESSAGES_PATH, PASTE_PATH, RECEIPTS_PATH,
-    REPLIES_PATH, REQUEST_TARGET_MAX_LEN, Route, UPLOADS_PATH, check_addr, descriptor_url, origin,
-    parse_number, route,
+    ACK_PATH, AddrError, COMMIT_SEGMENT, DESCRIPTOR_PATH, FILE_PATH, FORM_DISCOVERY_WASM_PATH,
+    FORM_REPLY_WASM_PATH, FORM_SCRIPT_PATH, FORM_WASM_PATH, HEAD_SEGMENT, INBOX_PATH,
+    MESSAGES_PATH, PASTE_PATH, RECEIPTS_PATH, REPLIES_PATH, REQUEST_TARGET_MAX_LEN, Route,
+    UPLOADS_PATH, check_addr, descriptor_url, origin, parse_number, route,
 };
 #[cfg(feature = "drop")]
 pub use check::{

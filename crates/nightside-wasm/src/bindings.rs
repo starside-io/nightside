@@ -448,6 +448,19 @@ impl DropHandler {
             .map_err(|e| thrown(&e))
     }
 
+    /// Serves the modules the form script loads on demand (reply and
+    /// discovery), each when given; throws `request-invalid` without the
+    /// bundle.
+    pub fn configure_form_modules(
+        &mut self,
+        reply: Option<alloc::vec::Vec<u8>>,
+        discovery: Option<alloc::vec::Vec<u8>>,
+    ) -> Result<(), JsValue> {
+        self.inner
+            .configure_form_modules(reply, discovery)
+            .map_err(|e| thrown(&e))
+    }
+
     /// Turns uploads off (`false`), or on when the descriptor allows them,
     /// and caps the uploads held at once (absent for no cap).
     pub fn configure_uploads(&mut self, uploads: bool, max_open: Option<u32>) {

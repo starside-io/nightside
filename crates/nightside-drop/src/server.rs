@@ -116,7 +116,13 @@ impl Context {
             Some((Route::Ack, _)) => "ack",
             Some((Route::Paste, _)) => "paste",
             Some((Route::File, _)) => "file",
-            Some((Route::FormScript | Route::FormWasm, _)) => "form",
+            Some((
+                Route::FormScript
+                | Route::FormWasm
+                | Route::FormReplyWasm
+                | Route::FormDiscoveryWasm,
+                _,
+            )) => "form",
             Some((Route::Uploads, _)) => "uploads",
             Some((Route::UploadChunk { .. }, _)) => "chunk",
             Some((Route::UploadCommit(_), _)) => "commit",

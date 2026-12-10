@@ -9,7 +9,7 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -162,6 +162,8 @@ test("off by default: the three paths and the form bundle are 404", async () => 
     ["POST", "/v1/file"],
     ["GET", "/v1/nightside-form.js"],
     ["GET", "/v1/nightside-form.wasm"],
+    ["GET", "/v1/nightside-form-reply.wasm"],
+    ["GET", "/v1/nightside-form-discovery.wasm"],
   ]) {
     const response = await drop.fetch(
       new Request(`https://drop.example.com${path}`, {
@@ -226,6 +228,79 @@ test("formBundle: refused unless the descriptor pins the script", async () => {
       formBundle: { script: new Uint8Array([1]), wasm: new Uint8Array([2]) },
     }),
     (e) => e.code === "descriptor-invalid" && /no form hash/.test(e.message),
+  );
+});
+
+test("formBundle: the modules the form loads on demand (decision 78)", async () => {
+  // test/fixtures/form-descriptor.cbor pins test/fixtures/form-script.txt
+  // (made once with `nightside descriptor --form`, throwaway keys).
+  const fixture = (name) =>
+    new Uint8Array(readFileSync(new URL(`fixtures/${name}`, import.meta.url)));
+  const descriptor = fixture("form-descriptor.cbor");
+  const script = fixture("form-script.txt");
+  const wasm = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
+  const replyWasm = new Uint8Array([...wasm, 1]);
+  const discoveryWasm = new Uint8Array([...wasm, 2]);
+  const get = (drop, path, method = "GET") =>
+    drop.fetch(new Request(`https://drop.example.com/v1${path}`, { method }));
+  // The bundle without modules: both paths 404.
+  const plain = await createDrop({
+    descriptor,
+    store: memoryStore(),
+    formBundle: { script, wasm },
+  });
+  for (const path of ["/nightside-form-reply.wasm", "/nightside-form-discovery.wasm"]) {
+    assert.equal((await get(plain, path)).status, 404, path);
+  }
+  // The reply module only.
+  const one = await createDrop({
+    descriptor,
+    store: memoryStore(),
+    formBundle: { script, wasm, replyWasm },
+  });
+  assert.equal((await get(one, "/nightside-form-reply.wasm")).status, 200);
+  assert.equal((await get(one, "/nightside-form-discovery.wasm")).status, 404);
+  // Both, served as the main module is.
+  const drop = await createDrop({
+    descriptor,
+    store: memoryStore(),
+    formBundle: { script, wasm, replyWasm, discoveryWasm },
+  });
+  for (const [path, bytes] of [
+    ["/nightside-form.js", script],
+    ["/nightside-form.wasm", wasm],
+    ["/nightside-form-reply.wasm", replyWasm],
+    ["/nightside-form-discovery.wasm", discoveryWasm],
+  ]) {
+    const got = await get(drop, path);
+    assert.equal(got.status, 200, path);
+    assert.equal(toHex(new Uint8Array(await got.arrayBuffer())), toHex(bytes), path);
+    assert.equal(got.headers.get("cache-control"), "public, max-age=300", path);
+    assert.equal(got.headers.get("access-control-allow-origin"), "*", path);
+    if (path.endsWith(".wasm")) {
+      assert.equal(got.headers.get("content-type"), "application/wasm", path);
+      const head = await get(drop, path, "HEAD");
+      assert.equal(head.status, 200);
+      assert.equal(head.headers.get("content-type"), "application/wasm");
+      assert.equal((await head.arrayBuffer()).byteLength, 0);
+      const options = await get(drop, path, "OPTIONS");
+      assert.equal(options.status, 204);
+      assert.equal(options.headers.get("access-control-allow-methods"), "GET, POST, PUT");
+      const del = await get(drop, path, "DELETE");
+      assert.equal(del.status, 405);
+      assert.equal(del.headers.get("allow"), "GET, HEAD, OPTIONS");
+    }
+  }
+  // Without the bundle there is nowhere to give a module: formBundle needs
+  // script and wasm, so a module alone cannot be configured.
+  assert.equal(
+    (
+      await get(
+        await createDrop({ descriptor, store: memoryStore() }),
+        "/nightside-form-reply.wasm",
+      )
+    ).status,
+    404,
   );
 });
 
@@ -351,6 +426,8 @@ test("serve.js: --onion-location needs --no-script, and the form files go togeth
   for (const extra of [
     ["--onion-location", ONION],
     ["--form-script", "a.js"],
+    ["--form-reply-wasm", "r.wasm"],
+    ["--form-discovery-wasm", "d.wasm"],
   ]) {
     const code = await new Promise((resolve) => {
       const c = spawn(

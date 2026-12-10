@@ -2,14 +2,16 @@
 // A drop on node:http, for tests and local use:
 //
 //   node dist/serve.js --descriptor FILE --store DIR [--listen HOST:PORT]
-//     [--no-script [--onion-location ADDR]] [--form-script FILE --form-wasm FILE]
+//     [--no-script [--onion-location ADDR]] [--form-script FILE --form-wasm FILE
+//     [--form-reply-wasm FILE] [--form-discovery-wasm FILE]]
 //     [--quota BYTES] [--no-uploads | --max-open-uploads COUNT] [--no-receipts]
 //     [--insecure-test-clock SECONDS]
 //
 // Listens on 127.0.0.1:8787 by default (port 0 picks a free one). Prints one
 // line once it listens, with the address it listens on, and nothing per
 // request (H14). --no-script, --onion-location and --form-script with
-// --form-wasm are createDrop's noScript, onionLocation and formBundle;
+// --form-wasm are createDrop's noScript, onionLocation and formBundle, and
+// --form-reply-wasm and --form-discovery-wasm its replyWasm and discoveryWasm;
 // --no-uploads and --max-open-uploads its uploads and maxOpenUploads,
 // --no-receipts its receipts: false; --quota
 // is fileStore's quota (default: none). The body cap of each path (A(C) +
@@ -105,7 +107,8 @@ function linger(request: IncomingMessage, socket: LingerSocket, announced?: bigi
 function usage(problem: string): never {
   process.stderr.write(
     `serve: ${problem}\nusage: node serve.js --descriptor FILE --store DIR [--listen HOST:PORT]\n` +
-      "  [--no-script [--onion-location ADDR]] [--form-script FILE --form-wasm FILE]\n" +
+      "  [--no-script [--onion-location ADDR]] [--form-script FILE --form-wasm FILE\n" +
+      "  [--form-reply-wasm FILE] [--form-discovery-wasm FILE]]\n" +
       "  [--quota BYTES] [--no-uploads | --max-open-uploads COUNT] [--no-receipts]\n" +
       "  [--insecure-test-clock SECONDS]\n",
   );
@@ -122,6 +125,8 @@ function options(argv: string[]): {
   onionLocation: string | undefined;
   formScript: string | undefined;
   formWasm: string | undefined;
+  formReplyWasm: string | undefined;
+  formDiscoveryWasm: string | undefined;
   quota: number | undefined;
   uploads: boolean;
   maxOpenUploads: number | undefined;
@@ -135,6 +140,8 @@ function options(argv: string[]): {
   let onionLocation: string | undefined;
   let formScript: string | undefined;
   let formWasm: string | undefined;
+  let formReplyWasm: string | undefined;
+  let formDiscoveryWasm: string | undefined;
   let quota: number | undefined;
   let uploads = true;
   let maxOpenUploads: number | undefined;
@@ -173,6 +180,14 @@ function options(argv: string[]): {
         formScript = value;
         i++;
         break;
+      case "--form-reply-wasm":
+        formReplyWasm = value;
+        i++;
+        break;
+      case "--form-discovery-wasm":
+        formDiscoveryWasm = value;
+        i++;
+        break;
       case "--form-wasm":
         formWasm = value;
         i++;
@@ -208,6 +223,12 @@ function options(argv: string[]): {
   if ((formScript === undefined) !== (formWasm === undefined)) {
     usage("--form-script and --form-wasm go together");
   }
+  if (
+    (formReplyWasm !== undefined || formDiscoveryWasm !== undefined) &&
+    formScript === undefined
+  ) {
+    usage("--form-reply-wasm and --form-discovery-wasm need --form-script and --form-wasm");
+  }
   if (!uploads && maxOpenUploads !== undefined) {
     usage("--max-open-uploads and --no-uploads exclude each other");
   }
@@ -226,6 +247,8 @@ function options(argv: string[]): {
     onionLocation,
     formScript,
     formWasm,
+    formReplyWasm,
+    formDiscoveryWasm,
     quota,
     uploads,
     maxOpenUploads,
@@ -260,6 +283,12 @@ async function main(): Promise<void> {
           formBundle: {
             script: await readFile(args.formScript),
             wasm: await readFile(args.formWasm),
+            ...(args.formReplyWasm === undefined
+              ? {}
+              : { replyWasm: await readFile(args.formReplyWasm) }),
+            ...(args.formDiscoveryWasm === undefined
+              ? {}
+              : { discoveryWasm: await readFile(args.formDiscoveryWasm) }),
           },
         }),
   });

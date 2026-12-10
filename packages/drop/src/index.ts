@@ -85,8 +85,18 @@ export interface DropOptions {
    * Serve the form bundle (H21) at `{addr}/nightside-form.js` and
    * `{addr}/nightside-form.wasm`. `createDrop` rejects unless the
    * descriptor's `form` is SHA-256 of `script`. Default: off, both 404.
+   * `replyWasm` and `discoveryWasm`, each optional, are the modules the
+   * script loads on demand, served at `{addr}/nightside-form-reply.wasm`
+   * and `{addr}/nightside-form-discovery.wasm` as `wasm` is (decision 78);
+   * one not given is 404. They are not checked against the descriptor: the
+   * pinned script checks their SHA-256 before it uses them.
    */
-  formBundle?: { script: Uint8Array; wasm: Uint8Array };
+  formBundle?: {
+    script: Uint8Array;
+    wasm: Uint8Array;
+    replyWasm?: Uint8Array;
+    discoveryWasm?: Uint8Array;
+  };
   /**
    * The drop WebAssembly module, for hosts that cannot fetch it next to this
    * file (Cloudflare Workers: import `dist/wasm/drop/nightside_wasm_bg.wasm`
@@ -431,6 +441,12 @@ export async function createDrop(options: DropOptions): Promise<Drop> {
       bundle === undefined ? undefined : new Uint8Array(bundle.script),
       bundle === undefined ? undefined : new Uint8Array(bundle.wasm),
     );
+    if (bundle?.replyWasm !== undefined || bundle?.discoveryWasm !== undefined) {
+      handler.configure_form_modules(
+        bundle.replyWasm === undefined ? undefined : new Uint8Array(bundle.replyWasm),
+        bundle.discoveryWasm === undefined ? undefined : new Uint8Array(bundle.discoveryWasm),
+      );
+    }
     handler.configure_uploads(options.uploads !== false, options.maxOpenUploads);
     handler.configure_receipts(options.receipts !== false);
   } catch (e) {

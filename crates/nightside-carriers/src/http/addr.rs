@@ -42,6 +42,14 @@ pub const FORM_SCRIPT_PATH: &str = "/nightside-form.js";
 /// bundle.
 pub const FORM_WASM_PATH: &str = "/nightside-form.wasm";
 
+/// `GET {addr}/nightside-form-reply.wasm` (H21, decision 78), when the drop
+/// serves the form bundle and was given this module.
+pub const FORM_REPLY_WASM_PATH: &str = "/nightside-form-reply.wasm";
+
+/// `GET {addr}/nightside-form-discovery.wasm` (H21, decision 78), when the
+/// drop serves the form bundle and was given this module.
+pub const FORM_DISCOVERY_WASM_PATH: &str = "/nightside-form-discovery.wasm";
+
 /// `POST {addr}/uploads` (H24), and the prefix of `PUT
 /// {addr}/uploads/{id}/{part}/{n}` (H25) and `POST
 /// {addr}/uploads/{id}/commit` (H26), when the drop takes uploads.
@@ -209,6 +217,13 @@ pub enum Route<'a> {
     FormScript,
     /// `{addr}/nightside-form.wasm` (H21), as [`Route::FormScript`].
     FormWasm,
+    /// `{addr}/nightside-form-reply.wasm` (H21, decision 78). Known only
+    /// when the drop serves the form bundle and was given this module; the
+    /// handler answers 404 otherwise.
+    FormReplyWasm,
+    /// `{addr}/nightside-form-discovery.wasm` (H21, decision 78), as
+    /// [`Route::FormReplyWasm`].
+    FormDiscoveryWasm,
     /// `{addr}/uploads` (H24). Known only when the drop takes uploads; the
     /// handler answers 404 otherwise, as for every upload path.
     Uploads,
@@ -290,6 +305,8 @@ fn endpoint(rest: &str) -> Option<Route<'_>> {
         FILE_PATH => Some(Route::File),
         FORM_SCRIPT_PATH => Some(Route::FormScript),
         FORM_WASM_PATH => Some(Route::FormWasm),
+        FORM_REPLY_WASM_PATH => Some(Route::FormReplyWasm),
+        FORM_DISCOVERY_WASM_PATH => Some(Route::FormDiscoveryWasm),
         UPLOADS_PATH => Some(Route::Uploads),
         _ if rest.starts_with(RECEIPTS_PATH) || rest.starts_with(REPLIES_PATH) => {
             // `/receipts/` or `/replies/`, then exactly one segment, not
@@ -462,6 +479,14 @@ mod tests {
         assert_eq!(
             route(&paths, "/v1/x/nightside-form.wasm"),
             Some((Route::FormWasm, Some(2)))
+        );
+        assert_eq!(
+            route(&paths, "/v1/nightside-form-reply.wasm"),
+            Some((Route::FormReplyWasm, Some(0)))
+        );
+        assert_eq!(
+            route(&paths, "/nightside-form-discovery.wasm"),
+            Some((Route::FormDiscoveryWasm, Some(1)))
         );
         assert_eq!(
             route(&paths, "/v1/messages/abc"),

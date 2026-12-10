@@ -1425,6 +1425,92 @@ async function checkUploads(adapters, v, root) {
   }
 }
 
+/**
+ * Check 6, the form bundle (spec/carriers/http.md H21, decision 78): each
+ * drop, given the four files of the built @starside-io/nightside-form and a
+ * fresh owner whose descriptor pins the script, serves the script, its
+ * module and the two modules it loads on demand. Each file is fetched at
+ * the URL the script resolves for it (the file name, next to the script, as
+ * packages/form/scripts/build-script.mjs pins it) and must have the
+ * SHA-256 of packages/form/dist/nightside-form.json; the script must carry
+ * the SHA-256 of both on-demand modules. Then both drops must answer the
+ * four paths with byte-identical statuses, header fields and bodies.
+ */
+async function checkFormBundle(adapters, maker) {
+  const dist = join(root, "packages/form/dist");
+  const drops = adapters.filter((a) => typeof a.startDrop === "function");
+  let pins;
+  try {
+    pins = readJson(join(dist, "nightside-form.json"));
+  } catch {
+    for (const a of drops) {
+      record("noscript", [a.name], "form bundle with its on-demand modules", "fail", "packages/form is not built (pnpm build)");
+    }
+    return;
+  }
+  const files = [
+    [pins.script, pins.sha256],
+    [pins.wasm, pins.wasmSha256],
+    [pins.replyWasm, pins.replyWasmSha256],
+    [pins.discoveryWasm, pins.discoveryWasmSha256],
+  ];
+  const bundle = {
+    script: join(dist, pins.script),
+    wasm: join(dist, pins.wasm),
+    replyWasm: join(dist, pins.replyWasm),
+    discoveryWasm: join(dist, pins.discoveryWasm),
+  };
+  const answers = new Map();
+  for (const a of drops) {
+    await attempt("noscript", [a.name], "form bundle with its on-demand modules (decision 78)", async () => {
+      const port = await freePort();
+      const address = `https://127.0.0.1:${port}/v1`;
+      const owner = await maker.makeOwner(address, { form: pins.sha256 });
+      const server = await a.startDrop(owner.descriptorPath, { port, dir: makeTemp("bundle"), formBundle: bundle });
+      const mine = [];
+      try {
+        const scriptUrl = new URL(`${address}/${pins.script}`);
+        for (const [name, sha] of files) {
+          const path = new URL(name, scriptUrl).pathname;
+          const got = await exchange(port, "GET", path, { Host: `127.0.0.1:${port}` }, null);
+          if (got.status !== 200) {
+            throw new Error(`${path}: status ${got.status}`);
+          }
+          if (toHex(sha256(got.body)) !== sha) {
+            throw new Error(`${path}: SHA-256 is not the one in nightside-form.json`);
+          }
+          mine.push(got);
+        }
+        const script = Buffer.from(mine[0].body).toString("latin1");
+        for (const sha of [pins.replyWasmSha256, pins.discoveryWasmSha256]) {
+          if (!script.includes(sha)) {
+            throw new Error(`the served script does not pin ${sha}`);
+          }
+        }
+      } finally {
+        await server.stop();
+      }
+      answers.set(a.name, mine);
+      return `${files.length} files, each at its SHA-256`;
+    });
+  }
+  const names = drops.map((a) => a.name).filter((n) => answers.has(n));
+  if (names.length > 1) {
+    await attempt("noscript", names, "same answers, form bundle with its on-demand modules", () => {
+      const [first, ...rest] = names.map((n) => answers.get(n));
+      for (const other of rest) {
+        first.forEach((g, i) => {
+          if (g.status !== other[i].status) {
+            throw new Error(`${files[i][0]}: status ${g.status} and ${other[i].status}`);
+          }
+          sameFields(`${files[i][0]}: header fields`, other[i].headers, g.headers);
+          sameBytes(`${files[i][0]}: body`, other[i].body, g.body);
+        });
+      }
+    });
+  }
+}
+
 // ---------------------------------------------------------------- check 11
 
 /** Where the CBOR item that starts at `at` in `bytes` ends. */
@@ -1835,6 +1921,7 @@ async function main() {
   await checkArmor(ready, v);
   if (maker !== undefined) {
     await checkNoScript(ready, v, maker);
+    await checkFormBundle(ready, maker);
   }
   await checkUploads(ready, v, opts.vectors);
   await checkReceipts(ready, v);

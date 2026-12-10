@@ -1,0 +1,1 @@
+export {}; // nightside-form.js, a test fixture of @starside-io/nightside-drop

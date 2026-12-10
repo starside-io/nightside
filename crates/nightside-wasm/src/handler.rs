@@ -121,6 +121,19 @@ impl Handler {
         Ok(())
     }
 
+    /// Serves the modules the form script loads on demand, each when given
+    /// (spec/carriers/http.md H21, decision 78). Fails with
+    /// `request-invalid` when a module is given without the bundle.
+    pub fn configure_form_modules(
+        &mut self,
+        reply: Option<Vec<u8>>,
+        discovery: Option<Vec<u8>>,
+    ) -> Result<(), Error> {
+        self.drop
+            .set_form_modules(reply, discovery)
+            .map_err(|e| Error::Rule(Code::RequestInvalid, e.to_string()))
+    }
+
     /// Turns uploads off, or back on when the descriptor allows them
     /// (spec/carriers/http.md H23, decision 51), and caps the number of
     /// uploads held at once (`None` for no cap, H27).

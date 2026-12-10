@@ -838,6 +838,8 @@ Built in 0.2. A drop MAY serve the one-file form script and its WebAssembly modu
 - **Other origins.** The page that embeds the form writes the descriptor's `form` as its Subresource Integrity value and loads the script in CORS mode. Subresource Integrity requires CORS for a resource on another origin (SRI, 3.3.4, note), which `Access-Control-Allow-Origin: *` (H15) provides.
 - When the bundle is not turned on, both paths get 404 `not-found`. The no-script page of H20 never loads it.
 
+**Modules loaded on demand.** Built for 0.4, not yet released. The script also loads two modules next to itself, only when it needs them: `nightside-form-reply.wasm`, to open an owner's reply, and `nightside-form-discovery.wasm`, for a key or name address. When the bundle is turned on, a drop MAY also be given either or both, and then serves each at `GET {addr}/nightside-form-reply.wasm` and `GET {addr}/nightside-form-discovery.wasm`, unchanged, with the `Content-Type`, the `HEAD` answer and the caching of `nightside-form.wasm` above (decisions 47 and 78). Each is optional on its own: a path whose module the drop was not given gets 404 `not-found`, and so do both when the bundle is not turned on. The drop does not check these two modules against the descriptor. It does not need to: the script carries the SHA-256 of each module and checks it before instantiating the module, and the script itself is pinned by the descriptor's `form` (decision 48), so a wrong or missing module only makes the feature that needs it fail.
+
 ```html
 <script type="module" src="http://exampleabcxyz.onion/v1/nightside-form.js" crossorigin="anonymous"
         integrity="sha256-<the descriptor's form, in base64>"></script>
@@ -1257,6 +1259,7 @@ The owner accepted decisions 1 to 34 as proposed for wire version 1. Decisions 3
 | 75 | Reply signature on the drop | The drop verifies it before storing | Store it unchecked | Catches an owner client bug at once; costs one verification per reply |
 | 76 | Receipt storage | Create-if-absent entries for the receipt, its ack and its reply, with the message's expiry; nothing that links them to the envelope id | A status field rewritten in place | Fits the five store operations, which have no update; a seized store ties no receipt to a message |
 | 77 | Client defaults | A receipt and a reply key for `tip` and `contact` by default, `--no-receipt` to skip; the phrase shown once, never stored | Receipts only on request; save the phrase to a file | A source who did not ask for a receipt cannot get an answer; a stored phrase is a trace on the device |
+| 78 | Modules the form loads on demand | With the bundle on, a drop MAY also serve `nightside-form-reply.wasm` and `nightside-form-discovery.wasm` at `{addr}/` and the same file name, each optional on its own, as `nightside-form.wasm` is served (decision 47); 404 when not given; not checked against the descriptor | Serve the script and its main module only; pin each module in the descriptor too | The script finds them next to itself and checks their SHA-256, which the descriptor's `form` already covers; without them a form loaded from a drop cannot open a reply or use a key or name address (built for 0.4, not yet released) |
 
 ## Deferred
 
