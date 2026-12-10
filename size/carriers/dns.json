@@ -1,7 +1,7 @@
 {
   "version": 1,
   "budgets": [
-    { "id": "@starside-io/nightside-carrier-dns", "kind": "js", "gzipBytes": null },
-    { "id": "@starside-io/nightside-carrier-dns/server", "kind": "js", "gzipBytes": null }
+    { "id": "@starside-io/nightside-carrier-dns", "kind": "js", "gzipBytes": 14336 },
+    { "id": "@starside-io/nightside-carrier-dns/server", "kind": "js", "gzipBytes": 14336 }
   ]
 }
