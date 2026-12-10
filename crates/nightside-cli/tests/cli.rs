@@ -258,7 +258,12 @@ fn init_descriptor_seal_open_round_trip_for_both_suites() {
         assert!(opened.contains("\"empty.bin\""), "{opened}");
         assert!(opened.contains("\"big.bin\""), "{opened}");
         assert!(!opened.contains("sub"), "directories leaked: {opened}");
-        assert_eq!(env.files_in("out"), ["part-1", "part-2", "part-3"]);
+        // A tip message carries a receipt by default, so it can be
+        // answered: reply-to holds what a reply needs.
+        assert_eq!(
+            env.files_in("out"),
+            ["part-1", "part-2", "part-3", "reply-to"]
+        );
         assert_eq!(env.read("out/part-1"), message);
         assert_eq!(env.read("out/part-2"), b"");
         assert_eq!(env.read("out/part-3"), big);
@@ -294,7 +299,7 @@ fn stdin_and_stdout_with_dash() {
         "{}",
         opened.text()
     );
-    assert!(env.files_in("out").is_empty());
+    assert_eq!(env.files_in("out"), ["reply-to"]);
     // Standard input can be read only once.
     let m = env.write("m.txt", b"x");
     let out = env.run(&[

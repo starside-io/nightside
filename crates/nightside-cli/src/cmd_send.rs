@@ -10,11 +10,12 @@ use nightside_carriers::http::{read_send, send_caps, send_request};
 use nightside_core::EnvelopeId;
 
 use crate::args::{self, Opt, usage};
+use crate::cmd_receipt::show_phrase;
 use crate::cmd_seal::SealPlan;
 use crate::error::CliError;
 use crate::files::{Mode, create_new, write_output};
 use crate::net::{self, Client};
-use crate::remote::{self, PLAIN_LOOPBACK, TOR_PROXY, VIA};
+use crate::remote::{self, DOH, PLAIN_LOOPBACK, TOR_PROXY, VIA};
 use crate::state::{self, Pending};
 use crate::upload::{self, UploadError};
 use crate::{Io, note, write_out};
@@ -24,8 +25,8 @@ const CMD: &str = "send";
 pub(crate) const HELP: &str = "\
 Usage: nightside send --to WHERE [--fingerprint FP] [--type TYPE]
          [--profile NAME] [--suite NAME] [--from TEXT] [--message FILE]
-         [--file PATH]... [--out FILE] [--state-dir DIR]
-         [--tor-proxy socks5h://HOST:PORT] [--via onion|http]
+         [--file PATH]... [--no-receipt] [--out FILE] [--state-dir DIR]
+         [--doh URL] [--tor-proxy socks5h://HOST:PORT] [--via onion|http]
        nightside send --resume ID [--state-dir DIR]
          [--tor-proxy socks5h://HOST:PORT]
        nightside send --pending [--state-dir DIR]
@@ -35,12 +36,44 @@ Fetch and verify the owner's descriptor, seal the message and files to it
 exactly as 'seal' does, and send the envelope to the drop. Print the
 envelope id (52 characters) on standard output.
 
-WHERE is a carrier address or an origin, such as
-https://drop.example.com/v1 or http://exampleabcxyz.onion/v1, from whose
-origin the descriptor is fetched at /.well-known/nightside; or a local
-descriptor file ('-' for standard input). Either way the descriptor's owner
-signatures are verified before anything in it is used. Any 2xx answer
-means the drop committed the envelope.
+WHERE is one of:
+  - a drop URL: a carrier address or an origin, such as
+    https://drop.example.com/v1 or http://exampleabcxyz.onion/v1; the
+    descriptor is fetched from /.well-known/nightside on its origin
+  - a key address, ns1:FINGERPRINT@HOST: the descriptor is fetched from
+    /.well-known/nightside on HOST (https, or http for an onion host) and
+    refused unless its owner fingerprint is FINGERPRINT
+  - a name address, LOCAL@DOMAIN, such as tips@example.com: the DNS TXT
+    record LOCAL._nightside.DOMAIN is looked up with --doh, and the
+    descriptor fetched from the address it names (its onion address o
+    through Tor, else its https address d) and refused unless its owner
+    fingerprint is the record's k. With --fingerprint too, k must equal it
+    first: if they differ, nothing is fetched or sent and both are shown
+  - a local descriptor file ('-' for standard input). A file whose name
+    has one @ and no / is given with a directory, as ./name@file
+Either way the descriptor's owner signatures are verified before anything
+in it is used. Any 2xx answer means the drop committed the envelope.
+
+Name addresses and DNS. The record is looked up only with DNS over HTTPS
+(RFC 8484), at the server --doh names, over this run's own connection
+rules: through Tor with --tor-proxy, sharing the run's circuit. There is
+no default server and no system resolver: the server learns which name
+you look up, so which one to trust is your choice, and a name address
+without --doh fails before anything is sent. Without DNSSEC, whoever
+controls the DNS answer controls which owner key the record names: a key
+address, or --fingerprint from a source you trust, is the stronger pin.
+The run says whether the server validated the answer with DNSSEC; an
+answer it found bogus (SERVFAIL) is never used.
+
+Receipts. For the tip and contact profiles, the message carries a receipt
+unless --no-receipt is given: ten random words from the EFF large
+wordlist, printed once on standard error after the drop took the message,
+with the address to ask with. With them, 'nightside receipt' later tells
+whether the owner has the message and reads the owner's reply. The words
+are never written to any file, the state directory included; write them
+down. Other profiles never carry a receipt. A large message (an upload)
+shows the words before the upload starts, since a resumed upload cannot
+show them again.
 
 Large messages. An envelope up to the drop's compact cap goes in one
 request. A larger one, up to the drop's message cap, is sealed chunk by
@@ -72,10 +105,13 @@ The address the envelope goes to:
   - --via http: its first http address, through Tor if --tor-proxy is given
 
 Options:
-  --to WHERE         The drop's address or origin, or a descriptor file
+  --to WHERE         The drop's URL, key address or name address, or a
+                     descriptor file
   --fingerprint FP   The owner fingerprint you expect (52 characters). If
-                     given and the descriptor's differs, nothing is sealed.
-                     If not given, the fingerprint is printed unchecked
+                     given and the descriptor's (or the key address's, or
+                     the record's) differs, nothing is sealed. If not given,
+                     the fingerprint is printed, as checked against the
+                     address or unchecked
   --type TYPE        Message type, one the descriptor accepts. Required
                      unless the descriptor accepts exactly one
   --profile NAME     Profile, one the descriptor offers. Required unless the
@@ -89,6 +125,12 @@ Options:
                      read whole into memory). Repeat for more
   --out FILE         Also save the envelope to FILE before sending it. FILE
                      is never overwritten
+  --no-receipt       Send a tip or contact message without a receipt: no
+                     words are shown, and the owner cannot reply
+  --doh URL          The DNS over HTTPS server that looks up a name
+                     address: https://HOST/PATH, or http:// with an onion
+                     host through --tor-proxy. Only used for a name
+                     address, which needs it
 
 Pending uploads:
   --state-dir DIR    Where sealed messages wait while they are uploaded
@@ -143,6 +185,8 @@ const OPTS: &[Opt] = &[
     Opt::value("resume"),
     Opt::flag("pending"),
     Opt::value("discard"),
+    Opt::flag("no-receipt"),
+    Opt::value(DOH),
     Opt::value(TOR_PROXY),
     Opt::value(VIA),
     Opt::flag(PLAIN_LOOPBACK),
@@ -197,7 +241,7 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
     let source = remote::source(CMD, "to", to)?;
     let stdin_inputs = match source {
         remote::Source::File(path) => vec![path],
-        remote::Source::Url(_) => Vec::new(),
+        _ => Vec::new(),
     };
     let plan = SealPlan::from_args(CMD, &parsed, &stdin_inputs)?;
     let out = parsed.value("out");
@@ -211,14 +255,21 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
     // Tor proxy (spec/carriers/onion.md, O2).
     let (client, choice) = remote::connect(CMD, "to", &parsed, &source, io)?;
 
-    // H5: verified, and the fingerprint checked, before any address, key
-    // or limit in the descriptor is used.
-    let descriptor = remote::descriptor(&client, &source, io)?;
-    plan.check_fingerprint(&descriptor, io)?;
+    // H5: verified, and the fingerprint checked (against the key address
+    // or the DNS record too, D2 and D3), before any address, key or limit
+    // in the descriptor is used.
+    let (descriptor, pinned) = remote::descriptor(&client, &source, &choice, plan.expected(), io)?;
+    plan.check_fingerprint(&descriptor, pinned.by(), io)?;
     let addr = remote::choose_addr(&descriptor, &choice, "sending to", io)?;
     let (compact, message) = send_caps(&descriptor, &addr);
+    // The address the sender asks a receipt with: the WHERE as given, in
+    // canonical form, or the chosen address for a descriptor file.
+    let shown = source.shown().unwrap_or_else(|| addr.clone());
 
-    let prepared = plan.prepare(CMD, &descriptor, io)?;
+    let mut prepared = plan.prepare(CMD, &descriptor, io)?;
+    // The phrase lives in memory only (H35): never in the state
+    // directory, never in --out, never in an error.
+    let phrase = prepared.take_phrase();
     let size = prepared.envelope_len;
     if size <= compact {
         let envelope = prepared.into_memory(io)?;
@@ -234,7 +285,12 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
         let reply = client.send(&send_request(&addr, &envelope), net::EMPTY_MAX, io)?;
         read_send(reply.status, &reply.body)
             .map_err(|e| CliError::failure(format!("the drop did not take the envelope: {e}")))?;
-        return write_out(io, format!("{}\n", id.to_base32()).as_bytes());
+        write_out(io, format!("{}\n", id.to_base32()).as_bytes())?;
+        // H35: shown once, after the drop's 2xx answer.
+        if let Some(phrase) = &phrase {
+            show_phrase(io, phrase, Some(&shown), None, false)?;
+        }
+        return Ok(());
     }
     if size > message {
         let uploads = if message <= compact {
@@ -298,6 +354,11 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
     )?;
     if let Some(out) = out {
         copy_out(&sealed, Path::new(out))?;
+    }
+    // A resumed upload cannot show the phrase (it is in no file), so it is
+    // shown now, before the upload starts.
+    if let Some(phrase) = phrase {
+        show_phrase(io, &phrase, Some(&shown), None, true)?;
     }
     finish_upload(&client, &dir, &addr, &id, false, io)
 }

@@ -8,11 +8,12 @@ use std::path::Path;
 
 use nightside_carriers::http::message_cap;
 use nightside_core::{
-    Descriptor, EnvelopeId, Fingerprint, PartKind, PartNo, PartSpec, ProfileId, RecipientPublicKey,
-    Sealer, StreamMessage, SuiteId,
+    Descriptor, EnvelopeId, Fingerprint, PartKind, PartNo, PartSpec, ProfileId, ReceiptPhrase,
+    ReceiptSecret, RecipientPublicKey, Sealer, StreamMessage, SuiteId,
 };
 
 use crate::args::{self, Opt, usage};
+use crate::cmd_receipt::show_phrase;
 use crate::entropy::entropy;
 use crate::envfile::{self, Input};
 use crate::error::CliError;
@@ -25,7 +26,7 @@ const CMD: &str = "seal";
 pub(crate) const HELP: &str = "\
 Usage: nightside seal --to DESCRIPTOR --out FILE [--fingerprint FP]
          [--type TYPE] [--profile NAME] [--suite NAME] [--from TEXT]
-         [--message FILE] [--file PATH]... [--armor]
+         [--message FILE] [--file PATH]... [--armor] [--no-receipt]
 
 Verify the descriptor's owner signatures, then seal the message and files to
 every recipient in it that has a key for the chosen suite, and write the
@@ -51,6 +52,14 @@ The message becomes part 1, of kind text, and the manifest body. Each
 --file becomes the next part, of kind file, named after the file's last path
 component. No media type is set. --from sets the manifest's sender details.
 
+Receipts. A message of the tip or contact profile carries a receipt unless
+--no-receipt is given: ten random words, printed once on standard error
+when FILE is written (never on standard output, which may carry the
+envelope). With them and the address of the drop the file goes to,
+'nightside receipt' later tells whether the owner has the message and
+reads the owner's reply. The words are never written to any file: write
+them down. Other profiles never carry a receipt.
+
 Options:
   --to DESCRIPTOR    The owner's signed descriptor ('-' for standard input)
   --out FILE         Where to write the envelope
@@ -69,6 +78,7 @@ Options:
   --file PATH        A file to attach ('-' for standard input, unnamed).
                      Repeat for more
   --armor            Write the envelope as armor text, not binary
+  --no-receipt       Seal a tip or contact message without a receipt
 ";
 
 const OPTS: &[Opt] = &[
@@ -82,6 +92,7 @@ const OPTS: &[Opt] = &[
     Opt::value("message"),
     Opt::many("file"),
     Opt::flag("armor"),
+    Opt::flag("no-receipt"),
 ];
 
 pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
@@ -101,9 +112,10 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
     descriptor
         .verify()
         .map_err(|e| CliError::failure(format!("descriptor rejected: {e}")))?;
-    plan.check_fingerprint(&descriptor, io)?;
+    plan.check_fingerprint(&descriptor, None, io)?;
     let armor = parsed.flag("armor");
-    let prepared = plan.prepare(CMD, &descriptor, io)?;
+    let mut prepared = plan.prepare(CMD, &descriptor, io)?;
+    let phrase = prepared.take_phrase();
     let message_max = message_cap(&descriptor, None);
     if prepared.envelope_len > message_max {
         return Err(CliError::failure(format!(
@@ -126,10 +138,33 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
     if armor || is_dash(out) {
         let envelope = prepared.into_memory(io)?;
         let bytes = output_bytes(envelope, armor)?;
-        return crate::files::write_output(out, &bytes, Mode::Public, io);
+        crate::files::write_output(out, &bytes, Mode::Public, io)?;
+    } else {
+        prepared.into_file(Path::new(out), Mode::Public, io)?;
     }
-    prepared.into_file(Path::new(out), Mode::Public, io)?;
+    // H35: `seal` shows the phrase when it writes the file, since the
+    // receipt id is already in the header.
+    if let Some(phrase) = &phrase {
+        show_phrase(io, phrase, None, first_address(&descriptor), false)?;
+    }
     Ok(())
+}
+
+/// The descriptor's first well-formed http carrier address, else its
+/// first onion address: a hint of the address to ask a receipt with.
+fn first_address(descriptor: &Descriptor) -> Option<&str> {
+    use nightside_carriers::http::check_addr;
+    use nightside_core::CarrierKind;
+    let first = |kind: CarrierKind| {
+        descriptor
+            .carriers
+            .iter()
+            .filter(|c| c.kind == kind)
+            .flat_map(|c| c.addrs.iter())
+            .find(|a| check_addr(kind, a).is_ok())
+            .map(String::as_str)
+    };
+    first(CarrierKind::Http).or_else(|| first(CarrierKind::Onion))
 }
 
 /// What `seal` writes: the binary envelope, or its canonical armor block
@@ -153,6 +188,8 @@ pub(crate) struct SealPlan<'a> {
     from: Option<&'a str>,
     message: Option<&'a OsStr>,
     files: Vec<(&'a OsStr, Option<String>)>,
+    /// `--no-receipt`.
+    no_receipt: bool,
 }
 
 impl<'a> SealPlan<'a> {
@@ -210,26 +247,42 @@ impl<'a> SealPlan<'a> {
             from,
             message: parsed.value("message"),
             files,
+            no_receipt: parsed.flag("no-receipt"),
         })
     }
 
+    /// `--fingerprint`, if given.
+    pub(crate) fn expected(&self) -> Option<&Fingerprint> {
+        self.expected.as_ref()
+    }
+
     /// Checks a verified descriptor's fingerprint against
-    /// `--fingerprint`, or prints it with a note that it was not checked.
+    /// `--fingerprint`, or prints it with a note that it was checked
+    /// against `pinned_by` (a key address or a DNS record), or that it was
+    /// not checked.
     pub(crate) fn check_fingerprint(
         &self,
         descriptor: &Descriptor,
+        pinned_by: Option<&str>,
         io: &mut Io<'_>,
     ) -> Result<(), CliError> {
         let fingerprint = descriptor
             .fingerprint()
             .map_err(|e| CliError::failure(format!("descriptor rejected: {e}")))?;
-        match &self.expected {
-            Some(expected) if *expected != fingerprint => Err(CliError::failure(format!(
+        match (&self.expected, pinned_by) {
+            (Some(expected), _) if *expected != fingerprint => Err(CliError::failure(format!(
                 "descriptor fingerprint {} does not match --fingerprint; nothing sealed",
                 fingerprint.to_base32()
             ))),
-            Some(_) => Ok(()),
-            None => note(
+            (Some(_), _) => Ok(()),
+            (None, Some(by)) => note(
+                io,
+                &format!(
+                    "descriptor fingerprint {} (checked against {by})",
+                    fingerprint.to_base32()
+                ),
+            ),
+            (None, None) => note(
                 io,
                 &format!(
                     "descriptor fingerprint {} (not checked; pass --fingerprint to check it)",
@@ -293,7 +346,28 @@ impl<'a> SealPlan<'a> {
             inputs.push(input);
         }
         let body = self.message.and_then(|_| PartNo::new(1));
-        let part0 = envfile::part0_lens(&msg_type, self.from, body, &specs)?;
+        // A receipt by default for the profiles of decision 77 (H35): a
+        // fresh phrase, its reply key derived at once (S18), and never
+        // for a profile without replies.
+        let receipt = if self.no_receipt || !receipt_by_default(profile) {
+            None
+        } else {
+            let phrase = ReceiptPhrase::draw(suite, entropy()?)
+                .map_err(|e| CliError::failure(format!("cannot draw a receipt phrase: {e}")))?;
+            let secret = ReceiptSecret::derive(&phrase)
+                .map_err(|e| CliError::failure(format!("cannot derive the receipt: {e}")))?;
+            let reply = secret
+                .reply_public_key(suite)
+                .map_err(|e| CliError::failure(format!("cannot derive the reply key: {e}")))?;
+            Some((phrase, secret, reply))
+        };
+        let part0 = envfile::part0_lens(
+            &msg_type,
+            self.from,
+            body,
+            receipt.as_ref().map(|(_, _, reply)| reply),
+            &specs,
+        )?;
         let message = StreamMessage {
             suite,
             profile,
@@ -306,8 +380,13 @@ impl<'a> SealPlan<'a> {
             reply: None,
             parts: &specs,
         };
-        let sealer = Sealer::new(&message, &recipients, entropy()?)
-            .map_err(|e| CliError::failure(format!("cannot seal: {e}")))?;
+        let sealer = match &receipt {
+            Some((_, secret, _)) => {
+                Sealer::new_with_receipt(&message, &recipients, secret, entropy()?)
+            }
+            None => Sealer::new(&message, &recipients, entropy()?),
+        }
+        .map_err(|e| CliError::failure(format!("cannot seal: {e}")))?;
         let envelope_len = envfile::envelope_len(sealer.header(), &part0)?;
         let total = specs.iter().map(|s| s.size).sum();
         Ok(Prepared {
@@ -316,6 +395,7 @@ impl<'a> SealPlan<'a> {
             part0,
             envelope_len,
             total,
+            phrase: receipt.map(|(phrase, _, _)| phrase),
         })
     }
 }
@@ -331,9 +411,18 @@ pub(crate) struct Prepared {
     pub(crate) envelope_len: u64,
     /// The plaintext bytes of all parts.
     total: u64,
+    /// The receipt phrase, when the message carries a receipt. Shown to
+    /// the sender once and never written anywhere (H35).
+    phrase: Option<ReceiptPhrase>,
 }
 
 impl Prepared {
+    /// Takes the receipt phrase out, to show it once the message is
+    /// committed or written.
+    pub(crate) fn take_phrase(&mut self) -> Option<ReceiptPhrase> {
+        self.phrase.take()
+    }
+
     /// The envelope id.
     pub(crate) fn envelope_id(&self) -> EnvelopeId {
         *self.sealer.envelope_id()
@@ -404,6 +493,14 @@ impl Prepared {
         }
         result
     }
+}
+
+/// Whether a profile gets a receipt unless `--no-receipt` is given
+/// (spec/carriers/http.md decision 77): `tip` and `contact`. Every other
+/// profile gets none: `secret`, `file`, `report` and `hook` take no
+/// replies (S18), and `agent` is not among the defaults.
+pub(crate) fn receipt_by_default(profile: ProfileId) -> bool {
+    matches!(profile, ProfileId::Tip | ProfileId::Contact)
 }
 
 /// Progress is shown for messages of more than this many bytes.
@@ -501,7 +598,7 @@ fn choose_suite(arg: Option<SuiteId>, d: &Descriptor) -> Result<SuiteId, CliErro
 
 /// The manifest `name` of a file part: the last component of its path, so
 /// the sender's directories are not revealed. Standard input has none.
-fn file_name(cmd: &str, path: &OsStr) -> Result<Option<String>, CliError> {
+pub(crate) fn file_name(cmd: &str, path: &OsStr) -> Result<Option<String>, CliError> {
     if is_dash(path) {
         return Ok(None);
     }

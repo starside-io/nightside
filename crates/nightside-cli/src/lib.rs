@@ -6,13 +6,17 @@
 //! `nightside-carriers`, which builds every HTTP carrier request and checks
 //! every response. This crate adds file and terminal I/O, OS entropy
 //! (through `getrandom`), argument parsing, the key file ([`keyfile`]), the
-//! diagnostic notation printer ([`diag`]) and, for `send` and `inbox` only,
-//! an HTTP client that moves bytes (ureq with rustls, `https` only, or
-//! through a Tor the user runs over a hand-written SOCKS5 client), and
-//! `nightside-armor` for the armor text form of an envelope.
+//! diagnostic notation printer ([`diag`]) and, for the commands that reach
+//! a drop (`send`, `inbox`, `receipt`, `reply`), an HTTP client that moves
+//! bytes (ureq with rustls, `https` only, or through a Tor the user runs
+//! over a hand-written SOCKS5 client), `nightside-discovery` for key and
+//! name addresses (the DNS record looked up with DNS over HTTPS over that
+//! same client), and `nightside-armor` for the armor text form of an
+//! envelope.
 //!
 //! Commands: `init`, `descriptor`, `seal`, `open`, `send`, `inbox`,
-//! `inspect` and `fingerprint`. See [`HELP`] and the crate README.
+//! `receipt`, `reply`, `inspect` and `fingerprint`. See [`HELP`] and the
+//! crate README.
 //!
 //! Errors go to standard error as one line, `nightside: <message>`. Exit
 //! codes: 0 success, 1 failure, 2 usage error.
@@ -30,9 +34,12 @@ mod cmd_inbox;
 mod cmd_init;
 mod cmd_inspect;
 mod cmd_open;
+mod cmd_receipt;
+mod cmd_reply;
 mod cmd_seal;
 mod cmd_send;
 pub mod diag;
+mod doh;
 mod entropy;
 mod envfile;
 pub mod error;
@@ -43,6 +50,7 @@ pub mod mem;
 mod net;
 mod progress;
 mod remote;
+mod replyfile;
 mod socks;
 mod state;
 mod upload;
@@ -65,6 +73,8 @@ Commands:
   open         Open an envelope with the key file and write its parts
   send         Seal a message to a drop's descriptor and post it to the drop
   inbox        List, fetch, open and acknowledge the owner's messages at a drop
+  receipt      Ask a drop about a message sent with a receipt; read the reply
+  reply        Answer a fetched message, as the owner
   inspect      Print a descriptor, envelope, header, manifest or key file
   fingerprint  Print the owner fingerprint of a descriptor or key file
 
@@ -132,6 +142,8 @@ fn dispatch(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
         "open" => cmd_open::run(rest, io),
         "send" => cmd_send::run(rest, io),
         "inbox" => cmd_inbox::run(rest, io),
+        "receipt" => cmd_receipt::run(rest, io),
+        "reply" => cmd_reply::run(rest, io),
         "inspect" => cmd_inspect::run(rest, io),
         "fingerprint" => cmd_fingerprint::run(rest, io),
         other => Err(CliError::usage(format!(
@@ -188,6 +200,8 @@ mod tests {
             "open",
             "send",
             "inbox",
+            "receipt",
+            "reply",
             "inspect",
             "fingerprint",
         ] {
@@ -266,6 +280,21 @@ mod tests {
                 "--insecure-plain-http-loopback",
             ],
             &["inbox", "--at", "d.cbor", "--list", "--via", "onion"],
+            &["send", "--to", "tips@example.com"],
+            &["send", "--to", "ns1:x@drop.example.com"],
+            &[
+                "send",
+                "--to",
+                "tips@example.com",
+                "--doh",
+                "http://127.0.0.1:1/dns-query",
+            ],
+            &["send", "--to", "d.cbor", "--receipt"],
+            &["receipt"],
+            &["receipt", "--at", "-"],
+            &["reply"],
+            &["reply", "--at", "d.cbor", "--to-message", "m"],
+            &["descriptor", "--print-dns", "d.cbor", "--key", "k"],
             &["inbox"],
             &["inbox", "--at", "d.cbor"],
             &["inbox", "--at", "d.cbor", "--list", "--out-dir", "x"],
@@ -303,6 +332,8 @@ mod tests {
             "open",
             "send",
             "inbox",
+            "receipt",
+            "reply",
             "inspect",
             "fingerprint",
         ] {

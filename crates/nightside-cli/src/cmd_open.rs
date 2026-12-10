@@ -18,7 +18,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use nightside_core::{FULL, OpenedHead, PartNo, open, open_head};
+use nightside_core::{FULL, OpenedHead, PartNo, ReplyTarget, open, open_head};
 use zeroize::Zeroizing;
 
 use crate::args::{self, Opt};
@@ -26,6 +26,7 @@ use crate::envfile::EnvelopeFile;
 use crate::error::CliError;
 use crate::files::{Mode, create_new, create_private_dir, is_dash, key_path, read_input};
 use crate::keyfile::KeyFile;
+use crate::replyfile;
 use crate::{Io, diag, mem, write_out};
 
 const CMD: &str = "open";
@@ -40,6 +41,11 @@ part, print the manifest in the 'inspect' format, and
 write part n to DIR/part-n (mode 0600). The sender's file names are shown
 in the manifest only and are never used as paths. Nothing is written unless
 the whole message verifies, and no existing file is overwritten.
+
+A message that can be answered (it carries a receipt) also gets
+DIR/reply-to: its receipt id, profile, suite and reply public key, public
+facts of its header and manifest and no key, which 'nightside reply
+--to-message DIR' reads.
 
 A binary ENVELOPE file of any size is read in chunks of 1 MiB, never
 whole: each part is written to a temporary file in DIR as it verifies,
@@ -71,10 +77,20 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
     let opened = open_message(&envelope, &keys)
         .map_err(|e| CliError::failure(format!("cannot open the envelope: {e}")))?;
     write_parts(&out_dir, &opened.parts)?;
-    let mut text = diag::comment("manifest; part n is written to part-n in the output directory");
+    replyfile::write(&out_dir, opened.reply.as_ref())?;
+    let mut text = diag::comment(comment(opened.reply.is_some()));
     text.push('\n');
     text.push_str(&opened.manifest);
     write_out(io, text.as_bytes())
+}
+
+/// The comment before the printed manifest.
+fn comment(reply: bool) -> &'static str {
+    if reply {
+        "manifest; part n is written to part-n in the output directory, and what a reply needs to reply-to ('nightside reply --to-message DIR')"
+    } else {
+        "manifest; part n is written to part-n in the output directory"
+    }
 }
 
 /// The envelope of a `.nightside` file: its bytes when binary, or the
@@ -91,6 +107,8 @@ pub(crate) struct OpenedMessage {
     pub(crate) manifest: String,
     /// Every part's plaintext, part 1 first, wiped on drop.
     pub(crate) parts: Vec<Zeroizing<Vec<u8>>>,
+    /// What a reply needs, when the message can be answered (H35).
+    pub(crate) reply: Option<ReplyTarget>,
 }
 
 /// Opens `envelope` with every device key of `keys` and every part,
@@ -109,6 +127,7 @@ pub(crate) fn open_message(
     Ok(OpenedMessage {
         manifest: diag::render(&diag::manifest(opened.manifest()), false),
         parts,
+        reply: replyfile::target(opened.header(), opened.manifest()),
     })
 }
 
@@ -200,7 +219,9 @@ fn open_file(path: &Path, out_dir: &Path, keys: &KeyFile, io: &mut Io<'_>) -> Re
         let _ = fs::remove_file(tmp);
     }
     result?;
-    let mut text = diag::comment("manifest; part n is written to part-n in the output directory");
+    let reply = replyfile::target(opened.header(), opened.manifest());
+    replyfile::write(out_dir, reply.as_ref())?;
+    let mut text = diag::comment(comment(reply.is_some()));
     text.push('\n');
     text.push_str(&diag::render(&diag::manifest(opened.manifest()), false));
     write_out(io, text.as_bytes())

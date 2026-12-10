@@ -71,17 +71,20 @@ fn head_len(arg: u64) -> u64 {
 /// The sealed lengths of the chunks of part 0 for the manifest a sealer
 /// will build: a manifest's encoded length does not depend on the
 /// part hashes (each a 32-byte string), so zero hashes give it exactly.
+/// `reply` is the manifest's reply key, when the message carries a
+/// receipt (spec/sealing.md S18).
 pub(crate) fn part0_lens(
     msg_type: &str,
     from: Option<&str>,
     body: Option<nightside_core::PartNo>,
+    reply: Option<&nightside_core::HpkePublic>,
     parts: &[nightside_core::PartSpec],
 ) -> Result<Vec<usize>, CliError> {
     let manifest = Manifest {
         msg_type: msg_type.to_owned(),
         from: from.map(str::to_owned),
         body,
-        reply: None,
+        reply: reply.cloned(),
         parts: parts
             .iter()
             .map(|p| PartEntry {

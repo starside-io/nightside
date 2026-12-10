@@ -22,6 +22,7 @@ pub(crate) const HELP: &str = "\
 Usage: nightside descriptor --out FILE [--key KEYFILE] --carrier KIND=ADDR...
          --limit-compact BYTES --limit-message BYTES --accept TYPE...
          --profile NAME... [options]
+       nightside descriptor --print-dns DESCRIPTOR
 
 Build a descriptor from the public keys in the key file, sign it with the
 owner keys, verify the result and write the signed descriptor to FILE ('-'
@@ -49,6 +50,20 @@ Options:
   --profile-archive      Set archive for the profile given just before,
                          which must be tip: no other profile may archive
   --form SHA256          Hash of the form bundle the drop serves, 64 hex digits
+
+The DNS record of a name address:
+  --print-dns DESCRIPTOR Verify the signed descriptor DESCRIPTOR ('-' for
+                         standard input) and print, on standard output, the
+                         TXT record that makes it reachable at a name
+                         address LOCAL@DOMAIN (spec/discovery.md D3, D7):
+                         its name LOCAL._nightside.DOMAIN., to fill in, a
+                         TTL of 3600, and the text v=ns1, k (the owner
+                         fingerprint), d (the first https address of the
+                         first http carrier) and o (the first onion
+                         address), each when the descriptor has one. Paste
+                         it into your DNS provider; no website is needed.
+                         Text over 255 bytes is split into several quoted
+                         strings, which clients join
 ";
 
 const OPTS: &[Opt] = &[
@@ -65,6 +80,7 @@ const OPTS: &[Opt] = &[
     Opt::many("profile-ttl"),
     Opt::flags("profile-archive"),
     Opt::value("form"),
+    Opt::value("print-dns"),
 ];
 
 pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
@@ -73,6 +89,19 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
         return write_out(io, HELP.as_bytes());
     }
     args::no_positionals(CMD, &parsed)?;
+    if let Some(path) = parsed.value("print-dns") {
+        if parsed.opts.len() > 1 {
+            return Err(usage(CMD, "--print-dns takes no other option"));
+        }
+        let bytes = crate::files::read_input(path, io)?;
+        let descriptor = Descriptor::decode(&bytes)
+            .map_err(|e| CliError::failure(format!("not a valid descriptor: {e}")))?;
+        descriptor
+            .verify()
+            .map_err(|e| CliError::failure(format!("descriptor rejected: {e}")))?;
+        let line = dns_record(&descriptor)?;
+        return write_out(io, line.as_bytes());
+    }
     let out = parsed.required("out", CMD)?;
     let options = Options::from_args(&parsed)?;
     let keys = KeyFile::load(&key_path(parsed.value("key"))?)?;
@@ -83,6 +112,63 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
         .map_err(|e| CliError::failure(format!("cannot sign the descriptor: {e}")))?;
     let bytes = check(&signed, &keys)?;
     write_output(out, &bytes, Mode::Public, io)
+}
+
+/// The TXT record line of D3 and D7 for a verified descriptor, with the
+/// record name left for the owner to fill in. The text is checked by the
+/// same parser a sender's client uses before it is printed.
+fn dns_record(descriptor: &Descriptor) -> Result<String, CliError> {
+    use nightside_carriers::http::check_addr;
+    use nightside_core::CarrierKind;
+    let fingerprint = descriptor
+        .fingerprint()
+        .map_err(|e| CliError::failure(format!("descriptor rejected: {e}")))?;
+    let first = |kind: CarrierKind, onion: bool| {
+        descriptor
+            .carriers
+            .iter()
+            .filter(|c| c.kind == kind)
+            .flat_map(|c| c.addrs.iter())
+            .find(|a| {
+                check_addr(kind, a).is_ok()
+                    && crate::net::host(a).is_some_and(crate::net::is_onion) == onion
+            })
+    };
+    let d = first(CarrierKind::Http, false);
+    let o = first(CarrierKind::Onion, true);
+    if d.is_none() && o.is_none() {
+        return Err(CliError::failure(
+            "the descriptor has no https address of an http carrier and no onion address, so a record has nothing to point to",
+        ));
+    }
+    let mut text = format!("v=ns1; k={}", fingerprint.to_base32());
+    if let Some(d) = d {
+        text.push_str(&format!("; d={d}"));
+    }
+    if let Some(o) = o {
+        text.push_str(&format!("; o={o}"));
+    }
+    if text.contains(['"', '\\']) {
+        return Err(CliError::failure(
+            "a carrier address holds a quote or a backslash, which a TXT record line cannot carry as is",
+        ));
+    }
+    nightside_discovery::Record::parse(text.as_bytes()).map_err(|e| {
+        CliError::failure(format!(
+            "the record for this descriptor would not be valid ({e}); check its carrier addresses"
+        ))
+    })?;
+    // TXT character-strings hold at most 255 bytes (RFC 1035, 3.3); a
+    // client joins them with nothing between (D3).
+    let strings: Vec<String> = text
+        .as_bytes()
+        .chunks(255)
+        .map(|c| format!("\"{}\"", String::from_utf8_lossy(c)))
+        .collect();
+    Ok(format!(
+        "LOCAL._nightside.DOMAIN.  3600  IN  TXT  {}\n",
+        strings.join(" ")
+    ))
 }
 
 /// Encodes the signed descriptor, decodes it again, verifies the

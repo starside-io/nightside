@@ -571,7 +571,7 @@ fn multi_chunk_message_round_trips_and_opens_from_its_file() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
-    assert_eq!(names, ["part-1", "part-2"]);
+    assert_eq!(names, ["part-1", "part-2", "reply-to"]);
     // A flipped byte in part 2: nothing is written, not even part 1.
     let mut bad = envelope.clone();
     let at = bad.len() - 100;
@@ -632,6 +632,17 @@ fn killed_send_resumes_without_sealing_again() {
     let stderr = kill(child);
     let id = sealed_id(&stderr);
     setup.proxy.reset();
+    // A tip message carries a receipt: its phrase was shown before the
+    // upload started, since a resume cannot show it.
+    let phrase = stderr
+        .lines()
+        .find_map(|l| l.strip_prefix("nightside:     "))
+        .expect("the phrase, shown before the upload")
+        .to_owned();
+    assert_eq!(phrase.split(' ').count(), 10);
+    assert!(stderr.contains("before the upload starts"), "{stderr}");
+    let sealed_at = stderr.find("sealed message").unwrap();
+    assert!(stderr.find(&phrase).unwrap() > sealed_at);
 
     // What the state directory holds: the sealed file and its address.
     assert_eq!(
@@ -657,8 +668,10 @@ fn killed_send_resumes_without_sealing_again() {
             assert_eq!(mode(&Path::new(&setup.state).join(name)), 0o600);
         }
     }
-    // No plaintext in it.
+    // No plaintext in it, and no receipt phrase in either file.
     let sealed = fs::read(Path::new(&setup.state).join(format!("{id}.nightside"))).unwrap();
+    assert!(!sealed.windows(phrase.len()).any(|w| w == phrase.as_bytes()));
+    assert!(!info.contains(&phrase));
     assert!(!sealed.windows(64).any(|w| w == &bytes[0][1000..1064]));
     let pending = run(
         &setup.dir,
@@ -695,6 +708,9 @@ fn killed_send_resumes_without_sealing_again() {
         "{}",
         out.stderr
     );
+    // The resume shows no phrase: none was kept to show.
+    assert!(!out.stderr.contains("receipt phrase"), "{}", out.stderr);
+    assert!(!out.stderr.contains(&phrase));
     assert!(setup.state_files().is_empty());
     let listed = setup.list();
     assert_eq!(listed.len(), 1);

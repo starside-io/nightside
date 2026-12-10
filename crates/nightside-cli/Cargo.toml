@@ -1,6 +1,6 @@
 [package]
 name = "nightside-cli"
-description = "The nightside command line: keys, descriptors, seal, open, send, inbox and inspect."
+description = "The nightside command line: keys, descriptors, seal, open, send, inbox, receipts, replies and inspect."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -20,7 +20,13 @@ name = "nightside"
 path = "src/main.rs"
 
 [dependencies]
-nightside-core = { workspace = true, features = ["seal", "open", "std"] }
+# `receipt` embeds the EFF large wordlist, to draw and read the ten words
+# of a receipt phrase (spec/sealing.md S17).
+nightside-core = { workspace = true, features = ["seal", "open", "std", "receipt"] }
+# Key addresses, name addresses, the _nightside TXT record and the DNS over
+# HTTPS messages (spec/discovery.md). Sans-I/O; the CLI's client moves the
+# bytes.
+nightside-discovery = { workspace = true }
 # The HTTP carrier's requests and response checks (`client`), and the
 # compact cap of a carrier (`drop`, which adds no crate).
 nightside-carriers = { workspace = true, features = ["client", "drop"] }

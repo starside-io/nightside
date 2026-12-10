@@ -24,7 +24,8 @@ use crate::files::{create_private_dir, key_path};
 use crate::keyfile::KeyFile;
 use crate::net::{self, Client};
 use crate::progress::Progress;
-use crate::remote::{self, PLAIN_LOOPBACK, TOR_PROXY, VIA};
+use crate::remote::{self, DOH, PLAIN_LOOPBACK, TOR_PROXY, VIA};
+use crate::replyfile;
 use crate::{Io, diag, note, write_out};
 
 const CMD: &str = "inbox";
@@ -35,15 +36,16 @@ const MAX_PAGES: usize = 1_024;
 
 pub(crate) const HELP: &str = "\
 Usage: nightside inbox --at WHERE [--key KEYFILE] --out-dir DIR
-         [--no-ack | --ack-failed]
+         [--no-ack | --ack-failed] [--doh URL]
          [--tor-proxy socks5h://HOST:PORT] [--via onion|http]
-       nightside inbox --at WHERE [--key KEYFILE] --list
+       nightside inbox --at WHERE [--key KEYFILE] --list [--doh URL]
          [--tor-proxy socks5h://HOST:PORT] [--via onion|http]
 
 Fetch and verify the drop's descriptor, check that its owner key is the key
 file's, and call the drop's owner endpoints, each request signed with both
-owner keys. WHERE is as for 'send': a carrier address or origin (https, or
-http with an onion host), or a local descriptor file. The address is chosen
+owner keys. WHERE is as for 'send': a drop URL (https, or http with an
+onion host), a key address, a name address (with --doh), or a local
+descriptor file. The address is chosen
 as for 'send': with an onion WHERE or --via onion, the descriptor's first
 onion address through Tor; with --tor-proxy alone, its first onion address,
 else its first http address, through Tor; otherwise its first http address.
@@ -55,7 +57,11 @@ acknowledged.
 Otherwise fetch every listed message, check that its id is the one listed,
 open it with the key file's device keys, and write part n to
 DIR/<id>/part-n (mode 0600), exactly as 'open' does, printing each
-manifest. Then acknowledge the messages written, which deletes them from
+manifest. A message that can be answered (it carries a receipt) also gets
+DIR/<id>/reply-to: its receipt id, profile, suite and reply public key,
+public facts of its header and manifest and no key, which 'nightside
+reply --to-message DIR/<id>' reads. Then acknowledge the messages
+written, which deletes them from
 the drop (an archiving profile keeps them until they expire). A message
 whose directory DIR/<id> already holds files was stored by an earlier run:
 it is not fetched again, and is acknowledged.
@@ -84,7 +90,10 @@ A request refused with 401 is often a clock more than 300 seconds off; the
 error shows the drop's Date and this computer's clock.
 
 Options:
-  --at WHERE      The drop's address or origin, or a descriptor file
+  --at WHERE      The drop's URL, key address or name address, or a
+                  descriptor file
+  --doh URL       The DNS over HTTPS server for a name address (see
+                  'nightside send --help')
   --key KEYFILE   Key file (default: the key file 'init' writes)
   --out-dir DIR   Directory for the messages, created (0700) if missing
   --list          Only list the messages
@@ -122,6 +131,7 @@ const OPTS: &[Opt] = &[
     Opt::flag("list"),
     Opt::flag("no-ack"),
     Opt::flag("ack-failed"),
+    Opt::value(DOH),
     Opt::value(TOR_PROXY),
     Opt::value(VIA),
     Opt::flag(PLAIN_LOOPBACK),
@@ -231,7 +241,7 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
     let (client, choice) = remote::connect(CMD, "at", &parsed, &source, io)?;
     let keys = KeyFile::load(&key_path(parsed.value("key"))?)?;
 
-    let descriptor = remote::descriptor(&client, &source, io)?;
+    let (descriptor, _) = remote::descriptor(&client, &source, &choice, None, io)?;
     if descriptor.owner != keys.owner_public() {
         return Err(CliError::failure(
             "the descriptor's owner key is not this key file's owner key; this key file cannot authenticate at that drop",
@@ -267,6 +277,19 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
             write_out(io, text.as_bytes())
         }
     }
+}
+
+/// The comment before a message's printed manifest.
+fn message_comment(text: &str, reply: bool) -> String {
+    let mut comment = format!(
+        "message {text}: part n is written to part-n in the directory {text} of the output directory"
+    );
+    if reply {
+        comment.push_str(
+            ", and what a reply needs to reply-to there ('nightside reply --to-message DIR')",
+        );
+    }
+    comment
 }
 
 /// Whether `dir` exists and holds at least one entry: a message an
@@ -318,10 +341,8 @@ fn receive(
         }
         if entry.size > cap {
             match receive_large(session, &id, out_dir, cap, entry.size, io)? {
-                Large::Stored(manifest) => {
-                    let mut out = diag::comment(&format!(
-                        "message {text}: part n is written to part-n in the directory {text} of the output directory"
-                    ));
+                Large::Stored(manifest, reply) => {
+                    let mut out = diag::comment(&message_comment(&text, reply));
                     out.push('\n');
                     out.push_str(&manifest);
                     write_out(io, out.as_bytes())?;
@@ -369,9 +390,8 @@ fn receive(
             }
         };
         write_parts(&dir, &opened.parts)?;
-        let mut out = diag::comment(&format!(
-            "message {text}: part n is written to part-n in the directory {text} of the output directory"
-        ));
+        replyfile::write(&dir, opened.reply.as_ref())?;
+        let mut out = diag::comment(&message_comment(&text, opened.reply.is_some()));
         out.push('\n');
         out.push_str(&opened.manifest);
         write_out(io, out.as_bytes())?;
@@ -397,8 +417,9 @@ fn receive(
 
 /// What became of a message read in pieces.
 enum Large {
-    /// Every part is accepted and in DIR/<id>; the manifest to print.
-    Stored(String),
+    /// Every part is accepted and in DIR/<id>; the manifest to print,
+    /// and whether a reply-to file was written.
+    Stored(String, bool),
     /// The message did not open or a part did not verify: nothing kept.
     Rejected(String),
     /// A network or file problem: what was verified is kept for the next
@@ -594,15 +615,19 @@ fn receive_large(
         }
     }
     progress.finish(io)?;
+    // What a reply needs (H35), in the directory before it gets its name.
+    let reply = replyfile::target(opened.header(), opened.manifest());
+    let _ = fs::remove_file(work.join(replyfile::REPLY_FILE));
+    replyfile::write(&work, reply.as_ref())?;
     let final_dir = out_dir.join(&text);
     // An empty directory left by an earlier failed write is replaced.
     let _ = fs::remove_dir(&final_dir);
     fs::rename(&work, &final_dir)
         .map_err(|e| CliError::failure(format!("cannot rename {}: {e}", work.display())))?;
-    Ok(Large::Stored(diag::render(
-        &diag::manifest(opened.manifest()),
-        false,
-    )))
+    Ok(Large::Stored(
+        diag::render(&diag::manifest(opened.manifest()), false),
+        reply.is_some(),
+    ))
 }
 
 /// Owner-only permissions for a file created through `OpenOptions`.
