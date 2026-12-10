@@ -16,7 +16,17 @@ import { after, test } from "node:test";
 import { ack, fetchMessage, inbox, open, postReply, sealReply } from "@starside-io/nightside/open";
 import { getDescriptor, seal } from "@starside-io/nightside/seal";
 import { createDrop, memoryStore } from "@starside-io/nightside-drop";
-import { connect, disconnect, dump, installDom, part, parts, until } from "./dom.js";
+import {
+  connect,
+  disconnect,
+  dump,
+  installDom,
+  part,
+  parts,
+  text as textOf,
+  until,
+} from "./dom.js";
+import { checkable, leaks } from "./leak.js";
 
 const { storage } = installDom();
 const { define, NightsideForm, NightsideReceipt, defaultStrings } = await import(
@@ -139,11 +149,32 @@ function exposed(element, Class) {
   return JSON.stringify(out);
 }
 
-/** The words of a phrase, none of them in `text`. */
-function absent(phraseWords, text, where) {
-  for (const word of phraseWords.split(" ")) {
-    assert.ok(!new RegExp(`\\b${word}\\b`).test(text), `${word} in ${where}`);
+/** A tree as both its dump and its text content: where a phrase on the page would show. */
+function onPage(element) {
+  return `${dump(element)}\n${textOf(element)}`;
+}
+
+// What the page shows and exposes before any phrase is on it: both
+// elements' trees, their getters, every string, the state names. A word of
+// a phrase that occurs here is ordinary page text, not a leak (leak.js).
+function baselineText() {
+  // "[receipt phrase]" is what the library shows for any phrase object.
+  const out = [JSON.stringify(defaultStrings), "idle working sent failed done", "[receipt phrase]"];
+  for (const [Class, attributes] of [
+    [NightsideForm, { profile: "tip", type: "tip/v1" }],
+    [NightsideReceipt, {}],
+  ]) {
+    const e = Class === NightsideForm ? form(attributes) : checker(attributes);
+    out.push(onPage(e), exposed(e, Class));
+    disconnect(e);
   }
+  return out.join("\n");
+}
+const BASELINE = baselineText();
+
+/** The phrase does not show in `text` (leak.js); `options.singles: false` for URLs. */
+function absent(phraseWords, text, where, options) {
+  assert.deepEqual(leaks(phraseWords, text, BASELINE, options), [], `the phrase in ${where}`);
 }
 
 test("contact: the ten words are shown once, numbered, with the address; Done removes and wipes them", async () => {
@@ -187,11 +218,7 @@ test("contact: the ten words are shown once, numbered, with the address; Done re
   assert.ok(wiped.has(phrase), "the phrase is wiped");
   assert.throws(() => words.call(phrase), /wiped/);
   const afterDone = dump(element);
-  for (const word of text.split(" ")) {
-    if (!baseline.includes(word)) {
-      assert.ok(!afterDone.includes(word), `${word} left in the tree`);
-    }
-  }
+  absent(text, onPage(element), "the tree after Done");
   // The tree is the one before the send, but for the state and its status line.
   const plain = (tree) =>
     tree.replace(/data-state=\w+/, "").replace(`polite\n\n${defaultStrings.sent}`, "polite\n");
@@ -287,10 +314,7 @@ test("the whole loop: send, check held, the owner replies, then acknowledged wit
   assert.equal(part(receipt, "reply").hidden, true);
   assert.equal(part(receipt, "words").value, "", "the words leave the field");
   assert.equal(seen.filter((l) => l.includes("/receipts/")).length, 1);
-  assert.ok(
-    seen.every((l) => !l.includes(phrase.split(" ")[0])),
-    "the words are not in a URL",
-  );
+  absent(phrase, seen.join("\n"), "a request", { singles: false });
 
   // The owner reads the message and replies, with markup in the text and a file.
   const fetch = globalThis.fetch;
@@ -359,7 +383,7 @@ test("the whole loop: send, check held, the owner replies, then acknowledged wit
     assert.equal(resolveObjectURL(urls[1]), undefined);
     assert.equal(parts(receipt, "reply-text").length, 0);
     assert.equal(part(receipt, "result").hidden, true);
-    absent(phrase, dump(receipt), "the receipt element");
+    absent(phrase, onPage(receipt), "the receipt element");
     absent(phrase, exposed(receipt, NightsideReceipt), "the receipt element's getters");
 
     // Leaving the page clears a shown reply too.
@@ -454,7 +478,7 @@ test("a reply that does not verify shows nothing from the drop", async () => {
   assert.equal(part(receipt, "status").textContent, defaultStrings.replyInvalid);
   assert.equal(part(receipt, "result").hidden, true);
   assert.equal(part(receipt, "reply").hidden, true);
-  const tree = dump(receipt);
+  const tree = onPage(receipt);
   assert.ok(!tree.includes("secret reply text"));
   assert.ok(!tree.includes(defaultStrings.statusHeld));
   absent(phrase, tree, "the tree");
@@ -494,4 +518,50 @@ test("a large upload shows the words once it completes", async () => {
   await check(receipt, phrase);
   assert.equal(part(receipt, "receipt-status").textContent.startsWith("Held."), true);
   disconnect(receipt);
+});
+
+test("a phrase made only of the page's own words is still told apart: shown, hidden, leaked", async () => {
+  // The worst case for a text search: every word is one the page itself
+  // shows. The library draws the phrase; here what `words()` hands the
+  // page is replaced, for this test only, so the page displays these.
+  const forced = "drop send owner message reply address words done your sent";
+  const { runs, singles } = checkable(forced, BASELINE);
+  assert.deepEqual(singles, [], "no single word can be checked: all are page text");
+  const pairs = forced.split(" ").map((w, i, all) => `${w} ${all[i + 1]}`);
+  for (const pair of pairs.slice(0, -1)) {
+    assert.ok(runs.includes(pair), `${pair} is checkable`);
+  }
+  const real = Phrase.prototype.words;
+  Phrase.prototype.words = function () {
+    real.call(this);
+    return forced;
+  };
+  try {
+    await fresh();
+    const element = form();
+    await send(element);
+    assert.equal(listed(element).join(" "), forced);
+    // Displayed where it should be: found in the tree, as the list's text.
+    assert.notDeepEqual(leaks(forced, onPage(element), BASELINE), []);
+    const list = part(element, "receipt-words").textContent;
+    assert.ok(leaks(forced, list, BASELINE).includes(forced.replaceAll(" ", "")));
+    // And nowhere else, though each word is everywhere.
+    for (const node of [element, ...parts(element, "receipt-word")]) {
+      absent(forced, [...node.attributes].join(" "), "an attribute");
+    }
+    absent(forced, part(element, "status").textContent, "the live region");
+    absent(forced, exposed(element, NightsideForm), "the element's getters");
+    part(element, "receipt-done").click();
+    absent(forced, onPage(element), "the tree after Done");
+    // A leak after Done is caught, in any of the ways it could be written.
+    for (const written of [forced, forced.replaceAll(" ", "\n"), "words done", "ownermessage"]) {
+      element.setAttribute("data-leak", written);
+      assert.notDeepEqual(leaks(forced, onPage(element), BASELINE), [], written);
+    }
+    element.removeAttribute("data-leak");
+    absent(forced, onPage(element), "the tree after the leak is removed");
+    disconnect(element);
+  } finally {
+    Phrase.prototype.words = real;
+  }
 });

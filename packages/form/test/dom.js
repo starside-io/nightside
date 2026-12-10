@@ -364,3 +364,15 @@ export async function until(test, ms = 20_000) {
     await new Promise((done) => setTimeout(done, 2));
   }
 }
+
+/**
+ * The text of every text node under `root`, through shadow roots, joined
+ * with nothing between, as a page's text content reads: the items of a list
+ * run together.
+ */
+export function text(root) {
+  return [...walk(root)]
+    .filter((node) => node instanceof FakeText)
+    .map((node) => node.data)
+    .join("");
+}
