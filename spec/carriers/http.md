@@ -12,9 +12,9 @@ The HTTP API that the `http` carrier (carrier kind 1) and the `onion` carrier (k
 - Expiry, profiles and archive on a 0.1 drop (H11), the sender gate question (H12), the storage contract (H13), what a drop may store and log (H14), and transport rules (H15).
 - The 0.1 browser form (H16).
 - Built in 0.2: the no-JavaScript paths, `POST {addr}/paste` and `POST {addr}/file`, their HTML responses and the no-script page at `GET {addr}/paste` (H17 to H20); a drop serving the form bundle itself (H21); and the browser form with scripts off (H22). The armor text block they carry is in [spec/armor.md](../armor.md), and the client rules for onion addresses are in [spec/carriers/onion.md](onion.md).
-- Specified for 0.3, not built yet: multi-part messages (H23), the upload API (`POST {addr}/uploads`, `PUT {addr}/uploads/{id}/{part}/{n}`, `POST {addr}/uploads/{id}/commit`, H24 to H27), reading a message by head and chunk (H28), storage for uploads (H29), streaming (H30), and the no-script paths and the browser form with uploads (H31).
+- Built for 0.3, not yet released: multi-part messages (H23), the upload API (`POST {addr}/uploads`, `PUT {addr}/uploads/{id}/{part}/{n}`, `POST {addr}/uploads/{id}/commit`, H24 to H27), reading a message by head and chunk (H28), storage for uploads (H29), streaming (H30), and the no-script paths and the browser form with uploads (H31).
 
-- Specified for 0.4, not built yet: receipts (`GET {addr}/receipts/{token}`, H32), replies (`POST {addr}/replies/{receipt-id}`, H33), their storage (H34) and their clients (H35). Key addresses and the DNS record that lead a client to a drop are in [spec/discovery.md](../discovery.md).
+- Built for 0.4, not yet released: receipts (`GET {addr}/receipts/{token}`, H32), replies (`POST {addr}/replies/{receipt-id}`, H33), their storage (H34) and their clients (H35). Key addresses and the DNS record that lead a client to a drop are in [spec/discovery.md](../discovery.md).
 
 Out of scope, and listed under [Deferred](#deferred): the service sealed form, the DNS and relay carriers, and any proof of work algorithm.
 
@@ -853,7 +853,7 @@ Built in 0.2. A browser that runs no script shows the element's fallback content
 
 ## Multi-part messages (H23)
 
-Specified for 0.3, not built yet. A message too large for one request travels as an upload: the sender opens it with the header, sends the sealed chunks of parts 1 to N one per request, and commits it with the sealed manifest (part 0). The owner reads the header and the manifest first and fetches only the chunks it wants. Nothing about the message changes: it is the same header, the same envelope id, the same manifest and the same chunks as the compact envelope of that message (spec/schema.md, "Compact envelope"), carried in pieces.
+Built for 0.3, not yet released. A message too large for one request travels as an upload: the sender opens it with the header, sends the sealed chunks of parts 1 to N one per request, and commits it with the sealed manifest (part 0). The owner reads the header and the manifest first and fetches only the chunks it wants. Nothing about the message changes: it is the same header, the same envelope id, the same manifest and the same chunks as the compact envelope of that message (spec/schema.md, "Compact envelope"), carried in pieces.
 
 **Compact or multi-part** (decision 51). With `C` the compact cap (H6 step 3) and `M` the message cap below:
 
@@ -1077,7 +1077,7 @@ The form contacts the same origins as before (H16). A `PUT` and a body of `appli
 
 ## Receipts: GET {addr}/receipts/{token} (H32)
 
-Specified for 0.4, not built yet. A sender who set a receipt (spec/sealing.md, S17) can ask the drop, with nothing but its ten words, whether the owner has its message, and fetch the owner's reply. A drop MAY offer receipts; one that does not answers every path of H32 and H33 with 404 `not-found`, as a 0.3 drop does (decision 68).
+Built for 0.4, not yet released. A sender who set a receipt (spec/sealing.md, S17) can ask the drop, with nothing but its ten words, whether the owner has its message, and fetch the owner's reply. A drop MAY offer receipts; one that does not answers every path of H32 and H33 with 404 `not-found`, as a 0.3 drop does (decision 68).
 
 **Filing a receipt.** When a drop that offers receipts commits a message (H6 step 11, H18, H26 step 10) whose header has a `receipt` of exactly 32 bytes, it files a receipt under that receipt id, create if absent, with the message's expiry (H11). A receipt id of any other length is ignored, as in 0.3, and never makes a message fail: H6 "What a drop MUST NOT check or do" still holds. A repeat of a message files nothing new. If a receipt is already filed under that id (a sender that reused a phrase, or a header copied with its receipt id into another message), the first stays and the later message has no receipt of its own (decision 68).
 
@@ -1112,7 +1112,7 @@ The set is the smallest that answers the sender's two questions, "did it arrive"
 
 ## Replies: POST {addr}/replies/{receipt-id} (H33)
 
-Specified for 0.4, not built yet. The owner answers a message by posting one sealed reply, filed under the message's receipt id. `{receipt-id}` is the header's 32-byte `receipt` in the text form of H3. The path names the receipt, not the message, because the owner may reply after acknowledging, when the drop no longer holds the message or its envelope id (decision 73).
+Built for 0.4, not yet released. The owner answers a message by posting one sealed reply, filed under the message's receipt id. `{receipt-id}` is the header's 32-byte `receipt` in the text form of H3. The path names the receipt, not the message, because the owner may reply after acknowledging, when the drop no longer holds the message or its envelope id (decision 73).
 
 The body, `Content-Type: application/cbor`:
 
@@ -1141,7 +1141,7 @@ On success, 204 No Content. Sent again, the same reply gets the same answer.
 
 ## Storage and logs for receipts (H34)
 
-Specified for 0.4, not built yet. Receipts and replies use the five store operations of H13 with create-if-absent entries only, so no entry is ever rewritten (decision 76). One layout (informative), next to those of H13 and H29:
+Built for 0.4, not yet released. Receipts and replies use the five store operations of H13 with create-if-absent entries only, so no entry is ever rewritten (decision 76). One layout (informative), next to those of H13 and H29:
 
 | Key | Value | Expiry |
 |---|---|---|
@@ -1157,12 +1157,12 @@ Specified for 0.4, not built yet. Receipts and replies use the five store operat
 
 ## Receipts and replies in clients (H35)
 
-Specified for 0.4, not built yet.
+Built for 0.4, not yet released.
 
 **Sender** (decision 77).
 
 - A sender's client draws a receipt phrase and sets the header's `receipt` and the manifest's `reply` (S17, S18) by default for the `tip` and `contact` profiles, and MUST NOT set them for a profile without replies (S18). The CLI's `--no-receipt` turns them off.
-- It shows the phrase once, after the drop's 2xx answer, with the drop address the sender will need to ask (a name address, key address or URL), and an instruction to write both down. It MUST NOT write the phrase to disk, browser storage or a log. The CLI prints it on standard output; `nightside seal`, which writes a file for the no-script paths (H17), prints it when it writes the file, since the receipt id is already in the header.
+- It shows the phrase to the person once, after the drop's 2xx answer, with the drop address the sender will need to ask (a name address, key address or URL), and an instruction to write both down, and it never stores the phrase: it MUST NOT write the phrase to disk, browser storage or a log. The reference CLI writes it to standard error, not standard output, because standard output carries what scripts capture (the envelope id, or the envelope itself from `seal --out -`); `nightside seal`, which writes a file for the no-script paths (H17), prints it when it writes the file, since the receipt id is already in the header.
 - To check, the client takes the phrase and the address, resolves and verifies the descriptor (spec/discovery.md; H5), derives the token, and sends `GET {addr}/receipts/{token}` through the address O4 picks. If there is a reply, it verifies the signature (S19) against the verified descriptor's owner keys, then opens the reply with the reply key (S18), and shows it. A reply that does not verify is discarded unopened.
 - A sender with scripts off writes the phrase down from the CLI and checks with the CLI's `receipt` command; the no-script page (H20) SHOULD say so.
 

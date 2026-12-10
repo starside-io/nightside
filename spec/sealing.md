@@ -239,7 +239,7 @@ The sealer needs randomness for the CEK (32 bytes) and for each HPKE encapsulati
 
 ## Receipt phrase, receipt token and receipt id (S17)
 
-Specified for 0.4, not built yet. A receipt lets a sender who kept nothing but a few words come back to the drop, see whether the owner has the message, and read the owner's reply. Three values are derived from the words, and they MUST NOT be confused:
+Built for 0.4, not yet released. A receipt lets a sender who kept nothing but a few words come back to the drop, see whether the owner has the message, and read the owner's reply. Three values are derived from the words, and they MUST NOT be confused:
 
 | Value | Who holds it | What it is for | Where it travels |
 |---|---|---|---|
@@ -271,18 +271,18 @@ id      = SHA-256(ID_PREFIX || token)                                   ; receip
 - A carrier that holds only the header has `id`. It cannot compute `token` from it (SHA-256 is one-way), so it cannot ask the drop about the receipt.
 - A sender MUST draw a fresh phrase for every message, and MUST NOT reuse a phrase, a token or an id across messages.
 
-**Example** (the derivation only; the words are illustrative and the vectors will use words from the list). For the 65-byte phrase `absurd baffle cable dagger eagle fabric gadget habitat ice jaguar`:
+**Example** (every word is on the list, so a client accepts this phrase; it is the `s17-listed` vector of `test-vectors/v1/receipt/`). For the 66-byte phrase `absurd baffle cable dagger eagle fabric gallery habitat ice jacket`:
 
 ```
-PRK_r = b2c9c5d5f48c675f80bbf5ed8ccccedd6b13be34820dcf584c5d3e4df79ed365
-token = 52cf1db292ed72610ace15d4d40dc4c535cad1110e4d75f1641afd88502ba97a
-        text form: klhr3mus5vzgccwocxknidoeyu24vuirbzgxl4ledl6yqublvf5a
-id    = 6164b221c1139522cd5b7b395b0e181bc80c0715512821124046277f867a52f4
+PRK_r = 5ed8b0f2030bb7a4de7c43b25664aca85487d89d191fff96d7c22e9bfa8c3ad4
+token = f1f794655d2d0ff6d7e6f5aba9670885d1c490b4f3588db1d3621bfabb152a1a
+        text form: 6h3zizk5fuh7nv7g6wv2szyiqxi4jefu6nmi3motmin7voyvfina
+id    = c3d8aa44c3d69718666c672f15bdfcd72ebb69474a57105b12e3c05a3f9863aa
 ```
 
 ## Reply key (S18)
 
-Specified for 0.4, not built yet. The manifest's `reply` (key 4) is a one-time public key the owner seals a reply to. It is derived from the receipt phrase, so the sender can re-derive the private key from the words alone:
+Built for 0.4, not yet released. The manifest's `reply` (key 4) is a one-time public key the owner seals a reply to. It is derived from the receipt phrase, so the sender can re-derive the private key from the words alone:
 
 ```
 seed    = HKDF-Expand(PRK_r, info = REPLY_INFO || be(suite, 2), L = 32)   ; reply private key
@@ -305,7 +305,7 @@ The sender opens it as S8 says, with the one recipient key (`kid` `reply`, priva
 
 ## Reply signature (S19)
 
-Specified for 0.4, not built yet. Anyone can seal a message to the reply key, so the sender needs to know a reply comes from the owner. The owner signs it with both owner keys, exactly as it signs a descriptor (schema decision 9) and an owner request (spec/carriers/http.md, H7), under its own context string, so a reply signature can never be taken for either:
+Built for 0.4, not yet released. Anyone can seal a message to the reply key, so the sender needs to know a reply comes from the owner. The owner signs it with both owner keys, exactly as it signs a descriptor (schema decision 9) and an owner request (spec/carriers/http.md, H7), under its own context string, so a reply signature can never be taken for either:
 
 ```cddl
 reply-to-sign = [

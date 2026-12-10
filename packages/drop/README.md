@@ -2,6 +2,8 @@
 
 A Nightside drop (the server side of [spec/carriers/http.md](https://github.com/starside-io/nightside/blob/main/spec/carriers/http.md)) as one web-standard request handler over a store you choose. Every rule of the HTTP API runs in WebAssembly built from `nightside-carriers` (the `drop` build of `crates/nightside-wasm`): this package reads the request, performs the store operations the handler asks for, and writes back exactly the status, headers and body the handler produced. No runtime dependencies.
 
+The released packages are 0.2.0. This README describes the package as built on `main`: uploads (0.3) and receipts and replies (0.4) are built and not yet released, and so are any sections marked "from 0.3" or "from 0.4".
+
 ```js
 import { createDrop, memoryStore } from "@starside-io/nightside-drop";
 

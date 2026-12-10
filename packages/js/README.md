@@ -2,6 +2,8 @@
 
 Seal to a Nightside drop and send it there, check a receipt and read the owner's reply, and list, fetch, open, acknowledge and answer what was sent, from a browser or Node. All cryptography, all wire encoding, every rule of the HTTP carrier and of discovery run in WebAssembly built from `nightside-core`, `nightside-carriers` and `nightside-discovery`; this package is a thin wrapper with no runtime dependencies.
 
+The released packages are 0.2.0. This README describes the package as built on `main`: `/upload` and chunked reading (0.3), and receipts, replies and `/discovery` (0.4) are built and not yet released, and so are any sections marked "from 0.3" or "from 0.4".
+
 ## Install
 
 ```

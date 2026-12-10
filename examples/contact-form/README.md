@@ -2,6 +2,8 @@
 
 A local, runnable demo of the Nightside 0.1 goal: a contact form in a browser seals a message, a drop stores it, and the owner reads it on this computer with the `nightside` CLI.
 
+Sections marked "from 0.3" or "from 0.4" describe what is built on `main` and not yet in the released 0.2.0 packages; the demo runs from this repository's source.
+
 What it proves, end to end, with the real pieces:
 
 - `nightside init` makes an owner key, and `nightside descriptor` signs a descriptor for it: one `http` carrier address, profile `contact`, accepted type `contact/v1`, and the form hash (`form`) of the exact `nightside-form.js` the page serves.

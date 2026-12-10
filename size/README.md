@@ -1,5 +1,7 @@
 # Size budgets
 
+Entries and sections for 0.3 and 0.4 (marked "from 0.3" or "from 0.4" where they appear) measure what is built on `main` and not yet in the released 0.2.0 packages.
+
 `budgets.json` lists one gzip size budget, in bytes, for each JavaScript entry point and each WebAssembly build:
 
 - `@starside-io/nightside`, `@starside-io/nightside/seal`, `@starside-io/nightside/open`, `@starside-io/nightside/carrier`, `@starside-io/nightside/upload`, `@starside-io/nightside/armor`

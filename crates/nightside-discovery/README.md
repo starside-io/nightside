@@ -2,6 +2,8 @@
 
 Discovery for the Nightside sealed drop protocol ([spec/discovery.md](https://github.com/starside-io/nightside/blob/main/spec/discovery.md)): the addresses a person shares instead of a drop URL, the `_nightside` DNS TXT record behind a name address, the DNS over HTTPS messages that look it up, and the fingerprint checks a client makes before it seals anything.
 
+This crate is built for 0.4 and not yet published: it is not on crates.io, and the released 0.2.0 packages do not use it.
+
 ```
 https://drop.example.com/v1                                               a drop URL
 ns1:rr6gbckj44s6mx7eo5bwzfzaeykj4q43q2xi5fsqnzlib3wadfhq@exampleabcxyz.onion   a key address

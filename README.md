@@ -34,11 +34,29 @@ Rust crates on crates.io: `nightside-protocol` (the public crate), `nightside-co
 - A contact form demo: `node examples/contact-form/run.mjs` ([examples/contact-form](examples/contact-form/)).
 - Test vectors ([test-vectors/](test-vectors/)) and a cross-implementation conformance suite: `node conformance/run.mjs` ([conformance/](conformance/)).
 
-Not built yet: an embedded Tor (it would be its own package), the service sealed form, proof of work, receipts, multi-part upload and chunk fetch (only compact envelopes move today), DNS, relays, and discovery beyond the well-known location. See [docs/design/roadmap.md](docs/design/roadmap.md).
+## Built, not yet released
+
+The pieces below are on `main`, tested by this repository's checks (594 Rust tests and 523 JavaScript tests passing at the last full run, and the conformance suite, with both implementations agreeing on uploads, receipts, replies and discovery), and not on any registry: the released packages are still 0.2.0. Which version the next release carries is not decided.
+
+Multi-part messages (0.3):
+
+- `nightside-core`: a streaming sealer and opener.
+- Both drops: the upload API (`POST {addr}/uploads`, `PUT {addr}/uploads/{id}/{part}/{n}`, `POST {addr}/uploads/{id}/commit`) with resume, expiry and sweep, and reading by pieces (`GET {addr}/messages/{id}/head`, `GET {addr}/messages/{id}/{part}/{n}`). The Rust drop gives a request 60 seconds in total, so a 1 MiB chunk needs about 18 KB/s.
+- CLI: large `send` with `--resume`, `--pending`, `--discard` and `--state-dir`, and streaming `inbox`, `open` and `inspect`. A pending upload leaves the sealed file, the drop address and the owner fingerprint in the sender's state directory until it completes. `inbox` reads chunks one at a time, so reading a large message over a bad link is slower than sending it.
+- `@starside-io/nightside/upload` (`sealStream`, `sendMessage`, `createUpload`) and chunked reading in `/open`; the form uploads files above the compact cap, with progress, cancel and continue.
+
+Receipts, replies and discovery (0.4):
+
+- The `nightside-discovery` crate and the `@starside-io/nightside/discovery` entry point (`parseAddress`, `resolve`): key addresses and name addresses, looked up over DNS over HTTPS. The CLI's `--doh URL` has no default server; the server learns the name looked up. Without DNSSEC a name address is only as trustworthy as the path to the resolver: the record's fingerprint guards against a hostile web host, not a hostile DNS provider.
+- Receipts and replies in `nightside-core` (feature `receipt`, which embeds the EFF large wordlist, CC BY 4.0, attributed in [crates/nightside-core/NOTICE](crates/nightside-core/NOTICE)), and `GET {addr}/receipts/{token}` and `POST {addr}/replies/{receipt-id}` on both drops (`--no-receipts` turns them off).
+- CLI: receipts by default on `tip` and `contact` (`--no-receipt`), the `receipt` and `reply` commands, and `descriptor --print-dns`. The ten words are shown on screen when typed into `nightside receipt`.
+- `@starside-io/nightside`: `seal`'s `receipt` option, `ReceiptPhrase`, `checkReceipt`, `sealReply` and `postReply`. The form shows the ten words once, offers a `<nightside-receipt>` element, and takes key and name addresses in `to`, with a `doh` attribute.
+
+Not built yet: an embedded Tor (it would be its own package), the service sealed form, proof of work, relays, the DNS carrier, multi-part on the no-script paths, rate limiting on the drops (neither drop has a limiter on any path), and IDN conversion (name addresses take A-labels only). See [docs/design/roadmap.md](docs/design/roadmap.md).
 
 ## Proofs
 
-Proofs live in their own repository, [starside-io/nightside-proofs](https://github.com/starside-io/nightside-proofs), and use published packages only. Against 0.1.0 they installed the CLI through npm, Cargo, Homebrew and the release archive on Linux x64 and arm64, macOS on Apple Silicon and Intel, and Windows x64 and arm64 (Homebrew on macOS and Linux x64), ran the four libraries on Node 22 and 26 on those six systems, and ran the form in Chromium, Firefox and WebKit. Against 0.2.0-rc.1 the libraries and browsers passed again, and so did the onion proof: a client with no JavaScript reaches a drop only through a real Tor onion service, submits by paste, by file and by the CLI through Tor, and the owner reads all three back through Tor, while the drop never holds plaintext. Not shown by any proof yet: Tor Browser itself (the proofs README has a manual checklist), a real domain with real TLS on the open internet, and the Docker image in the onion proof (it used the crate).
+Proofs live in their own repository, [starside-io/nightside-proofs](https://github.com/starside-io/nightside-proofs), and use published packages only. Against 0.1.0 they installed the CLI through npm, Cargo, Homebrew and the release archive on Linux x64 and arm64, macOS on Apple Silicon and Intel, and Windows x64 and arm64 (Homebrew on macOS and Linux x64), ran the four libraries on Node 22 and 26 on those six systems, and ran the form in Chromium, Firefox and WebKit. Against 0.2.0-rc.1 the libraries and browsers passed again, and so did the onion proof: a client with no JavaScript reaches a drop only through a real Tor onion service, submits by paste, by file and by the CLI through Tor, and the owner reads all three back through Tor, while the drop never holds plaintext. The four proofs pass against the published 0.2.0. For 0.3 a `flaky` proof is written (1 GiB through a seeded fault-injecting proxy, the sender killed and resumed, read back chunk by chunk); it was rehearsed against a local 0.3 build on an Apple Silicon Mac, where it passed, but a rehearsal proves nothing about published packages, and the proof has not run because 0.3 is not published. For 0.4 no proof exists yet. Not shown by any proof yet: Tor Browser itself (the proofs README has a manual checklist), a real domain with real TLS on the open internet, and the Docker image in the onion proof (it used the crate).
 
 ## Read first
 

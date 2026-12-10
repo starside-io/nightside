@@ -1,5 +1,7 @@
 # Test vectors
 
+The upload, receipt, reply and discovery vectors (0.3 and 0.4) cover what is built on `main` and not yet in the released 0.2.0 packages.
+
 Test vectors for Nightside wire version 1, in eight sets:
 
 - Encoding vectors (`v1/valid/`, `v1/invalid/`): deterministic CBOR (RFC 8949) for the wire format of `spec/schema.md`. Every implementation must match them byte for byte.
@@ -304,7 +306,7 @@ v1/receipt/
                  rebuilds or "InvalidPhrase"
 ```
 
-`s17-example` is the worked example of S17 and reproduces it exactly. Two of its words (`gadget`, `jaguar`) are not on the EFF large wordlist, so it derives from its bytes but does not parse; `s17-listed` replaces them with listed words.
+`s17-listed` is the worked example of S17 and reproduces it exactly: every word is on the EFF large wordlist. `s17-example` is the example S17 printed before: two of its words (`gadget`, `jaguar`) are not on the list, so it derives from its bytes but does not parse.
 
 ### What an implementation must do
 
