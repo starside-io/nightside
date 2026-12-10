@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // @starside-io/nightside/armor: the armor text block and the .nightside file
-// form (spec/armor.md). armor and armorCap load the sender build; dearmor
-// and readNightsideFile load the owner build; each on its first call, never
-// at import. All encoding, decoding and checks run in WebAssembly.
+// form (spec/armor.md), and the envelope id a .nightside file is named
+// after (spec/carriers/file.md, E2). armor, armorCap and envelopeId load
+// the sender build; dearmor and readNightsideFile load the owner build;
+// each on its first call, never at import. All encoding, decoding, hashing
+// and checks run in WebAssembly.
 
+import { LayoutReader } from "./internal/layout.js";
 import { ownerWasm } from "./internal/owner-wasm.js";
 import { senderWasm } from "./internal/sender-wasm.js";
 
@@ -71,4 +74,16 @@ export async function armorCap(compactCap: number): Promise<number> {
   const cap = compactCapOf(compactCap);
   const glue = await senderWasm();
   return glue.armor_cap(cap);
+}
+
+/**
+ * The envelope id of a compact envelope (spec/sealing.md, S3): SHA-256 of
+ * its exact header bytes, 32 bytes, the `id` that `seal` returns. A
+ * `.nightside` file is named after it (spec/carriers/file.md, E2). Rejects
+ * with `envelope-invalid` when the bytes do not strictly decode as an
+ * envelope.
+ */
+export async function envelopeId(envelope: Uint8Array): Promise<Uint8Array> {
+  const glue = await senderWasm();
+  return new LayoutReader(glue.envelope_pieces(envelope)).raw(32).slice();
 }

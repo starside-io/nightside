@@ -11,6 +11,7 @@ import {
   armor,
   armorCap,
   dearmor,
+  envelopeId,
   NightsideError,
   readNightsideFile,
 } from "@starside-io/nightside/armor";
@@ -149,4 +150,15 @@ test("armor loads the sender build only, dearmor the owner build, none at import
   assert.ok(afterArmor.some((u) => u.endsWith("/wasm/sender/nightside_wasm_bg.wasm")));
   assert.ok(afterArmor.every((u) => !u.includes("/wasm/owner/")));
   assert.ok(all.some((u) => u.endsWith("/wasm/owner/nightside_wasm_bg.wasm")));
+});
+
+test("envelopeId gives every sealed vector's envelope id", async () => {
+  const all = [...sealed.valid];
+  assert.ok(all.length >= 8);
+  for (const vector of all) {
+    const sidecar = readJson(`${vectors}/sealed/${vector.file.replace(/\.cbor$/, ".json")}`);
+    const id = await envelopeId(v1(`sealed/${vector.file}`));
+    assert.equal(Buffer.from(id).toString("hex"), sidecar.envelope_id, vector.file);
+  }
+  await assert.rejects(envelopeId(new Uint8Array([0x82, 0x01])), coded("envelope-invalid"));
 });

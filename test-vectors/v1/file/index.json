@@ -1,3 +1,43 @@
 {
-  "vectors": []
+  "kinds": [
+    {"name": "binary", "file": "sealed/xwing-one-recipient.cbor", "compact_cap": 262144, "kind": "envelope", "expect": "envelope", "form": "binary", "envelope": "sealed/xwing-one-recipient.cbor", "description": "A binary envelope: its first byte is 0x83, a CBOR array head, so its bytes are the envelope."},
+    {"name": "armored", "file": "armor/encode/xwing-one-recipient.txt", "compact_cap": 262144, "kind": "armor", "expect": "envelope", "form": "armored", "envelope": "sealed/xwing-one-recipient.cbor", "description": "The same envelope armored, the canonical block: its first byte is '-', so it is read as armor (A3)."},
+    {"name": "descriptor", "file": "signed/minimal.cbor", "compact_cap": 262144, "kind": "descriptor", "expect": "descriptor", "descriptor": "signed/minimal.cbor", "description": "A signed descriptor: its first byte is 0xA9, a CBOR map head, so the file is a descriptor (E6)."},
+    {"name": "empty", "file": "armor/file/empty.nightside", "compact_cap": 262144, "kind": "armor", "expect": "invalid", "rule": "E3", "reason": "An empty file: read as armor, and invalid."},
+    {"name": "byte-order-mark", "file": "armor/valid/byte-order-mark.txt", "compact_cap": 262144, "kind": "armor", "expect": "envelope", "form": "armored", "envelope": "sealed/xwing-one-recipient.cbor", "description": "A UTF-8 byte order mark (EF BB BF) and an armor block: its first byte is 0xEF, so it is read as armor, and A3 skips the mark."},
+    {"name": "first-byte-9c", "file": "file/kinds/first-byte-9c.nightside", "compact_cap": 262144, "kind": "armor", "expect": "invalid", "rule": "E3", "reason": "sealed/xwing-one-recipient.cbor with its first byte replaced by 0x9C, an array head with reserved additional information: not 0x80 to 0x9B, so it is read as armor, and has no BEGIN line."},
+    {"name": "first-byte-9d", "file": "file/kinds/first-byte-9d.nightside", "compact_cap": 262144, "kind": "armor", "expect": "invalid", "rule": "E3", "reason": "sealed/xwing-one-recipient.cbor with its first byte replaced by 0x9D, an array head with reserved additional information: not 0x80 to 0x9B, so it is read as armor, and has no BEGIN line."},
+    {"name": "first-byte-9e", "file": "file/kinds/first-byte-9e.nightside", "compact_cap": 262144, "kind": "armor", "expect": "invalid", "rule": "E3", "reason": "sealed/xwing-one-recipient.cbor with its first byte replaced by 0x9E, an array head with reserved additional information: not 0x80 to 0x9B, so it is read as armor, and has no BEGIN line."},
+    {"name": "first-byte-9f", "file": "file/kinds/first-byte-9f.nightside", "compact_cap": 262144, "kind": "armor", "expect": "invalid", "rule": "E3", "reason": "sealed/xwing-one-recipient.cbor with its first byte replaced by 0x9F, an array head of indefinite length: not 0x80 to 0x9B, so it is read as armor, and has no BEGIN line."},
+    {"name": "first-byte-bf", "file": "file/kinds/first-byte-bf.nightside", "compact_cap": 262144, "kind": "armor", "expect": "invalid", "rule": "E3", "reason": "signed/minimal.cbor with its first byte replaced by 0xBF, a map head of indefinite length: not 0xA0 to 0xBB, so it is read as armor, and has no BEGIN line."}
+  ],
+  "expected_kind": [
+    {"name": "descriptor-as-message", "file": "signed/minimal.cbor", "compact_cap": 262144, "expected": "message", "expect": "wrong-kind", "found": "descriptor", "rule": "E3", "reason": "A descriptor given where a message is expected ('nightside open'): refused, naming a descriptor, and not read as armor."},
+    {"name": "envelope-as-descriptor", "file": "sealed/xwing-one-recipient.cbor", "compact_cap": 262144, "expected": "descriptor", "expect": "wrong-kind", "found": "envelope", "rule": "E3", "reason": "A binary envelope given where a descriptor is expected ('nightside seal --to'): refused, naming an envelope."},
+    {"name": "armor-as-descriptor", "file": "armor/encode/xwing-one-recipient.txt", "compact_cap": 262144, "expected": "descriptor", "expect": "wrong-kind", "found": "armor", "rule": "E3", "reason": "An armored envelope given where a descriptor is expected: refused, naming armor text. A descriptor file is never armored (decision 6)."}
+  ],
+  "names": [
+    {"name": "mlkem1024-p384-all-fields", "envelope": "sealed/mlkem1024-p384-all-fields.cbor", "file_name": "vfztyda22e7swuun2gy5cazeubhf26noymr7hhtb4jtf3u3xc43a.nightside", "rule": "E2"},
+    {"name": "mlkem1024-p384-one-recipient", "envelope": "sealed/mlkem1024-p384-one-recipient.cbor", "file_name": "v7vwfvh5uuedwqs5o55xokkb7d2pntreddu5oeirzxrzdglga2qa.nightside", "rule": "E2"},
+    {"name": "mlkem1024-p384-three-recipients", "envelope": "sealed/mlkem1024-p384-three-recipients.cbor", "file_name": "bl5cjqols4qbuzdkisy5sskauiloizppgrrq7udbo4nff6vys2sa.nightside", "rule": "E2"},
+    {"name": "mlkem1024-p384-zero-and-one-byte-parts", "envelope": "sealed/mlkem1024-p384-zero-and-one-byte-parts.cbor", "file_name": "hdgcisjj3bzlrela4bannh4ehaj7fmy3wfgx3v4vtc5yir6m77gq.nightside", "rule": "E2"},
+    {"name": "xwing-large-part", "envelope": "sealed/xwing-large-part.cbor", "file_name": "7czhdjio22wfk544updgq6di246xezazoo56ufa62v372e2t5bla.nightside", "rule": "E2"},
+    {"name": "xwing-one-recipient", "envelope": "sealed/xwing-one-recipient.cbor", "file_name": "frqlngvmqrkidulnlg7tvcvykyvbr6de2ginyhssmjzxj4doxosq.nightside", "rule": "E2"},
+    {"name": "xwing-three-recipients", "envelope": "sealed/xwing-three-recipients.cbor", "file_name": "cev6ifxfbaqopajmcsaxkbmhbohkfydhsgxeb2duuelyebyuzkbq.nightside", "rule": "E2"},
+    {"name": "xwing-zero-parts", "envelope": "sealed/xwing-zero-parts.cbor", "file_name": "cd2kpm6mkuob2yuzizvhspf7tnnkcfuy6d6w5uosrql4cmara7jq.nightside", "rule": "E2"}
+  ],
+  "streaming": [
+    {"name": "xwing-large-part", "file": "sealed/xwing-large-part.cbor", "sidecar": "sealed/xwing-large-part.json", "chunks": [1, 2], "rule": "E5", "description": "A multi-part envelope of 1,082,697 bytes, part 0 of 1 chunk and part 1 of 2 chunks: read chunk by chunk in file order, it gives the same parts as read whole, which its sidecar lists."}
+  ],
+  "messages": [
+    {"name": "same-envelope-twice", "files": ["sealed/xwing-one-recipient.cbor", "armor/encode/xwing-one-recipient.txt"], "sidecar": "sealed/xwing-one-recipient.json", "expect": ["opened", "already-held"], "rule": "E7 step 4", "description": "The same envelope given twice, binary then armored: one envelope id, so it is opened once, and the second file is said to be held already."},
+    {"name": "truncated", "files": ["file/messages/truncated.nightside"], "sidecar": "sealed/xwing-one-recipient.json", "expect": ["envelope"], "rule": "E7 step 3", "description": "sealed/xwing-one-recipient.cbor less its last byte: a binary file that fails the strict decode."},
+    {"name": "trailing-byte", "files": ["http/envelopes/trailing-byte.cbor"], "sidecar": "sealed/xwing-one-recipient.json", "expect": ["envelope"], "rule": "E7 step 3", "description": "sealed/xwing-one-recipient.cbor and one trailing 0x00 byte: a binary file that fails the strict decode."}
+  ],
+  "descriptors": [
+    {"name": "unpinned", "file": "signed/minimal.cbor", "pinned": null, "expect": "valid", "fingerprint": "rr6gbckj44s6mx7eo5bwzfzaeykj4q43q2xi5fsqnzlib3wadfhq", "rule": "E6", "description": "A valid descriptor file and no pinned fingerprint: read, and its fingerprint is shown as unpinned."},
+    {"name": "pinned", "file": "signed/minimal.cbor", "pinned": "rr6gbckj44s6mx7eo5bwzfzaeykj4q43q2xi5fsqnzlib3wadfhq", "expect": "valid", "fingerprint": "rr6gbckj44s6mx7eo5bwzfzaeykj4q43q2xi5fsqnzlib3wadfhq", "rule": "E6", "description": "A valid descriptor file checked against its own fingerprint."},
+    {"name": "signature-byte-changed", "file": "signed/invalid/ed25519-sig-bit-flipped.cbor", "pinned": null, "expect": "descriptor", "fingerprint": null, "rule": "E6", "description": "signed/minimal.cbor with one bit of a signature byte flipped: the Ed25519 signature does not verify, so the file is refused before any key in it is used."},
+    {"name": "wrong-pinned-fingerprint", "file": "signed/minimal.cbor", "pinned": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "expect": "fingerprint", "fingerprint": null, "rule": "E6", "description": "A valid descriptor file checked against a fingerprint it does not have (32 zero bytes): refused, nothing is sealed."}
+  ]
 }

@@ -322,11 +322,14 @@ fn open_and_inspect_refuse_every_invalid_armor_vector() {
         let file = file.to_str().unwrap();
         let out_dir = dir.s(&format!("out-{n}"));
         let out = run(&dir, &["open", file, "--out-dir", &out_dir, "--key", &key]).failed();
-        assert_eq!(
-            out.stderr, "nightside: cannot read the envelope: not a valid Nightside armor block\n",
-            "{} {file}",
-            v.list
-        );
+        // A file that starts with a CBOR map head is a descriptor to
+        // `open` (spec/carriers/file.md, E3), refused by that name.
+        let expected = if matches!(fs::read(file).unwrap().first(), Some(0xa0..=0xbb)) {
+            "nightside: the file is a descriptor, not a message (its first byte says so); a descriptor is given to 'nightside seal --to'\n"
+        } else {
+            "nightside: cannot read the envelope: not a valid Nightside armor block\n"
+        };
+        assert_eq!(out.stderr, expected, "{} {file}", v.list);
         assert!(!Path::new(&out_dir).exists(), "{file}");
         let out = run(&dir, &["inspect", file, "--as", "envelope"]).failed();
         assert_eq!(
