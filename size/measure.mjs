@@ -4,9 +4,9 @@
 // is exceeded. Run `pnpm build` first. No dependencies.
 //
 // - A WebAssembly build is its module after wasm-opt -Oz: sender and owner
-//   in packages/js/dist/wasm, drop in packages/drop/dist/wasm, and form, the
-//   copy of the sender module next to the one-file form script in
-//   packages/form/dist.
+//   in packages/js/dist/wasm, drop in packages/drop/dist/wasm, and form,
+//   form-reply and form-discovery, the copies of the sender, reply and
+//   discovery modules next to the one-file form script in packages/form/dist.
 // - A JS entry point is its dist file plus every module it imports,
 //   statically or dynamically, other Nightside packages under the @starside-io scope included (the
 //   wasm-bindgen glue included, not the .wasm; node: built-ins excluded).
@@ -31,6 +31,8 @@ const wasmBuilds = {
   discovery: new URL("wasm/discovery/nightside_wasm_bg.wasm", dists["@starside-io/nightside"]),
   drop: new URL("wasm/drop/nightside_wasm_bg.wasm", dists["@starside-io/nightside-drop"]),
   form: new URL("nightside-form.wasm", dists["@starside-io/nightside-form"]),
+  "form-reply": new URL("nightside-form-reply.wasm", dists["@starside-io/nightside-form"]),
+  "form-discovery": new URL("nightside-form-discovery.wasm", dists["@starside-io/nightside-form"]),
 };
 const { budgets } = JSON.parse(readFileSync(new URL("size/budgets.json", root), "utf8"));
 

@@ -6,6 +6,7 @@
 - `@starside-io/nightside-carrier-http`, `@starside-io/nightside-carrier-http/upload`, `@starside-io/nightside-drop`, `@starside-io/nightside-drop/file-store`
 - `@starside-io/nightside-form` (the library entry, for bundlers) and `@starside-io/nightside-form/nightside-form` (the one-file form script, `dist/nightside-form.js`)
 - `nightside-wasm/sender` (sealing and sending, no opening or signing), `nightside-wasm/owner` (also opens and signs owner requests), `nightside-wasm/drop` (the drop's request handler: verification only) and `nightside-wasm/form` (the copy of the sender module that the one-file form script loads, `packages/form/dist/nightside-form.wasm`)
+- From 0.4, `nightside-wasm/form-reply` and `nightside-wasm/form-discovery`: the copies of the reply and discovery modules that the one-file form script loads on demand (`packages/form/dist/nightside-form-reply.wasm`, `packages/form/dist/nightside-form-discovery.wasm`)
 
 Budgets are checked on every pull request by `measure.mjs` (run `pnpm build` first, then `node size/measure.mjs`). Going over a budget fails CI and needs a written reason.
 
@@ -141,3 +142,19 @@ What grew:
 - Measured both ways, each as its own module and inside the sender module, with the same `wasm-opt` flags (gzip): the wordlist 107,625 alone (drawing must generate the reply key, S18, so the module repeats the key generation) or 28,015 inside; verifying and opening a reply 204,466 alone or 31,115 inside; discovery 28,297 alone or 12,394 inside. The wordlist is in the sender module, since `tip` and `contact` seal with a receipt by default and would otherwise load 80 KB more; opening a reply is its own `reply` build, loaded only when a drop returns a reply; discovery is its own `discovery` build, loaded only by `parseAddress` and `resolve`.
 - The JavaScript: every entry that loads a module carries its larger glue. `/seal` adds the phrase object and drawing (`internal/phrase.js`, `internal/receipt.js`); `/carrier` adds `checkReceipt` with the reply build's glue (a dynamic import, counted) and `postReply`; `/open` adds `sealReply` and the reply target; the root and `/discovery` the discovery entry and its glue. `checkReceipt` is not in `/seal`, so a page that only sends does not carry it.
 - The drop module is byte for byte the same (SHA-256 `77a1fbe9cdc7cbd887b59905ee8e5a8853c78a6f40645ef6942c926ff28ee953` before and after): the new codes and the error `reason` are compiled into the other builds only.
+
+On 2026-12-10, for the 0.4 browser form (the receipt shown once, `<nightside-receipt>`, and key and name addresses in `to`), with Rust 1.94: the budgets of the two form entries this pushed over were reset by the rule above, and the two module copies the form script now ships got budgets. `measure.mjs` now knows `form-reply` and `form-discovery`. Bytes, before and after, gzip (raw in parentheses):
+
+| id | before | after | budget |
+|---|---:|---:|---:|
+| `@starside-io/nightside-form` | 40104 (146458) | 72168 (294138) | 43008 to 74752 |
+| `@starside-io/nightside-form/nightside-form` | 15315 (51769) | 22757 (83766) | 17408 to 25600 |
+| `nightside-wasm/form-reply` | new | 204466 (690215) | 206848 |
+| `nightside-wasm/form-discovery` | new | 28297 (60684) | 30720 |
+| every other entry | unchanged | unchanged | unchanged |
+
+What grew:
+
+- The one-file script: `<nightside-receipt>` and its check (`dist/receipt-element.js`, `dist/check.js`), the receipt list and Done of `<nightside-form>`, address parsing and the discovery fetch guard, their strings, and from `@starside-io/nightside` the receipt check of `/carrier` with the reply build's glue, and the `/discovery` entry with the discovery build's glue. Each library part is evaluated only on first use, and each module is fetched only when needed. Measured with esbuild without the pin entry and banner: 82,879 raw and 22,191 gzip in all; 73,463 and 20,476 without discovery (so discovery costs about 1,700 gzip); 76,124 and 20,912 without the receipt check (about 1,300 gzip). Next to the 257 KB gzip sender module every page loads, neither is worth an opt-in build variant, so both are inside the one pinned script and its one `integrity` value covers them.
+- The library entry for bundlers: the same form files unminified with their doc comments (`logic.js` 8,924, `element.js` 5,291, `receipt-element.js` 3,767, `check.js` 2,333, `wasm.js` 2,203 and `strings.js` 2,159 gzip), and the new imports, which `measure.mjs` follows file by file as an unbundled page would fetch them: `@starside-io/nightside/carrier` (by name, for `checkReceipt`, `parsePhrase` and `setReplyWasm`) and `@starside-io/nightside/discovery` (a dynamic import). The `/carrier` entry re-exports the owner calls too, so the graph counts the owner build's glue (5,570) and `carrier/owner.js` (2,511), 8,081 gzip together, which a bundler drops by tree shaking and the one-file script does not contain.
+- The module copies are byte for byte the `reply` and `discovery` builds of `@starside-io/nightside`; the sender module and its copy are unchanged.

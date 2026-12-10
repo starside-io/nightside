@@ -103,7 +103,7 @@ test("readConfig refuses a missing to, a bad scheme and a bad fingerprint", () =
   assert.equal(readConfig(attrs({ to: "  " })).reason, "toMissing");
   for (const to of [
     "drop.example.com",
-    "tips@example.com",
+    "a@b@example.com",
     "http://drop.example.com/v1",
     "ftp://drop.example.com",
     "javascript:alert(1)",
@@ -118,7 +118,12 @@ test("readConfig refuses a missing to, a bad scheme and a bad fingerprint", () =
 });
 
 test("readConfig takes https, http on .onion, and the defaults", () => {
-  assert.deepEqual(readConfig(attrs()), { to: TO, profile: "contact", type: "contact/v1" });
+  assert.deepEqual(readConfig(attrs()), {
+    to: TO,
+    address: "url",
+    profile: "contact",
+    type: "contact/v1",
+  });
   assert.equal(DEFAULT_PROFILE, "contact");
   assert.equal(DEFAULT_TYPE, "contact/v1");
   assert.equal(readConfig(attrs({ to: "http://exampleabcxyz.onion/v1" })).to.endsWith("/v1"), true);
@@ -128,6 +133,7 @@ test("readConfig takes https, http on .onion, and the defaults", () => {
   );
   assert.deepEqual(readConfig(attrs({ fingerprint: FP, profile: "tip", type: "tip/v1" })), {
     to: TO,
+    address: "url",
     fingerprint: FP,
     profile: "tip",
     type: "tip/v1",

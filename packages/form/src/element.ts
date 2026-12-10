@@ -3,8 +3,12 @@
 // replaces the element's own children (the fallback shown with scripts
 // off). Every node is built with createElement and textContent. A message
 // over the compact cap goes as an upload, with a native <progress>, a
-// cancel button and a continue button (spec/carriers/http.md H31).
+// cancel button and a continue button (spec/carriers/http.md H31). From
+// 0.4 a message sealed with a receipt shows its ten words once, until the
+// sender chooses Done (H35).
 
+import type { ReceiptPhrase } from "@starside-io/nightside/seal";
+import { authorError, Base, make } from "./dom.js";
 import {
   type Config,
   FormFailure,
@@ -19,8 +23,9 @@ import {
   type State,
   type SubmitOptions,
 } from "./logic.js";
+import { NightsideReceipt, RECEIPT_TAG } from "./receipt-element.js";
 import { mergeStrings, type Strings } from "./strings.js";
-import { pinSenderWasm, type WasmPin, wasmUrl } from "./wasm.js";
+import { pinModules, pins, type WasmPin } from "./wasm.js";
 
 /** The tag name. */
 export const TAG = "nightside-form";
@@ -51,10 +56,16 @@ button:disabled { cursor: default; opacity: 0.6; }
 progress { width: 100%; accent-color: var(--nightside-form-progress-color, auto); }
 :focus-visible { outline: 2px solid var(--nightside-form-focus-color, currentColor); outline-offset: 2px; }
 p { margin: 0; }
-form[data-state="failed"] p { color: var(--nightside-form-error-color, #b00020); }
+form[data-state="failed"] [part="status"] { color: var(--nightside-form-error-color, #b00020); }
+section { display: grid; gap: var(--nightside-form-gap, 0.75rem); }
+[part="receipt-heading"] { font-weight: var(--nightside-form-label-weight, 600); }
+ol {
+  margin: 0; padding-left: 2.5rem; user-select: text;
+  font-family: var(--nightside-form-words-font, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  columns: var(--nightside-form-words-columns, 2);
+}
+[part="receipt-address"] { overflow-wrap: anywhere; }
 `;
-
-let wasmPin: WasmPin | undefined;
 
 /** Options of `define`. */
 export interface DefineOptions {
@@ -65,6 +76,18 @@ export interface DefineOptions {
    * same origin. Without it, @starside-io/nightside loads its own module.
    */
   wasm?: WasmPin;
+  /**
+   * The reply module (opening an owner's reply) and its SHA-256 in hex,
+   * loaded by <nightside-receipt> only when a drop returns a reply. Found
+   * next to the sender module. The one-file script sets it.
+   */
+  replyWasm?: WasmPin;
+  /**
+   * The discovery module (key and name addresses) and its SHA-256 in hex,
+   * loaded only for a `to` that is a key or name address. Found next to
+   * the sender module. The one-file script sets it.
+   */
+  discoveryWasm?: WasmPin;
 }
 
 interface Parts {
@@ -83,28 +106,25 @@ interface Parts {
   cancel: HTMLButtonElement;
   resume: HTMLButtonElement;
   status: HTMLParagraphElement;
+  receipt: HTMLElement;
+  receiptHeading: HTMLParagraphElement;
+  receiptIntro: HTMLParagraphElement;
+  receiptOnce: HTMLParagraphElement;
+  receiptAddress: HTMLParagraphElement;
+  receiptWords: HTMLOListElement;
+  receiptDone: HTMLButtonElement;
 }
-
-function make<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  part: string,
-  attributes: Record<string, string> = {},
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  node.setAttribute("part", part);
-  for (const [name, value] of Object.entries(attributes)) {
-    node.setAttribute(name, value);
-  }
-  return node;
-}
-
-// Outside a browser (a server render, a test) there is no HTMLElement: the
-// class is then defined over an empty one and never registered.
-const Base: typeof HTMLElement =
-  typeof HTMLElement === "undefined" ? (class {} as unknown as typeof HTMLElement) : HTMLElement;
 
 export class NightsideForm extends Base {
-  static readonly observedAttributes = ["to", "fingerprint", "profile", "type", "wasm"];
+  static readonly observedAttributes = [
+    "to",
+    "fingerprint",
+    "profile",
+    "type",
+    "wasm",
+    "doh",
+    "receipt",
+  ];
 
   #strings: Strings = mergeStrings(undefined);
   #parts: Parts | undefined;
@@ -120,6 +140,10 @@ export class NightsideForm extends Base {
   #progress: Progress = { sent: 0, total: 0 };
   /** Set when the chosen input will go as an upload: the notice is shown. */
   #large = false;
+  /** The receipt phrase of the message just sent, while its words are shown. */
+  #receipt: ReceiptPhrase | undefined;
+  /** The address shown with the words: the `to` the message went to. */
+  #receiptTo = "";
 
   /** Every visible string. Assign an object with some keys to replace those. */
   get strings(): Strings {
@@ -151,6 +175,7 @@ export class NightsideForm extends Base {
   disconnectedCallback(): void {
     this.#controller?.abort();
     this.#sender?.release();
+    this.#clearReceipt();
   }
 
   attributeChangedCallback(): void {
@@ -196,8 +221,26 @@ export class NightsideForm extends Base {
     const resume = make("button", "resume", { type: "button" });
     resume.hidden = true;
     const status = make("p", "status", { role: "status", "aria-live": "polite" });
+    // The receipt words, shown once after a send (H35). Not inside the live
+    // region: the words are read where they are, not announced.
+    const receipt = make("section", "receipt", { "aria-labelledby": "receipt-heading" });
+    receipt.hidden = true;
+    const receiptHeading = make("p", "receipt-heading", { id: "receipt-heading" });
+    const receiptIntro = make("p", "receipt-intro");
+    const receiptOnce = make("p", "receipt-once");
+    const receiptWords = make("ol", "receipt-words");
+    const receiptAddress = make("p", "receipt-address");
+    const receiptDone = make("button", "receipt-done", { type: "button" });
+    receipt.append(
+      receiptHeading,
+      receiptIntro,
+      receiptWords,
+      receiptAddress,
+      receiptOnce,
+      receiptDone,
+    );
     fieldset.append(messageLabel, message, fromLabel, from, filesLabel, files, submit);
-    form.append(fieldset, notice, progressLabel, progress, cancel, resume, status);
+    form.append(fieldset, notice, progressLabel, progress, cancel, resume, status, receipt);
     root.append(style, form);
     form.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -207,6 +250,7 @@ export class NightsideForm extends Base {
     files.addEventListener("change", () => this.#checkLarge());
     cancel.addEventListener("click", () => this.#controller?.abort());
     resume.addEventListener("click", () => void this.#resume());
+    receiptDone.addEventListener("click", () => this.#done());
     // The descriptor is fetched when the sender first moves into the form,
     // not on page load: a visitor who never touches it contacts no drop.
     form.addEventListener("focusin", () => this.#prefetch());
@@ -226,6 +270,13 @@ export class NightsideForm extends Base {
       cancel,
       resume,
       status,
+      receipt,
+      receiptHeading,
+      receiptIntro,
+      receiptOnce,
+      receiptAddress,
+      receiptWords,
+      receiptDone,
     };
   }
 
@@ -236,22 +287,21 @@ export class NightsideForm extends Base {
       fingerprint: this.getAttribute("fingerprint"),
       profile: this.getAttribute("profile"),
       type: this.getAttribute("type"),
+      doh: this.getAttribute("doh"),
+      receipt: this.getAttribute("receipt"),
     });
     this.#controller?.abort();
     this.#sender?.release();
     this.#sender = undefined;
     this.#large = false;
     if (config instanceof FormFailure) {
+      authorError(TAG, config);
       this.#refuse(config);
       return;
     }
-    if (wasmPin !== undefined) {
-      const url = wasmUrl(this.getAttribute("wasm"), document.baseURI, wasmPin);
-      if (url === undefined) {
-        this.#refuse(new FormFailure("wasmInvalid"));
-        return;
-      }
-      pinSenderWasm(url, wasmPin.sha256);
+    if (!pinModules(this.getAttribute("wasm"), document.baseURI)) {
+      this.#refuse(new FormFailure("wasmInvalid"));
+      return;
     }
     this.#start(config);
   }
@@ -321,7 +371,7 @@ export class NightsideForm extends Base {
   }
 
   #edit(): void {
-    if (this.#refused || this.#state === "working") {
+    if (this.#refused || this.#state === "working" || this.#receipt !== undefined) {
       return;
     }
     // What was typed changed: an interrupted upload of the old input is dropped.
@@ -339,7 +389,13 @@ export class NightsideForm extends Base {
     const parts = this.#parts;
     const sender = this.#sender;
     const to = next(this.#state, "submit");
-    if (parts === undefined || sender === undefined || this.#refused || to === undefined) {
+    if (
+      parts === undefined ||
+      sender === undefined ||
+      this.#refused ||
+      to === undefined ||
+      this.#receipt !== undefined
+    ) {
       return;
     }
     this.#uploading = false;
@@ -357,20 +413,25 @@ export class NightsideForm extends Base {
     await this.#run(to, (options) => sender.resume(options));
   }
 
-  async #run(to: State, send: (options: SubmitOptions) => Promise<void>): Promise<void> {
+  async #run(
+    to: State,
+    send: (options: SubmitOptions) => Promise<ReceiptPhrase | undefined>,
+  ): Promise<void> {
     const parts = this.#parts;
     if (parts === undefined) {
       return;
     }
     // Disabling the fieldset drops focus; it comes back to a button after.
     const focused = this.shadowRoot?.activeElement !== null;
+    const sender = this.#sender;
     const controller = new AbortController();
     this.#controller = controller;
     this.#state = to;
     this.#failure = undefined;
     this.#render();
+    let receipt: ReceiptPhrase | undefined;
     try {
-      await send({
+      receipt = await send({
         signal: controller.signal,
         onUpload: () => {
           this.#uploading = true;
@@ -382,11 +443,19 @@ export class NightsideForm extends Base {
         },
       });
       // Clears the message, the sender details and the file list. Nothing
-      // typed is kept, and no receipt or envelope id is shown.
+      // typed is kept, and no envelope id is shown. A receipt's words are
+      // shown once, until Done (H35); without one, the success is as in 0.3.
       parts.form.reset();
       this.#state = "sent";
       this.#uploading = false;
       this.#large = false;
+      if (receipt !== undefined) {
+        if (sender !== undefined && this.isConnected && this.#sender === sender) {
+          this.#showReceipt(receipt, sender.config.to);
+        } else {
+          receipt.wipe();
+        }
+      }
     } catch (e) {
       this.#state = "failed";
       this.#failure =
@@ -402,8 +471,51 @@ export class NightsideForm extends Base {
     this.#render();
     if (focused) {
       const resumable = this.#state === "failed" && (this.#sender?.resumable ?? false);
-      (resumable ? parts.resume : parts.submit).focus();
+      if (this.#receipt !== undefined) {
+        parts.receiptDone.focus();
+      } else {
+        (resumable ? parts.resume : parts.submit).focus();
+      }
     }
+  }
+
+  /**
+   * Shows the ten words, numbered, as plain selectable text: nothing else
+   * holds them (no attribute, title, label, URL, clipboard, console or
+   * storage). The phrase is kept only to be wiped on Done or on leaving.
+   */
+  #showReceipt(receipt: ReceiptPhrase, to: string): void {
+    const parts = this.#parts;
+    if (parts === undefined) {
+      receipt.wipe();
+      return;
+    }
+    this.#receipt = receipt;
+    this.#receiptTo = to;
+    const items = receipt
+      .words()
+      .split(" ")
+      .map((word) => {
+        const item = make("li", "receipt-word");
+        item.textContent = word;
+        return item;
+      });
+    parts.receiptWords.replaceChildren(...items);
+  }
+
+  /** Removes every word from the tree and wipes the phrase. */
+  #clearReceipt(): void {
+    this.#parts?.receiptWords.replaceChildren();
+    this.#receipt?.wipe();
+    this.#receipt = undefined;
+    this.#receiptTo = "";
+  }
+
+  /** Done: the sender wrote the words down; they leave the page. */
+  #done(): void {
+    this.#clearReceipt();
+    this.#render();
+    this.#parts?.message.focus();
   }
 
   /** The progress bar and its text, after every change of an upload's progress. */
@@ -437,7 +549,18 @@ export class NightsideForm extends Base {
     parts.progressLabel.textContent = s.progressLabel;
     parts.cancel.textContent = s.cancel;
     parts.resume.textContent = s.resume;
-    parts.fieldset.disabled = working || this.#refused;
+    parts.receiptHeading.textContent = s.receiptHeading;
+    parts.receiptIntro.textContent = s.receiptIntro;
+    parts.receiptOnce.textContent = s.receiptOnce;
+    parts.receiptAddress.textContent = s.receiptAddress.replace("{address}", this.#receiptTo);
+    parts.receiptDone.textContent = s.receiptDone;
+    const showing = this.#receipt !== undefined;
+    parts.receipt.hidden = !showing;
+    if (!showing) {
+      parts.receiptAddress.textContent = "";
+    }
+    // While the words are shown, nothing else can be sent: Done comes first.
+    parts.fieldset.disabled = working || this.#refused || showing;
     parts.form.dataset.state = this.#state;
     parts.form.setAttribute("aria-busy", working ? "true" : "false");
     const resumable =
@@ -464,14 +587,23 @@ export class NightsideForm extends Base {
 }
 
 /**
- * Registers <nightside-form>, once. Importing this package registers
- * nothing; the one-file script calls this for you.
+ * Registers <nightside-form> and <nightside-receipt>, once each. Importing
+ * this package registers nothing; the one-file script calls this for you.
  */
 export function define(options: DefineOptions = {}): void {
   if (options.wasm !== undefined) {
-    wasmPin = options.wasm;
+    pins.sender = options.wasm;
+  }
+  if (options.replyWasm !== undefined) {
+    pins.reply = options.replyWasm;
+  }
+  if (options.discoveryWasm !== undefined) {
+    pins.discovery = options.discoveryWasm;
   }
   if (customElements.get(TAG) === undefined) {
     customElements.define(TAG, NightsideForm);
+  }
+  if (customElements.get(RECEIPT_TAG) === undefined) {
+    customElements.define(RECEIPT_TAG, NightsideReceipt);
   }
 }

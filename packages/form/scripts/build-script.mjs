@@ -1,15 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Builds the one-file form script (spec/carriers/http.md H16):
 //
-//   dist/nightside-form.js    one ES module: the form, its @starside-io/nightside code
-//                             (the upload client of @starside-io/nightside/upload
-//                             included, evaluated only on the first message over
-//                             the compact cap) and the wasm-bindgen glue,
-//                             registering <nightside-form> when it runs
+//   dist/nightside-form.js    one ES module: the form, the receipt checker, their
+//                             @starside-io/nightside code (the upload client, the
+//                             receipt check and discovery included, each evaluated
+//                             only on first use) and the wasm-bindgen glue,
+//                             registering <nightside-form> and <nightside-receipt>
+//                             when it runs
 //   dist/nightside-form.wasm  a copy of the @starside-io/nightside sender module, whose
 //                             SHA-256 the script carries and checks
-//   dist/nightside-form.json  the SHA-256 of both, in hex, and the script's
-//                             Subresource Integrity value
+//   dist/nightside-form-reply.wasm
+//                             a copy of the reply module (opening an owner's reply),
+//                             fetched only when a receipt check meets a reply
+//   dist/nightside-form-discovery.wasm
+//                             a copy of the discovery module (key and name
+//                             addresses), fetched only for those addresses
+//   dist/nightside-form.json  the SHA-256 of the script and of each module, in
+//                             hex, and the script's Subresource Integrity value
+//
+// The script carries the SHA-256 of all three modules and checks each one
+// before it is instantiated, so the one `form` hash of the descriptor
+// covers them all (H16, decision 31).
 //
 // The upload client is inlined, not a second file loaded on demand: the
 // descriptor pins this one script (H16, descriptor field 9), so a second
@@ -21,7 +32,7 @@
 //
 // Run after `tsc` (it bundles dist/index.js). Deterministic: the same tree
 // gives the same bytes, wherever it is checked out. `--out DIR` writes the
-// three files to DIR instead of dist/.
+// five files to DIR instead of dist/.
 
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -35,20 +46,26 @@ const out = outFlag === -1 ? dist : pathToFileURL(`${resolve(process.argv[outFla
 mkdirSync(out, { recursive: true });
 
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-const senderWasm = new URL(
-  "wasm/sender/nightside_wasm_bg.wasm",
-  import.meta.resolve("@starside-io/nightside/seal"),
-);
-
+const library = import.meta.resolve("@starside-io/nightside/seal");
 const sha256 = (bytes) => createHash("sha256").update(bytes);
 
-const wasmBytes = readFileSync(senderWasm);
-const wasmHash = sha256(wasmBytes).digest("hex");
-copyFileSync(senderWasm, new URL("nightside-form.wasm", out));
+/** Copies one build of @starside-io/nightside next to the script, and hashes it. */
+function copyModule(build, name) {
+  const from = new URL(`wasm/${build}/nightside_wasm_bg.wasm`, library);
+  const bytes = readFileSync(from);
+  copyFileSync(from, new URL(name, out));
+  return { name, bytes, sha256: sha256(bytes).digest("hex") };
+}
 
-// The entry: register the element, pinned to the module next to the script.
+const sender = copyModule("sender", "nightside-form.wasm");
+const reply = copyModule("reply", "nightside-form-reply.wasm");
+const discovery = copyModule("discovery", "nightside-form-discovery.wasm");
+const wasmHash = sender.sha256;
+
+// The entry: register the elements, pinned to the modules next to the script.
+const pin = (m) => `{ url: new URL("${m.name}", import.meta.url), sha256: "${m.sha256}" }`;
 const entry = `import { define } from "./index.js";
-define({ wasm: { url: new URL("nightside-form.wasm", import.meta.url), sha256: "${wasmHash}" } });
+define({ wasm: ${pin(sender)}, replyWasm: ${pin(reply)}, discoveryWasm: ${pin(discovery)} });
 `;
 
 const result = await build({
@@ -64,7 +81,7 @@ const result = await build({
   write: false,
   logLevel: "warning",
   banner: {
-    js: `// SPDX-License-Identifier: Apache-2.0 OR MIT\n// @starside-io/nightside-form ${version}: <nightside-form> in one file. Loads nightside-form.wasm (sha256 ${wasmHash}).`,
+    js: `// SPDX-License-Identifier: Apache-2.0 OR MIT\n// @starside-io/nightside-form ${version}: <nightside-form> and <nightside-receipt> in one file. Loads nightside-form.wasm (sha256 ${wasmHash}), and on demand nightside-form-reply.wasm (sha256 ${reply.sha256}) and nightside-form-discovery.wasm (sha256 ${discovery.sha256}).`,
   },
 });
 const [file] = result.outputFiles;
@@ -76,13 +93,19 @@ const hashes = {
   script: "nightside-form.js",
   sha256: scriptHash.copy().digest("hex"),
   integrity: `sha256-${scriptHash.digest("base64")}`,
-  wasm: "nightside-form.wasm",
-  wasmSha256: wasmHash,
+  wasm: sender.name,
+  wasmSha256: sender.sha256,
+  replyWasm: reply.name,
+  replyWasmSha256: reply.sha256,
+  discoveryWasm: discovery.name,
+  discoveryWasmSha256: discovery.sha256,
 };
 writeFileSync(new URL("nightside-form.json", out), `${JSON.stringify(hashes, null, 2)}\n`);
 
 console.log(`nightside-form.js    ${script.length} bytes`);
 console.log(`  sha256     ${hashes.sha256}   (nightside descriptor --form)`);
 console.log(`  integrity  ${hashes.integrity}`);
-console.log(`nightside-form.wasm  ${wasmBytes.length} bytes`);
-console.log(`  sha256     ${wasmHash}`);
+for (const m of [sender, reply, discovery]) {
+  console.log(`${m.name.padEnd(30)} ${m.bytes.length} bytes`);
+  console.log(`  sha256     ${m.sha256}`);
+}

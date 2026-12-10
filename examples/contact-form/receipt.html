@@ -1,0 +1,94 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
+<!--
+  The receipt page of the contact form demo. run.mjs fills every
+  placeholder in double braces below with the values of the demo it starts
+  and serves the result; this file on its own is a template.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Check a receipt (Nightside demo)</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.5;
+  }
+  body {
+    max-width: 40rem;
+    margin: 3rem auto;
+    padding: 0 1.25rem;
+  }
+  h1 {
+    font-size: 1.75rem;
+    margin: 0 0 0.5rem;
+  }
+  p {
+    margin: 0 0 1.5rem;
+  }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.875em;
+    overflow-wrap: anywhere;
+  }
+</style>
+
+<script>
+  // DEMO ONLY. NOT PART OF NIGHTSIDE. A REAL SITE NEEDS NONE OF THIS.
+  //
+  // A drop address must be https (spec/carriers/http.md, H2). This demo
+  // runs on one computer with no TLS: the drop listens on plain http on
+  // 127.0.0.1. So the descriptor names the drop as {{DROP_HTTPS_ORIGIN}},
+  // and this wrapper, installed before the form script loads, sends any
+  // request for that origin to {{DROP_PLAIN_ORIGIN}} instead. Every other
+  // request goes through untouched. The browser still makes the real
+  // cross-origin request to the drop, preflight included.
+  //
+  // On a real site the drop is behind TLS at its https address, and this
+  // script is left out.
+  (() => {
+    const demoOrigin = "{{DROP_HTTPS_ORIGIN}}";
+    const plainOrigin = "{{DROP_PLAIN_ORIGIN}}";
+    const realFetch = globalThis.fetch.bind(globalThis);
+    globalThis.fetch = (input, init) => {
+      const url =
+        typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url !== demoOrigin && !url.startsWith(`${demoOrigin}/`)) {
+        return realFetch(input, init);
+      }
+      const mapped = plainOrigin + url.slice(demoOrigin.length);
+      return input instanceof Request
+        ? realFetch(new Request(mapped, input), init)
+        : realFetch(mapped, init);
+    };
+  })();
+</script>
+<script type="module" src="/nightside/nightside-form.js"
+        integrity="{{INTEGRITY}}"></script>
+</head>
+<body>
+<h1>Check a receipt</h1>
+<p>
+  Type the ten words the contact form showed you after sending. The page
+  asks the drop whether the owner has your message, and shows the owner's
+  reply if there is one, after checking it is signed by the owner's keys.
+  The words never leave this page: only a value derived from them is sent,
+  and the page keeps nothing.
+</p>
+<p><a href="/">Back to the contact form</a></p>
+
+<nightside-receipt to="{{DROP_ADDRESS}}"
+                   fingerprint="{{FINGERPRINT}}">
+  <!-- The fallback shown with scripts off. -->
+  <p>
+    Checking a receipt in the browser needs JavaScript. Without it, use the
+    <code>nightside</code> command line tool:
+    <code>nightside receipt --at {{DROP_ADDRESS}} --insecure-plain-http-loopback</code>
+    (the last flag is only for this demo, whose drop has no TLS), and type
+    the words when it asks.
+  </p>
+</nightside-receipt>
+</body>
+</html>

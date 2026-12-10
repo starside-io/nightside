@@ -218,7 +218,10 @@ test("compact up to C without the upload client, an upload just above it", async
     const sender = new Sender(readConfig({ to: TO, fingerprint: FP }), calls, route(drop, seen));
     const bytes = pattern(n, n);
     const result = await sender.submit({ message: "m", files: [new File([bytes], "f.bin")] });
-    assert.equal(result, undefined, "nothing of the message is handed back");
+    // contact seals with a receipt (decision 77): its phrase, and nothing else, comes back.
+    assert.equal(String(result), "[receipt phrase]", how);
+    assert.equal(result.words().split(" ").length, 10, how);
+    result.wipe();
     assert.equal(sender.resumable, false, how);
     if (how === "compact") {
       assert.deepEqual(seen, [`GET ${ORIGIN}/.well-known/nightside`, `POST ${TO}/messages`]);
@@ -616,5 +619,66 @@ test("a compact message the owner fetches whole is the same either way", async (
   const [entry] = (await inbox(d, owner, { fetch })).entries;
   const opened = await open(await fetchMessage(d, owner, entry.idText, { fetch }), recipientKeys);
   assert.equal(new TextDecoder().decode(opened.parts[0].bytes), "small");
+  assert.deepEqual(touched, []);
+});
+
+test("an upload's phrase is handed out once it completes, and wiped when it is abandoned", async () => {
+  const drop = await fresh();
+  let down = false;
+  let puts = 0;
+  const fetch = route(drop, [], async (method) => {
+    if (method === "PUT" && ++puts > 1) {
+      down = true;
+    }
+    if (down) {
+      throw new TypeError("fetch failed");
+    }
+    return undefined;
+  });
+  const streams = [];
+  const calls = {
+    loadUpload: async () => ({
+      createUpload: uploadClient.createUpload,
+      sealStream: async (...args) => {
+        const stream = await uploadClient.sealStream(...args);
+        streams.push(stream);
+        return stream;
+      },
+    }),
+  };
+  const bytes = pattern(3 * MiB, 5);
+  const input = { message: "m", files: [new File([bytes], "f.bin")] };
+
+  // Interrupted, then continued: the phrase comes back from the resume.
+  const sender = new Sender(readConfig({ to: TO, fingerprint: FP }), calls, fetch, FAST);
+  await assert.rejects(sender.submit(input), (e) => e.reason === "interrupted");
+  const held = streams[0].receipt;
+  assert.equal(held.words().split(" ").length, 10, "held, not wiped, while resumable");
+  down = false;
+  puts = Number.NEGATIVE_INFINITY;
+  const phrase = await sender.resume();
+  assert.equal(phrase, held, "the stream's phrase, once the upload completed");
+  phrase.wipe();
+
+  // Interrupted, then abandoned (the page left, or the sender edited): wiped.
+  puts = 0;
+  const left = new Sender(readConfig({ to: TO, fingerprint: FP }), calls, fetch, FAST);
+  await assert.rejects(left.submit(input), (e) => e.reason === "interrupted");
+  assert.equal(left.resumable, true);
+  left.release();
+  assert.throws(() => streams[1].receipt.words(), /wiped/);
+
+  // Interrupted, then a new submit: the old phrase is wiped, a new one drawn.
+  down = false;
+  puts = 0;
+  const again = new Sender(readConfig({ to: TO, fingerprint: FP }), calls, fetch, FAST);
+  await assert.rejects(again.submit(input), (e) => e.reason === "interrupted");
+  down = false;
+  puts = Number.NEGATIVE_INFINITY;
+  const fresh2 = await again.submit(input);
+  assert.throws(() => streams[2].receipt.words(), /wiped/);
+  assert.equal(fresh2, streams[3].receipt);
+  assert.equal(fresh2.words().split(" ").length, 10);
+  fresh2.wipe();
   assert.deepEqual(touched, []);
 });

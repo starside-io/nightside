@@ -8,7 +8,14 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { readConfig, Sender } from "../dist/logic.js";
-import { fetchVerified, IntegrityError, pinSenderWasm, sha256Hex, wasmUrl } from "../dist/wasm.js";
+import {
+  fetchVerified,
+  IntegrityError,
+  pinSenderWasm,
+  sha256Hex,
+  siblingUrl,
+  wasmUrl,
+} from "../dist/wasm.js";
 
 const moduleBytes = new Uint8Array(
   readFileSync(
@@ -74,6 +81,19 @@ test("the wasm attribute may move the module only on the script's origin", () =>
   assert.equal(wasmUrl("https://cdn.example.net/form.wasm", page, pin), undefined);
   assert.equal(wasmUrl("//cdn.example.net/form.wasm", page, pin), undefined);
   assert.equal(wasmUrl("http://www.example.org/form.wasm", page, pin), undefined);
+});
+
+test("the reply and discovery modules sit next to the sender module, wherever it is", () => {
+  const reply = { url: new URL("https://www.example.org/assets/nightside-form-reply.wasm") };
+  assert.equal(siblingUrl(PIN_URL, reply).href, reply.url.href);
+  const moved = wasmUrl("/static/v2/form.wasm", "https://www.example.org/", {
+    url: PIN_URL,
+    sha256: moduleHash,
+  });
+  assert.equal(
+    siblingUrl(moved, reply).href,
+    "https://www.example.org/static/v2/nightside-form-reply.wasm",
+  );
 });
 
 test("a module that fails the hash check is never instantiated and no drop is contacted", async () => {

@@ -29,7 +29,13 @@ function buildInto() {
   return dir;
 }
 
-const NAMES = ["nightside-form.js", "nightside-form.json", "nightside-form.wasm"];
+const NAMES = [
+  "nightside-form-discovery.wasm",
+  "nightside-form-reply.wasm",
+  "nightside-form.js",
+  "nightside-form.json",
+  "nightside-form.wasm",
+];
 
 test("two builds from the same tree are byte-identical, and match dist", () => {
   const a = buildInto();
@@ -62,14 +68,39 @@ test("the json holds the SHA-256 of the script and of the module", () => {
   assert.ok(script.toString("utf8").includes(`"${wasmHash}"`));
 });
 
-test("the script turns off form history on the form, the message and the contact details", () => {
-  // No DOM here: the built script must set the attribute on exactly those three nodes.
+test("the json and the script pin the reply and discovery modules too", () => {
   const script = readFileSync(new URL("nightside-form.js", dist), "utf8");
-  assert.equal(script.match(/autocomplete:"off"/g)?.length, 3);
+  const info = JSON.parse(readFileSync(new URL("nightside-form.json", dist), "utf8"));
+  for (const [build, name, key] of [
+    ["reply", "nightside-form-reply.wasm", "replyWasm"],
+    ["discovery", "nightside-form-discovery.wasm", "discoveryWasm"],
+  ]) {
+    const copy = readFileSync(new URL(name, dist));
+    const original = readFileSync(
+      new URL(
+        `wasm/${build}/nightside_wasm_bg.wasm`,
+        import.meta.resolve("@starside-io/nightside/seal"),
+      ),
+    );
+    assert.ok(copy.equals(original), `${name} is a copy of the ${build} build`);
+    const hash = createHash("sha256").update(copy).digest("hex");
+    assert.equal(info[key], name);
+    assert.equal(info[`${key}Sha256`], hash);
+    // Pinned in the script, next to its file name, and checked before use.
+    assert.ok(script.includes(`new URL("${name}",import.meta.url),sha256:"${hash}"`), name);
+  }
+  assert.ok(script.includes('"nightside-form.wasm",import.meta.url),sha256:"'));
+});
+
+test("the script turns off form history on both forms, the message, the contact details and the words", () => {
+  // No DOM here: the built script must set the attribute on exactly those five nodes.
+  const script = readFileSync(new URL("nightside-form.js", dist), "utf8");
+  assert.equal(script.match(/autocomplete:"off"/g)?.length, 5);
+  assert.equal(script.match(/"form","form",\{autocomplete:"off"\}/g)?.length, 2);
   for (const part of [
-    '"form","form",{autocomplete:"off"}',
     'name:"message",autocomplete:"off"',
     'name:"from",type:"text",autocomplete:"off"',
+    'id:"words",type:"text",autocomplete:"off",autocapitalize:"off",autocorrect:"off",spellcheck:"false"',
   ]) {
     assert.ok(script.includes(part), part);
   }
@@ -108,7 +139,11 @@ test("the upload client is inside the one pinned script, not a second file", () 
   assert.deepEqual(files.sort(), NAMES);
   const info = JSON.parse(readFileSync(new URL("nightside-form.json", dist), "utf8"));
   assert.deepEqual(Object.keys(info).sort(), [
+    "discoveryWasm",
+    "discoveryWasmSha256",
     "integrity",
+    "replyWasm",
+    "replyWasmSha256",
     "script",
     "sha256",
     "wasm",
@@ -141,9 +176,12 @@ function load(file) {
   return JSON.parse(out);
 }
 
-test("the one-file script registers <nightside-form> when it runs, and fetches nothing", () => {
+test("the one-file script registers both elements when it runs, and fetches nothing", () => {
   assert.deepEqual(load("nightside-form.js"), {
-    defined: [["nightside-form", "function"]],
+    defined: [
+      ["nightside-form", "function"],
+      ["nightside-receipt", "function"],
+    ],
     fetched: 0,
   });
 });

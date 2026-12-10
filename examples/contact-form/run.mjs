@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Runs the contact form demo on this computer: a fresh owner key and signed
 // descriptor under .demo/, the nightside-drop binary on 127.0.0.1, and a
-// small static server on localhost for index.html and the three form files.
+// small static server on localhost for index.html, receipt.html and the
+// five form files.
 // Built-in Node modules only.
 //
 //   node examples/contact-form/run.mjs [--build] [--drop-port N] [--page-port N]
@@ -26,6 +27,8 @@ const formDist = join(root, "packages/form/dist");
 const formFiles = {
   js: join(formDist, "nightside-form.js"),
   wasm: join(formDist, "nightside-form.wasm"),
+  replyWasm: join(formDist, "nightside-form-reply.wasm"),
+  discoveryWasm: join(formDist, "nightside-form-discovery.wasm"),
   json: join(formDist, "nightside-form.json"),
 };
 /** The demo drop's message cap: files up to about 64 MiB go as an upload. */
@@ -172,6 +175,8 @@ function readFormBuild() {
     integrity: info.integrity,
     js: script,
     wasm: readFileSync(formFiles.wasm),
+    replyWasm: readFileSync(formFiles.replyWasm),
+    discoveryWasm: readFileSync(formFiles.discoveryWasm),
     json: readFileSync(formFiles.json),
   };
 }
@@ -207,14 +212,18 @@ async function offersPastePage(address) {
   }
 }
 
-function renderPage(values, fallback) {
-  let page = selectFallback(readFileSync(join(here, "index.html"), "utf8"), fallback);
+/** Fills a page template; index.html also keeps one of its fallback blocks. */
+function renderPage(file, values, fallback) {
+  let page = readFileSync(join(here, file), "utf8");
+  if (fallback !== undefined) {
+    page = selectFallback(page, fallback);
+  }
   for (const [name, value] of Object.entries(values)) {
     page = page.replaceAll(`{{${name}}}`, value);
   }
   const left = page.match(/\{\{[A-Z_]+\}\}/);
   if (left !== null) {
-    fail(`index.html has a placeholder run.mjs does not fill: ${left[0]}`);
+    fail(`${file} has a placeholder run.mjs does not fill: ${left[0]}`);
   }
   return Buffer.from(page, "utf8");
 }
@@ -405,23 +414,30 @@ async function main() {
   // page where the drop offers it, else the CLI note.
   const plainAddress = `${plainOrigin}${new URL(address).pathname}`;
   const pastePage = await offersPastePage(plainAddress);
-  const page = renderPage(
-    {
-      DROP_ADDRESS: address,
-      DROP_PLAIN_ADDRESS: plainAddress,
-      DROP_HTTPS_ORIGIN: httpsOrigin,
-      DROP_PLAIN_ORIGIN: plainOrigin,
-      FINGERPRINT: fingerprint,
-      INTEGRITY: form.integrity,
-    },
-    pastePage ? "paste-page" : "cli-note",
-  );
+  const values = {
+    DROP_ADDRESS: address,
+    DROP_PLAIN_ADDRESS: plainAddress,
+    DROP_HTTPS_ORIGIN: httpsOrigin,
+    DROP_PLAIN_ORIGIN: plainOrigin,
+    FINGERPRINT: fingerprint,
+    INTEGRITY: form.integrity,
+  };
+  const page = renderPage("index.html", values, pastePage ? "paste-page" : "cli-note");
   const html = { type: "text/html; charset=utf-8", body: page };
+  // The receipt checker (from 0.4), on its own page with the same script.
+  const receiptPage = {
+    type: "text/html; charset=utf-8",
+    body: renderPage("receipt.html", values),
+  };
+  const wasm = (body) => ({ type: "application/wasm", body });
   const routes = new Map([
     ["/", html],
     ["/index.html", html],
+    ["/receipt.html", receiptPage],
     ["/nightside/nightside-form.js", { type: "text/javascript", body: form.js }],
-    ["/nightside/nightside-form.wasm", { type: "application/wasm", body: form.wasm }],
+    ["/nightside/nightside-form.wasm", wasm(form.wasm)],
+    ["/nightside/nightside-form-reply.wasm", wasm(form.replyWasm)],
+    ["/nightside/nightside-form-discovery.wasm", wasm(form.discoveryWasm)],
     ["/nightside/nightside-form.json", { type: "application/json", body: form.json }],
   ]);
 
@@ -443,6 +459,20 @@ async function main() {
     inboxDir,
     "--insecure-plain-http-loopback",
   ]);
+  // The owner's answer (from 0.4): seal, sign and post a reply to one
+  // message that inbox wrote, read from standard input.
+  const reply = `printf 'Received, thank you.\\n' | ${commandLine(nightside, [
+    "reply",
+    "--at",
+    address,
+    "--to-message",
+    join(inboxDir, "ENVELOPE_ID"),
+    "--key",
+    key,
+    "--message",
+    "-",
+    "--insecure-plain-http-loopback",
+  ]).replace("ENVELOPE_ID", "<envelope id>")}`;
   console.log(`Nightside contact form demo
 
   Working folder  ${work}
@@ -450,16 +480,22 @@ async function main() {
   Drop            ${plainOrigin} (named ${address} in the descriptor)
   Scripts off     ${pastePage ? `link to ${plainAddress}/paste` : "the CLI note (the drop offers no /paste page)"}
   Large files     over 262144 bytes go as an upload, up to ${MESSAGE_CAP} bytes
+  Receipts        ten words shown after each send; the drop keeps receipts
 
-Open the form:
+Open the form, and the receipt page:
 
   http://localhost:${options.pagePort}/
+  http://localhost:${options.pagePort}/receipt.html
 
-After sending a message, read it with:
+After sending a message, read it (this also acknowledges it) with:
 
   ${inbox}
 
 Each message lands in ${inboxDir}/<envelope id>/part-1.
+Answer one, with the envelope id of its folder:
+
+  ${reply}
+
 Press Ctrl-C to stop both servers. Drop log:
 `);
 }
