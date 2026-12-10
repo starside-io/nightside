@@ -1,6 +1,6 @@
 {
   "name": "@starside-io/nightside-form",
-  "version": "0.4.0-rc.1",
+  "version": "0.4.0",
   "description": "Nightside web component: <nightside-form> seals in the browser and sends to a drop.",
   "license": "Apache-2.0 OR MIT",
   "repository": {
