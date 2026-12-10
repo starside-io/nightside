@@ -409,3 +409,5 @@ The tests also run the native CLI from `cargo build -p nightside-cli`, and skip 
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.
+
+The sender WebAssembly module contains the EFF large wordlist, licensed under CC BY 4.0: see [NOTICE](NOTICE) for the attribution.

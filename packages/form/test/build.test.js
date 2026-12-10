@@ -189,3 +189,58 @@ test("the one-file script registers both elements when it runs, and fetches noth
 test("importing the library entry registers nothing", () => {
   assert.deepEqual(load("index.js"), { defined: [], fetched: 0 });
 });
+
+test("every hosted file named in the json resolves through the package's exports", () => {
+  const info = JSON.parse(readFileSync(new URL("nightside-form.json", dist), "utf8"));
+  const hosted = [
+    info.script,
+    info.wasm,
+    info.replyWasm,
+    info.discoveryWasm,
+    "nightside-form.json",
+  ];
+  assert.equal(new Set(hosted).size, 5);
+  for (const name of hosted) {
+    const url = import.meta.resolve(`@starside-io/nightside-form/${name}`);
+    assert.equal(url, new URL(name, dist).href, name);
+  }
+});
+
+test("the script names no module location it does not pin", () => {
+  // The library's fallbacks (`../wasm/<build>/nightside_wasm_bg.wasm`, the
+  // glue's own `nightside_wasm_bg.wasm`) are replaced at build time; the
+  // only module files the script names are the three next to it.
+  const script = readFileSync(new URL("nightside-form.js", dist), "utf8");
+  assert.doesNotMatch(script, /\.\.\/wasm\//);
+  assert.doesNotMatch(script, /nightside_wasm_bg\.wasm/);
+  assert.equal(script.match(/\.wasm"/g)?.length, 3);
+  assert.ok(script.includes("the form script loads only the modules it pins"));
+});
+
+test("the packed package carries NOTICE, every hosted file and nothing of the tests", () => {
+  const out = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
+    cwd: pkg,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  const files = JSON.parse(out)[0].files.map((f) => f.path);
+  for (const name of [
+    "NOTICE",
+    "LICENSE-APACHE",
+    "LICENSE-MIT",
+    ...NAMES.map((n) => `dist/${n}`),
+  ]) {
+    assert.ok(files.includes(name), name);
+  }
+  assert.ok(!files.some((f) => f.startsWith("test/") || f.startsWith("src/")));
+  const notice = readFileSync(new URL("../NOTICE", import.meta.url), "utf8");
+  const core = readFileSync(
+    new URL("../../../crates/nightside-core/NOTICE", import.meta.url),
+    "utf8",
+  );
+  const attribution = core.slice(
+    core.indexOf("  The EFF large wordlist"),
+    core.indexOf("  The list is compiled in only"),
+  );
+  assert.ok(notice.includes(attribution.trimEnd()), "the core crate's attribution, as is");
+});

@@ -280,3 +280,5 @@ The no-script paste page and a drop serving the form script are built in 0.2, in
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.
+
+`dist/nightside-form.wasm` contains the EFF large wordlist, licensed under CC BY 4.0: see [NOTICE](NOTICE) for the attribution.

@@ -61,3 +61,28 @@ test("the receipt and reply functions are where the README says", async () => {
   assert.equal("ReceiptPhrase" in seal, false);
   assert.equal("ReceiptPhrase" in carrier, false);
 });
+
+test("the packed package carries NOTICE, with the wordlist's attribution", async () => {
+  // The sender module compiles in the EFF large wordlist (CC BY 4.0): the
+  // notice of nightside-core goes with it. `npm pack --dry-run` lists what
+  // the tarball would hold and writes nothing.
+  const { execFileSync } = await import("node:child_process");
+  const { readFileSync } = await import("node:fs");
+  const dir = new URL("../", import.meta.url);
+  const out = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
+    cwd: dir,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  const files = JSON.parse(out)[0].files.map((f) => f.path);
+  assert.ok(files.includes("NOTICE"), files.join(", "));
+  assert.ok(files.includes("dist/wasm/sender/nightside_wasm_bg.wasm"));
+  const notice = readFileSync(new URL("NOTICE", dir), "utf8");
+  const core = readFileSync(new URL("../../crates/nightside-core/NOTICE", dir), "utf8");
+  const attribution = core.slice(
+    core.indexOf("  The EFF large wordlist"),
+    core.indexOf("  The list is compiled in only"),
+  );
+  assert.ok(attribution.length > 0);
+  assert.ok(notice.includes(attribution.trimEnd()), "the core crate's attribution, as is");
+});

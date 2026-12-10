@@ -36,7 +36,7 @@
 
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 
@@ -68,6 +68,46 @@ const entry = `import { define } from "./index.js";
 define({ wasm: ${pin(sender)}, replyWasm: ${pin(reply)}, discoveryWasm: ${pin(discovery)} });
 `;
 
+// The library falls back to its own module files (`../wasm/<build>/...` next
+// to its dist, and the glue's `nightside_wasm_bg.wasm`) when no source is set.
+// The form always sets one, pinned and checked, so those URLs are dead in this
+// script and would resolve to nothing next to it. The plugin replaces each
+// fallback in the bundled copies (the files of @starside-io/nightside are not
+// changed) with a rejection, so the script names no module it does not pin.
+// Each pattern must be found exactly once, or the build fails.
+const UNPINNED = "the form script loads only the modules it pins";
+const fallbacks = [
+  {
+    file: /internal[\\/](sender|reply|discovery)-wasm\.js$/,
+    from: (b) => `wasmSource(new URL("../wasm/${b}/nightside_wasm_bg.wasm", import.meta.url))`,
+    to: `Promise.reject(new Error("${UNPINNED}"))`,
+  },
+  {
+    file: /wasm[\\/](sender|reply|discovery)[\\/]nightside_wasm\.js$/,
+    from: () => "module_or_path = new URL('nightside_wasm_bg.wasm', import.meta.url);",
+    to: `throw new Error("${UNPINNED}");`,
+  },
+];
+const dropFallbacks = {
+  name: "drop-unpinned-fallbacks",
+  setup(b) {
+    for (const { file, from, to } of fallbacks) {
+      b.onLoad({ filter: file }, (args) => {
+        const contents = readFileSync(args.path, "utf8");
+        const pattern = from(args.path.match(file)[1]);
+        if (contents.split(pattern).length !== 2) {
+          throw new Error(`expected exactly one default module URL in ${args.path}`);
+        }
+        return {
+          contents: contents.replace(pattern, to),
+          loader: "js",
+          resolveDir: dirname(args.path),
+        };
+      });
+    }
+  },
+};
+
 const result = await build({
   stdin: { contents: entry, resolveDir: fileURLToPath(dist), sourcefile: "nightside-form.js" },
   bundle: true,
@@ -79,6 +119,7 @@ const result = await build({
   charset: "ascii",
   sourcemap: false,
   write: false,
+  plugins: [dropFallbacks],
   logLevel: "warning",
   banner: {
     js: `// SPDX-License-Identifier: Apache-2.0 OR MIT\n// @starside-io/nightside-form ${version}: <nightside-form> and <nightside-receipt> in one file. Loads nightside-form.wasm (sha256 ${wasmHash}), and on demand nightside-form-reply.wasm (sha256 ${reply.sha256}) and nightside-form-discovery.wasm (sha256 ${discovery.sha256}).`,

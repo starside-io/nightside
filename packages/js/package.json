@@ -51,7 +51,8 @@
   "files": [
     "dist",
     "LICENSE-APACHE",
-    "LICENSE-MIT"
+    "LICENSE-MIT",
+    "NOTICE"
   ],
   "publishConfig": {
     "access": "public",

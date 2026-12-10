@@ -27,12 +27,15 @@
     },
     "./nightside-form.js": "./dist/nightside-form.js",
     "./nightside-form.wasm": "./dist/nightside-form.wasm",
+    "./nightside-form-reply.wasm": "./dist/nightside-form-reply.wasm",
+    "./nightside-form-discovery.wasm": "./dist/nightside-form-discovery.wasm",
     "./nightside-form.json": "./dist/nightside-form.json"
   },
   "files": [
     "dist",
     "LICENSE-APACHE",
-    "LICENSE-MIT"
+    "LICENSE-MIT",
+    "NOTICE"
   ],
   "publishConfig": {
     "access": "public",
