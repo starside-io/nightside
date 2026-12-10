@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-//! Carriers: http, onion via Arti, dns, relay, folder.
+//! Carriers: the HTTP carrier, onion addresses included (reached through a
+//! Tor the user runs; no Tor library here). A dns carrier is planned; no
+//! relay carrier is planned.
 //!
 //! Only the HTTP carrier exists so far ([`http`], spec/carriers/http.md),
 //! shared by the `http` and `onion` carrier kinds. Like nightside-core,
