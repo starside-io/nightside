@@ -72,7 +72,7 @@ hpke-public = {
 | Signature algorithm | COSE algorithm value, int | A real registry exists (IANA COSE Algorithms). Ed25519 is -19, ML-DSA-87 is -50. |
 | Profile id | uint 1 to 7 | Fixed set from the profile table. One byte, and no spelling variants. |
 | Part kind | uint 1 to 5 | Fixed set. One byte. |
-| Carrier kind | uint 1 to 4 | Fixed set. I2P and the 0.5 carriers get numbers when they ship. |
+| Carrier kind | uint 1 to 4 | Fixed set. I2P gets a number when it ships. The file, QR and folder carriers of 0.5 get none: they are never listed in a descriptor (decision 42). |
 | Gate kind | uint 1 to 2 | Fixed set. |
 | Sealing mode | uint, 1 is edge | Absent means sealed by the sender (browser, CLI, or the owner's own onion service). |
 | Message type | text, `name/vN` | Open namespace with no registry. Owners and profiles add their own. |
@@ -147,6 +147,8 @@ Recipient: 1 `kid`, 2 `keys`. Carrier: 1 `kind`, 2 `addrs`, 3 `max`. Limits: 1 `
 **Archive only on tip.** `archive` (profile rules key 2) may be set only in the `tip` entry of `profiles`, the one profile the profile table in spec/nightside.md marks "Optional" for archive. A descriptor that sets it on any other profile is invalid: a decoder MUST reject it as it rejects any descriptor that fails strict decoding, so a client and a drop refuse it, and a signer MUST refuse to sign it (decision 37).
 
 **Carrier addresses.** For carrier kinds `http` and `onion`, each entry of `addrs` is the base address of the HTTP API, as [spec/carriers/http.md, H2](carriers/http.md#addresses-and-versioning-h2) defines it: an absolute URL with no trailing `/`, no query and no fragment, `https` unless the host is a `.onion` address.
+
+**The `dns` kind.** For carrier kind `dns`, each entry of `addrs` is a zone as [spec/carriers/dns.md, N2](carriers/dns.md#address-in-the-descriptor-n2) defines it: a DNS name in A-label form, all lowercase, with no trailing dot, of at most 100 characters.
 
 **The `relay` kind.** Informative: the `relay` carrier kind (4) is a reserved name. No relay carrier is specified, and 0.6 does not use it: several drops are `http` or `onion` carriers ([spec/archive.md](archive.md#several-drops-one-inbox-06)).
 
@@ -397,7 +399,7 @@ The record's name, its full grammar and the key address are specified for 0.4 in
 
 The owner answers by number.
 
-The owner accepted decisions 1 to 37 as proposed for wire version 1. Decision 38 is a default taken for 0.3, and decisions 39 to 41 defaults taken for 0.4, under the owner's standing instruction, with no change to the wire format; each can be overturned by number.
+The owner accepted decisions 1 to 37 as proposed for wire version 1. Decision 38 is a default taken for 0.3, decisions 39 to 41 defaults taken for 0.4, and decision 42 a default taken for 0.5, under the owner's standing instruction, with no change to the wire format; each can be overturned by number.
 
 | # | Decision | Draft proposes | Alternatives | Why |
 |---|---|---|---|---|
@@ -442,6 +444,7 @@ The owner accepted decisions 1 to 37 as proposed for wire version 1. Decision 38
 | 39 | Receipt phrase | Ten words from the EFF large wordlist, about 129 bits, with the derivations of spec/sealing.md S17 | Six to eight words with a slow password hash; a random file; a 16-byte value shown as base32 | No password hash in the tree, so the phrase itself carries the entropy against an offline search by anyone holding the header; words survive being written on paper |
 | 40 | Receipt id | Exactly 32 bytes when set: SHA-256 of a context string and the receipt token; other lengths still decode and are ignored by drops | 16 bytes; the token itself | Large enough to be a lookup key with no collisions; the drop checks the token against it without the header ever carrying the token |
 | 41 | Reply object | `[envelope, owner-sig]`: the reply's compact envelope and the owner's signature over it (spec/sealing.md S19); no new field in the header or manifest | A signature part inside the sealed reply; no signature | The sender checks the owner before opening anything; the drop checks it too and refuses forgeries |
+| 42 | Carrier kinds for 0.5 | `dns` (3) as already registered, its `addrs` a zone ([spec/carriers/dns.md, N2](carriers/dns.md#address-in-the-descriptor-n2)); the file, QR and folder carriers get no carrier kind and are never listed in `carriers` | Register `file`, `qr` and `folder` as kinds 5, 6 and 7 | A file or a QR code has no address to send to, and a folder's path means something only where it is mounted and would show internal names in a public descriptor; any sealed message reaches the owner by those carriers whatever the descriptor lists; and a new kind is a value every 0.4 decoder rejects, so a descriptor listing one would be refused whole (test vector `invalid/descriptor-unknown-carrier-kind`) |
 
 ## Deferred
 
@@ -458,7 +461,7 @@ Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE
 | Six words for checking the owner key by eye | Not in 0.4 (spec/discovery.md, Design intent) |
 | A slow password hash for a shorter receipt phrase | A primitive outside the tree; an owner decision (spec/sealing.md, S17) |
 | Replies to a reply, and replies larger than the compact cap | After 0.4 |
-| I2P, file, QR and folder carrier kinds | 0.5 |
+| I2P carrier kind. The file, QR and folder carriers need none (decision 42) | When I2P ships |
 | Sending one message to several drops, and merging them on the owner side ([spec/archive.md](archive.md#several-drops-one-inbox-06)) | Planned for 0.6, not specified yet. Erasure coding, witness logs and Nostr wrapping are not planned |
 | SLH-DSA, for a signature made rarely and kept for a long time | No version: nothing signs with it today, release signatures are Sigstore attestations, and witness logs are not planned |
 | Descriptor serial or expiry (decision 19) | Before 1.0 |
