@@ -6,7 +6,7 @@ Schema for wire version 1. Normative together with [spec/sealing.md](sealing.md)
 
 This document gives the five Nightside objects a field-level shape in CDDL (RFC 8610): the descriptor, the header, the manifest, parts and their chunks, and the compact envelope that carries them together. The receipt only gets its reserved field.
 
-Cryptographic behavior (the content key, HPKE parameters, key derivation, nonces, AAD, the final-chunk marker), padding and chunk sealing are defined in [spec/sealing.md](sealing.md). Out of scope, and listed under [Deferred](#deferred): the proof of work algorithm, invite tokens, receipts, and the text form used by DNS. The armor text form is in [spec/armor.md](armor.md).
+Cryptographic behavior (the content key, HPKE parameters, key derivation, nonces, AAD, the final-chunk marker), padding and chunk sealing are defined in [spec/sealing.md](sealing.md). Out of scope, and listed under [Deferred](#deferred): the proof of work algorithm, invite tokens and receipts. The DNS carrier's text form is in [spec/carriers/dns.md](carriers/dns.md). The armor text form is in [spec/armor.md](armor.md).
 
 The goal is the fewest fields that work. A field that is not needed for a step on the roadmap is left out.
 

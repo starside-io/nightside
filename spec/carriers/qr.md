@@ -45,7 +45,7 @@ b32    = %x41-5A / %x32-37         ; A to Z, 2 to 7
 
 A writer turns a payload `P` of `n` bytes into frames as follows, so the frames for a payload are byte for byte the same in every implementation (decision 3):
 
-1. `F` is the most payload bytes per frame. It is 1,000 by default; a writer MAY choose any value from 16 to 2,667.
+1. `F` is the most payload bytes per frame. It is 1,000 by default; a writer MAY choose any value from 16 to 2,667. An `F` of 2,667 fits one version 40 symbol only at error correction level L. A writer that uses another level MUST lower `F` to what one version 40 symbol holds at that level, or lower the level: at level M a version 40 symbol holds 3,391 alphanumeric characters (ISO/IEC 18004, table 7), so `F` is at most 2,101.
 2. `count = ceil(n / F)`. If `count` is over 99, or `n` is over 32,768, the payload is too large for QR (Q6) and the writer refuses.
 3. `L = ceil(n / count)`. Frame `i`, for `i` from 1 to `count`, holds the bytes of `P` from offset `(i - 1) * L` up to, not including, `min(i * L, n)`. Every slice is non-empty.
 4. `tag` is the first 10 bytes of SHA-256 of `P`, as 16 characters of base32.
@@ -110,8 +110,8 @@ What a QR code does not reveal: the content, any part's name or type, or the sen
 
 ## Packages (informative)
 
-- Rust: a `qr` feature of `nightside-carriers`, with no I/O and no dependency: the frame codec of Q2 and Q3 (frames from a payload, a set builder that takes frame texts and returns progress, a damaged frame, or the payload). Rendering a QR symbol is a separate concern: the CLI needs it to print codes to a terminal or an SVG file, either through a small QR encoder module of its own or through one QR encoder dependency, to be justified when it is added. The CLI reads frames as lines of text (from a scanner that types, or pasted from a phone), so it needs no camera code.
-- npm: `@starside-io/nightside-carrier-qr`, ESM only, `"sideEffects": false`, no runtime dependency: the same frame codec, and a QR symbol encoder for alphanumeric mode that returns the module matrix and an SVG string. It does not read images: a page uses the platform's barcode reader where there is one (the `BarcodeDetector` interface in some browsers) or an application supplies the scanned text.
+- Rust: a `qr` feature of `nightside-carriers`, with no I/O and no dependency: the frame codec of Q2 and Q3 (frames from a payload, a set builder that takes frame texts and returns progress, a damaged frame, or the payload). The CLI prints codes to a terminal or an SVG file with the project's own QR encoder, alphanumeric mode only, with no dependency (decision 8). The CLI reads frames as lines of text (from a scanner that types, or pasted from a phone), so it needs no camera code.
+- npm: `@starside-io/nightside-carrier-qr`, ESM only, `"sideEffects": false`, no runtime dependency: the same frame codec, and the project's own QR encoder, alphanumeric mode only, that returns the module matrix and an SVG string (decision 8). It does not read images: a page uses the platform's barcode reader where there is one (the `BarcodeDetector` interface in some browsers) or an application supplies the scanned text.
 
 ## Test vectors
 
@@ -151,6 +151,7 @@ The owner answers by number. Taken as defaults for 0.5 under the owner's standin
 | 5 | Error correction | Level M by default, Q for print; readers take any | Always L for capacity; always H | M is the common default and survives ordinary wear; Q for paper |
 | 6 | Size limit | 32,768 bytes and 99 frames | No limit; one code only | Covers a descriptor with several recipients and short messages; a set past it is not something people will scan, and larger messages have other carriers |
 | 7 | Receipts on QR | Not set unless the person asks | The H35 default (on for `tip` and `contact`) | No drop can be asked, and the reply key alone adds one or two codes |
+| 8 | QR rendering | The project's own QR encoder, alphanumeric mode only, in Rust and in JavaScript, with no dependency | A QR library in each language | Frames use one mode only, so the encoder stays small, and the no-dependency rule holds |
 
 ## Sources
 

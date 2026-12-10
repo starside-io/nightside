@@ -85,7 +85,7 @@ nightside/
 │   ├── suites.md              suite ids and their status
 │   ├── armor.md               text block and .nightside file
 │   ├── discovery.md           key address, DNS, well-known
-│   ├── carriers/              http and onion today; dns, file, folder planned; relay a reserved kind
+│   ├── carriers/              http and onion today; dns, file, qr, folder planned; relay a reserved kind
 │   ├── archive.md             archive on tip, several drops for one message (0.6, planned)
 │   └── LICENSE                spec: CC BY 4.0
 ├── test-vectors/              CBOR vectors every implementation must match byte for byte
@@ -94,7 +94,7 @@ nightside/
 │   ├── nightside-core/        seal, open, chunks, streaming, descriptor, receipts and replies. No I/O
 │   ├── nightside-armor/       armor text block and .nightside file, no I/O
 │   ├── nightside-discovery/   key and name addresses, DNS TXT record, DNS over HTTPS codec, no I/O (from 0.4)
-│   ├── nightside-carriers/    http today, onion addresses included; dns, folder planned
+│   ├── nightside-carriers/    http today, onion addresses included; dns, file, qr, folder planned
 │   ├── nightside-drop/        the drop server, its folder store, the optional no-script paths, uploads, receipts
 │   ├── nightside-cli/         the nightside binary, onion addresses through a Tor the user runs
 │   ├── nightside-wasm/        sender, owner, drop, reply and discovery WebAssembly builds

@@ -86,7 +86,7 @@ The descriptor is a CBOR map with integer keys, public keys and signatures as ra
 
 ### API over HTTP-like carriers
 
-HTTP and onion carriers share this API ([spec/carriers/http.md](carriers/http.md)); I2P is a later carrier kind. DNS and files map the same operations onto their own medium; the `relay` kind is reserved, and no relay carrier is planned.
+HTTP and onion carriers share this API ([spec/carriers/http.md](carriers/http.md)); I2P is a later carrier kind. DNS carries only sending, files and folders carry the sealed envelope with no API ([spec/carriers/](carriers/)); the `relay` kind is reserved, and no relay carrier is planned.
 
 `{addr}` is one carrier address from the descriptor, which by convention ends in `/v1`; the descriptor sits at `/.well-known/nightside` on its origin ([spec/carriers/http.md, H2](carriers/http.md#addresses-and-versioning-h2)). Only the descriptor, `POST {addr}/messages`, `GET {addr}/inbox`, `GET {addr}/messages/{id}` and `POST {addr}/inbox/ack` are built in 0.1, as [spec/carriers/http.md, H1](carriers/http.md#endpoints-h1) specifies them. `POST {addr}/paste` and `POST {addr}/file` are built in 0.2, as optional paths ([H17 to H19](carriers/http.md#no-script-paths-h17)). The upload rows and the head and chunk reads are built in 0.3 and released in 0.4.0 ([H23 to H28](carriers/http.md#multi-part-messages-h23)); the other rows are design intent and may change ([spec/carriers/http.md, Deferred](carriers/http.md#deferred)).
 
@@ -126,7 +126,7 @@ In 0.1 a drop takes `tip`, `contact` and `file` only, and refuses `secret`, `rep
 
 The message shape (header, manifest as part 0, numbered parts 1 to N, 1 MiB chunks) is normative in [spec/schema.md, Part and chunks](schema.md#part-and-chunks). The multi-part upload API, part and chunk fetch and resuming are built in 0.3 and released in 0.4.0 ([spec/carriers/http.md, H23 to H31](carriers/http.md#multi-part-messages-h23)); with the 0.2.0 packages every message travels whole as one compact envelope. Splitting one message across several carriers is not specified.
 
-Every message has the same shape, whether it is one line or a tip with forty documents. Small messages travel whole. Large ones move in chunks, resume after a dropped connection, and can be split across several carriers.
+Every message has the same shape, whether it is one line or a tip with forty documents. Small messages travel whole. Large ones move in chunks and resume after a dropped connection.
 
 > Diagram: Anatomy of a message: a header with the content key wrapped per recipient, a sealed manifest, and parts split into chunks, each sealed with a key derived from the content key.
 
@@ -163,7 +163,7 @@ Chunks are idempotent by message, part and index. A source on a bad connection p
 
 #### Split across carriers
 
-The manifest can go by DNS or another carrier while big chunks go by HTTP or onion. Each chunk is self-contained ciphertext.
+Not specified: every carrier moves a whole message. Each chunk is self-contained ciphertext, so a later version could send the manifest by one carrier and big chunks by another.
 
 #### Fixed sizes
 

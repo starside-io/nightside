@@ -136,6 +136,7 @@ The owner answers by number. Taken as defaults for 0.5 under the owner's standin
 | 4 | Acknowledgement | The owner removes the file once stored locally; no ack file, no move to a "read" folder | An ack file next to the message; moving read files to a subfolder | A removed file is the plainest signal a file system has and leaves nothing behind in the folder; an ack file is one more file that says when the owner read it |
 | 5 | Descriptor in the folder | Optional `nightside-descriptor.cbor`, verified and pinned like any descriptor | No descriptor in the folder; a descriptor required | Lets people who share a folder find the keys where they write, without trusting the folder for them |
 | 6 | Folder in the descriptor | Not listed; no carrier kind | A `folder` carrier kind with a path or URL address | A path in a public descriptor shows internal names to everyone; a new kind would make every 0.4 decoder reject the whole descriptor (spec/schema.md, decision 42) |
+| 7 | Replies on a folder | None in 0.5 | The owner writes a sealed reply file into the folder under the receipt id | A folder has no receipt to file a reply under |
 
 ## Sources
 
