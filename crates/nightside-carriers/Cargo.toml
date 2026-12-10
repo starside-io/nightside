@@ -1,6 +1,6 @@
 [package]
 name = "nightside-carriers"
-description = "Nightside carriers: the HTTP carrier rules, drop request handler and client, with no I/O."
+description = "Nightside carriers with no I/O: HTTP and onion (drop handler and client), file, QR, DNS and folder."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

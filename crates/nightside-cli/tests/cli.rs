@@ -761,6 +761,60 @@ fn descriptor_refuses_dns_without_http_or_onion() {
     }
 }
 
+/// spec/carriers/dns.md N2: every address of a dns carrier, the first and
+/// those of --carrier-addr, must be a zone; a bad one is a usage error and
+/// nothing is written.
+#[test]
+fn descriptor_refuses_a_bad_dns_zone() {
+    let mut env = Env::new("dns-zone");
+    env.init("keys");
+    let key = env.dir.s("keys/key.cbor");
+    let long = format!("{}.example.com", "a".repeat(95));
+    let bad: Vec<Vec<String>> = vec![
+        vec!["dns=In.Drop.Example.com".into()],
+        vec!["dns=in.drop.example.com.".into()],
+        vec!["dns=in..example.com".into()],
+        vec!["dns=-in.example.com".into()],
+        vec!["dns=in_drop.example.com".into()],
+        vec![format!("dns={long}")],
+        vec![
+            "dns=in.drop.example.com".into(),
+            "--carrier-addr".into(),
+            "Bad.Zone".into(),
+        ],
+    ];
+    for carrier in &bad {
+        let out = env.dir.s("d.cbor");
+        let mut args: Vec<String> = ["descriptor", "--key", &key, "--out", &out]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        args.push("--carrier".into());
+        args.extend(carrier.iter().cloned());
+        args.extend(
+            [
+                "--carrier",
+                "http=https://drop.example.com/v1",
+                "--limit-compact",
+                "262144",
+                "--limit-message",
+                "262144",
+                "--accept",
+                "tip/v1",
+                "--profile",
+                "tip",
+            ]
+            .iter()
+            .map(|s| (*s).to_owned()),
+        );
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let res = env.run(&args);
+        assert_eq!(res.code, 2, "{carrier:?}: {}", res.stderr);
+        assert!(res.stderr.contains("is not a dns zone"), "{}", res.stderr);
+        assert!(!env.dir.path("d.cbor").exists());
+    }
+}
+
 #[test]
 fn usage_errors_exit_2() {
     let mut env = Env::new("usage");

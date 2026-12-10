@@ -19,10 +19,6 @@ importers:
         version: 7.0.2
 
   packages/carrier-dns:
-    dependencies:
-      '@starside-io/nightside':
-        specifier: workspace:*
-        version: link:../js
     devDependencies:
       '@starside-io/nightside-drop':
         specifier: workspace:*

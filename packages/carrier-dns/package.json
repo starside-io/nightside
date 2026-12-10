@@ -40,9 +40,6 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/*.test.js"
   },
-  "dependencies": {
-    "@starside-io/nightside": "workspace:*"
-  },
   "devDependencies": {
     "@starside-io/nightside-drop": "workspace:*"
   }

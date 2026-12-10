@@ -272,6 +272,22 @@ impl Options {
         if carriers.is_empty() {
             return Err(usage(CMD, "missing required option --carrier"));
         }
+        // spec/carriers/dns.md N2 and decision 3: each address of a dns
+        // carrier is a zone, checked before anything is signed.
+        for zone in carriers
+            .iter()
+            .filter(|c| c.kind == CarrierKind::Dns)
+            .flat_map(|c| c.addrs.iter())
+        {
+            if nightside_carriers::dns::check_zone(zone).is_err() {
+                return Err(usage(
+                    CMD,
+                    format!(
+                        "'{zone}' is not a dns zone: lowercase letters, digits and inner hyphens in dot-separated labels, at most 100 characters, no trailing dot (spec/carriers/dns.md N2); nothing signed"
+                    ),
+                ));
+            }
+        }
         // spec/carriers/dns.md N2, decision 4: the owner reads messages
         // sent by DNS over an http or onion address of the same drop.
         let kinds = |k: &[CarrierKind]| carriers.iter().any(|c| k.contains(&c.kind));

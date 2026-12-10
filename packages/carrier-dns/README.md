@@ -4,7 +4,7 @@ The DNS carrier for Nightside ([spec/carriers/dns.md](https://github.com/starsid
 
 Built for 0.5, not yet released: the package is private in this repository and not on npm yet.
 
-ESM only, no side effects. It imports no other package at run time: the DNS message codec is its own.
+ESM only, no side effects, no runtime dependency: the DNS message codec is its own.
 
 Every resolver on the way sees the whole sealed message, its size, the zone and the time, and may keep them. Use it only when a person asks for it, never as a fallback, and never through Tor (send by onion or http there).
 

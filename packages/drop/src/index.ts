@@ -198,7 +198,8 @@ export interface Drop {
    * and the descriptor's `limits.compact` as the compact cap of step 3,
    * then room and commit through the store, exactly as
    * `POST {addr}/messages` commits. The rate (step 1) is the caller's.
-   * Never rejects: a failure is a 500.
+   * Rejects with a `RangeError` when `cap` is not a non-negative safe
+   * integer; otherwise never rejects: a failure is a 500.
    */
   commit(envelope: Uint8Array, options: { cap: number }): Promise<CommitResult>;
   /**
