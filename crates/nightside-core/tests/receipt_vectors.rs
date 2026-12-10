@@ -103,7 +103,9 @@ fn derivations_match_their_json() {
     }
 }
 
-/// The S17 example reproduces exactly what spec/sealing.md prints.
+/// The earlier S17 example (`s17-example`, a derivation-only vector that
+/// does not parse) reproduces the values the spec printed for it. The
+/// example spec/sealing.md prints now is `s17-listed`.
 #[test]
 fn s17_example_is_the_spec() {
     let json = fs::read_to_string(v1().join("receipt/s17-example.json")).unwrap();

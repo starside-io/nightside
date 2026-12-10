@@ -409,7 +409,10 @@ mod tests {
             .unwrap()
     }
 
-    /// The worked example of spec/sealing.md S17, exactly.
+    /// The earlier S17 example (`s17-example`, derivation only: two of its
+    /// words are not on the list), with the values the spec printed for
+    /// it. spec/sealing.md now prints `s17-listed`, checked by the vector
+    /// tests.
     #[test]
     fn s17_worked_example() {
         let s = secret(S17);
@@ -437,6 +440,27 @@ mod tests {
         assert_eq!(token.receipt_id().unwrap(), id);
         let parsed = ReceiptToken::from_base32(&token.to_base32()).unwrap();
         assert_eq!(parsed.as_bytes(), token.as_bytes());
+    }
+
+    /// The worked example spec/sealing.md S17 prints now (`s17-listed`):
+    /// the phrase and its values, copied from the spec text.
+    #[test]
+    fn s17_listed_example_as_spec_prints() {
+        const PHRASE: &str = "absurd baffle cable dagger eagle fabric gallery habitat ice jacket";
+        const PRK_R: &str = "5ed8b0f2030bb7a4de7c43b25664aca85487d89d191fff96d7c22e9bfa8c3ad4";
+        const TOKEN: &str = "f1f794655d2d0ff6d7e6f5aba9670885d1c490b4f3588db1d3621bfabb152a1a";
+        const TOKEN_TEXT: &str = "6h3zizk5fuh7nv7g6wv2szyiqxi4jefu6nmi3motmin7voyvfina";
+        const ID: &str = "c3d8aa44c3d69718666c672f15bdfcd72ebb69474a57105b12e3c05a3f9863aa";
+        assert_eq!(PHRASE.len(), 66);
+        #[cfg(feature = "receipt")]
+        assert_eq!(ReceiptPhrase::parse(PHRASE).unwrap().as_str(), PHRASE);
+        let s = secret(PHRASE);
+        assert_eq!(s.0.to_vec(), hex(PRK_R));
+        let token = s.token().unwrap();
+        assert_eq!(token.as_bytes().to_vec(), hex(TOKEN));
+        assert_eq!(token.to_base32(), TOKEN_TEXT);
+        assert_eq!(s.receipt_id().unwrap().as_bytes().to_vec(), hex(ID));
+        assert_eq!(token.receipt_id().unwrap(), s.receipt_id().unwrap());
     }
 
     #[test]

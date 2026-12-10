@@ -1,6 +1,6 @@
 {
   "name": "s17-listed",
-  "description": "The S17 example with gadget and jaguar replaced by gallery and jacket, so every word is on the list.",
+  "description": "The worked example spec/sealing.md S17 prints, which it reproduces exactly: the earlier s17-example with gadget and jaguar replaced by gallery and jacket, so every word is on the list.",
   "phrase": "absurd baffle cable dagger eagle fabric gallery habitat ice jacket",
   "phrase_hex": "61627375726420626166666c65206361626c6520646167676572206561676c65206661627269632067616c6c657279206861626974617420696365206a61636b6574",
   "on_list": true,

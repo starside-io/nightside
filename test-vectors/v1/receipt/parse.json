@@ -8,7 +8,7 @@
     {"name": "nine-words", "input": "abacus zoom abdomen zone wrath abacus zoom abdomen zone", "expect": "InvalidPhrase", "reason": "Nine words."},
     {"name": "non-ascii-letter", "input": "abacus zoom abdomen zone wrath abacus zoom abdomen zone zo\u00f6m", "expect": "InvalidPhrase", "reason": "A character outside ASCII (U+00F6) in a word."},
     {"name": "non-ascii-space", "input": "abacus zoom abdomen zone wrath abacus zoom abdomen zone\u00a0zoom", "expect": "InvalidPhrase", "reason": "A no-break space (U+00A0) between words: not ASCII whitespace, and not ASCII."},
-    {"name": "s17-example", "input": "absurd baffle cable dagger eagle fabric gadget habitat ice jaguar", "expect": "InvalidPhrase", "reason": "The spec's illustrative S17 words: gadget and jaguar are not on the list."},
+    {"name": "s17-example", "input": "absurd baffle cable dagger eagle fabric gadget habitat ice jaguar", "expect": "InvalidPhrase", "reason": "The earlier S17 example (s17-example): gadget and jaguar are not on the list."},
     {"name": "unlisted-word", "input": "abacus zoom abdomen zone wrath abacus zoom abdomen zone gadget", "expect": "InvalidPhrase", "reason": "A word that is not on the EFF large wordlist."},
     {"name": "word-split-by-hyphen", "input": "abacus zoom abdomen zone wrath abacus zoom abdomen zone t- shirt", "expect": "InvalidPhrase", "reason": "A hyphenated word split by a space: eleven tokens, and t- is not on the list."}
   ]

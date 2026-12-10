@@ -88,12 +88,14 @@ fn suite_name(suite: SuiteId) -> &'static str {
 
 // ---- inputs ----
 
-/// The worked example of spec/sealing.md S17. Two of its words (`gadget`,
-/// `jaguar`) are not on the EFF list, so it derives from canonical bytes
-/// but does not parse.
+/// The earlier S17 example, kept as a derivation-only vector
+/// (`s17-example`). Two of its words (`gadget`, `jaguar`) are not on the
+/// EFF list, so it derives from canonical bytes but does not parse.
+/// spec/sealing.md S17 now prints [`S17_LISTED`] instead.
 pub const S17_PHRASE: &str = "absurd baffle cable dagger eagle fabric gadget habitat ice jaguar";
 
-/// The S17 example with its two unlisted words replaced by listed ones.
+/// The worked example spec/sealing.md S17 prints (`s17-listed`): the
+/// earlier example with its two unlisted words replaced by listed ones.
 pub const S17_LISTED: &str = "absurd baffle cable dagger eagle fabric gallery habitat ice jacket";
 
 /// A listed phrase with all four hyphenated words and both ends of the
@@ -101,7 +103,8 @@ pub const S17_LISTED: &str = "absurd baffle cable dagger eagle fabric gallery ha
 pub const HYPHENS: &str =
     "abacus drop-down felt-tip t-shirt yo-yo zoom abdomen zone unwrapped wrath";
 
-/// What spec/sealing.md S17 prints for its example.
+/// The derivations of the earlier example, [`S17_PHRASE`], as the spec
+/// printed them before it moved to [`S17_LISTED`].
 pub const S17_PRK: &str = "b2c9c5d5f48c675f80bbf5ed8ccccedd6b13be34820dcf584c5d3e4df79ed365";
 pub const S17_TOKEN: &str = "52cf1db292ed72610ace15d4d40dc4c535cad1110e4d75f1641afd88502ba97a";
 pub const S17_TOKEN_TEXT: &str = "klhr3mus5vzgccwocxknidoeyu24vuirbzgxl4ledl6yqublvf5a";
@@ -146,14 +149,14 @@ pub fn derive_defs() -> Vec<DeriveDef> {
             phrase: Some(S17_PHRASE),
             draw_suite: None,
             on_list: false,
-            description: "The worked example of spec/sealing.md S17, which it reproduces exactly. Its words are illustrative: gadget and jaguar are not on the EFF list, so a client refuses to parse it; the derivations are defined on the bytes and need no list.",
+            description: "The example spec/sealing.md S17 printed before s17-listed, kept as a derivation-only vector: gadget and jaguar are not on the EFF list, so a client refuses to parse it; the derivations are defined on the bytes and need no list.",
         },
         DeriveDef {
             name: "s17-listed",
             phrase: Some(S17_LISTED),
             draw_suite: None,
             on_list: true,
-            description: "The S17 example with gadget and jaguar replaced by gallery and jacket, so every word is on the list.",
+            description: "The worked example spec/sealing.md S17 prints, which it reproduces exactly: the earlier s17-example with gadget and jaguar replaced by gallery and jacket, so every word is on the list.",
         },
     ]
 }
@@ -273,7 +276,7 @@ pub fn parse_defs() -> Vec<ParseDef> {
             name: "s17-example",
             input: S17_PHRASE.into(),
             canonical: None,
-            reason: "The spec's illustrative S17 words: gadget and jaguar are not on the list.",
+            reason: "The earlier S17 example (s17-example): gadget and jaguar are not on the list.",
         },
         ParseDef {
             name: "unlisted-word",

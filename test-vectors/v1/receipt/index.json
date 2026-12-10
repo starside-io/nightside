@@ -3,8 +3,8 @@
     {"name": "drawn-mlkem1024-p384", "file": "receipt/drawn-mlkem1024-p384.json", "on_list": true, "description": "A phrase drawn by nightside-core for mlkem1024-p384 from draw_entropy (informative: the drawing generator is this implementation's), and its derivations."},
     {"name": "drawn-xwing", "file": "receipt/drawn-xwing.json", "on_list": true, "description": "A phrase drawn by nightside-core for xwing from draw_entropy (informative: the drawing generator is this implementation's), and its derivations."},
     {"name": "hyphens", "file": "receipt/hyphens.json", "on_list": true, "description": "Listed words, among them all four hyphenated words of the list and its first and last words."},
-    {"name": "s17-example", "file": "receipt/s17-example.json", "on_list": false, "description": "The worked example of spec/sealing.md S17, which it reproduces exactly. Its words are illustrative: gadget and jaguar are not on the EFF list, so a client refuses to parse it; the derivations are defined on the bytes and need no list."},
-    {"name": "s17-listed", "file": "receipt/s17-listed.json", "on_list": true, "description": "The S17 example with gadget and jaguar replaced by gallery and jacket, so every word is on the list."}
+    {"name": "s17-example", "file": "receipt/s17-example.json", "on_list": false, "description": "The example spec/sealing.md S17 printed before s17-listed, kept as a derivation-only vector: gadget and jaguar are not on the EFF list, so a client refuses to parse it; the derivations are defined on the bytes and need no list."},
+    {"name": "s17-listed", "file": "receipt/s17-listed.json", "on_list": true, "description": "The worked example spec/sealing.md S17 prints, which it reproduces exactly: the earlier s17-example with gadget and jaguar replaced by gallery and jacket, so every word is on the list."}
   ],
   "parse": {"file": "receipt/parse.json", "description": "Phrases as a person types them: the canonical phrase a client rebuilds, or InvalidPhrase."}
 }

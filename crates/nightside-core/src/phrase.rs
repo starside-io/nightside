@@ -403,7 +403,8 @@ mod tests {
                 "{bad:?}"
             );
         }
-        // The spec's illustrative S17 words are not all on the list.
+        // The earlier S17 example's words are not all on the list; the
+        // spec now prints the listed `s17-listed` phrase instead.
         assert_eq!(ReceiptPhrase::parse(S17).err(), Some(Error::InvalidPhrase));
         assert_eq!(word_index("gadget"), None);
         assert_eq!(word_index("jaguar"), None);

@@ -1,6 +1,6 @@
 {
   "name": "s17-example",
-  "description": "The worked example of spec/sealing.md S17, which it reproduces exactly. Its words are illustrative: gadget and jaguar are not on the EFF list, so a client refuses to parse it; the derivations are defined on the bytes and need no list.",
+  "description": "The example spec/sealing.md S17 printed before s17-listed, kept as a derivation-only vector: gadget and jaguar are not on the EFF list, so a client refuses to parse it; the derivations are defined on the bytes and need no list.",
   "phrase": "absurd baffle cable dagger eagle fabric gadget habitat ice jaguar",
   "phrase_hex": "61627375726420626166666c65206361626c6520646167676572206561676c652066616272696320676164676574206861626974617420696365206a6167756172",
   "on_list": false,
