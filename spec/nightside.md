@@ -2,7 +2,7 @@
 
 Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design/nightside-protocol.html`).
 
-This is the overview. The normative wire version 1 rules are in [spec/schema.md](schema.md), [spec/sealing.md](sealing.md), [spec/carriers/http.md](carriers/http.md) and [spec/suites.md](suites.md); where this page and those differ, they win. Receipts, replies, the multi-part upload API, the armor text block, the DNS carrier and the no-JavaScript paths are not built in 0.1: what this page says about them is design intent and may change. The armor text block ([spec/armor.md](armor.md)), the no-JavaScript paths ([spec/carriers/http.md, H17 to H22](carriers/http.md#no-script-paths-h17)) and the client rules for onion addresses ([spec/carriers/onion.md](carriers/onion.md)) are built in 0.2. Receipts and replies ([spec/carriers/http.md, H32 to H35](carriers/http.md#receipts-get-addrreceiptstoken-h32)) and key addresses and the DNS record ([spec/discovery.md](discovery.md)) are built for 0.4, not yet released. The multi-part upload API and reading a message by part and chunk are built for 0.3, not yet released ([spec/carriers/http.md, H23 to H31](carriers/http.md#multi-part-messages-h23)).
+This is the overview. The normative wire version 1 rules are in [spec/schema.md](schema.md), [spec/sealing.md](sealing.md), [spec/carriers/http.md](carriers/http.md) and [spec/suites.md](suites.md); where this page and those differ, they win. Receipts, replies, the multi-part upload API, the armor text block, the DNS carrier and the no-JavaScript paths are not built in 0.1: what this page says about them is design intent and may change. The armor text block ([spec/armor.md](armor.md)), the no-JavaScript paths ([spec/carriers/http.md, H17 to H22](carriers/http.md#no-script-paths-h17)) and the client rules for onion addresses ([spec/carriers/onion.md](carriers/onion.md)) are built in 0.2. Receipts and replies ([spec/carriers/http.md, H32 to H35](carriers/http.md#receipts-get-addrreceiptstoken-h32)) and key addresses and the DNS record ([spec/discovery.md](discovery.md)) are built in 0.4. The multi-part upload API and reading a message by part and chunk are built in 0.3 and released in 0.4.0 ([spec/carriers/http.md, H23 to H31](carriers/http.md#multi-part-messages-h23)).
 
 ## Principles, in order of priority
 
@@ -63,7 +63,7 @@ Holds device keys and the owner signing keys (Ed25519 and ML-DSA-87, both requir
 | **Header** | Carrier and owner | Version, suite id, optional receipt id, profile, content key wrapped per recipient, padded part sizes, optional proof of work or invite token, optional sealing marker. The envelope id is never carried: it is SHA-256 of the header ([spec/schema.md, Header](schema.md#header), decision 20). |
 | **Manifest** | Owner only | Type, optional sender details, body, reply key, and the list of parts with name, media type, size and hash. |
 | **Part** | Owner only | One piece of the message: text, JSON, file, secret or a reference. Split into fixed-size chunks. |
-| **Receipt** | Sender only | Ten words that let the sender check delivery and read a reply. The header carries only a receipt id derived from them ([spec/sealing.md, S17](sealing.md#receipt-phrase-receipt-token-and-receipt-id-s17); [spec/schema.md, Receipt](schema.md#receipt)). Built for 0.4, not yet released. |
+| **Receipt** | Sender only | Ten words that let the sender check delivery and read a reply. The header carries only a receipt id derived from them ([spec/sealing.md, S17](sealing.md#receipt-phrase-receipt-token-and-receipt-id-s17); [spec/schema.md, Receipt](schema.md#receipt)). Built in 0.4. |
 
 ### Encoding: CBOR
 
@@ -88,7 +88,7 @@ The descriptor is a CBOR map with integer keys, public keys and signatures as ra
 
 HTTP and onion carriers share this API ([spec/carriers/http.md](carriers/http.md)); I2P is a later carrier kind. DNS and files map the same operations onto their own medium; the `relay` kind is reserved, and no relay carrier is planned.
 
-`{addr}` is one carrier address from the descriptor, which by convention ends in `/v1`; the descriptor sits at `/.well-known/nightside` on its origin ([spec/carriers/http.md, H2](carriers/http.md#addresses-and-versioning-h2)). Only the descriptor, `POST {addr}/messages`, `GET {addr}/inbox`, `GET {addr}/messages/{id}` and `POST {addr}/inbox/ack` are built in 0.1, as [spec/carriers/http.md, H1](carriers/http.md#endpoints-h1) specifies them. `POST {addr}/paste` and `POST {addr}/file` are built in 0.2, as optional paths ([H17 to H19](carriers/http.md#no-script-paths-h17)). The upload rows and the head and chunk reads are built for 0.3, not yet released ([H23 to H28](carriers/http.md#multi-part-messages-h23)); the other rows are design intent and may change ([spec/carriers/http.md, Deferred](carriers/http.md#deferred)).
+`{addr}` is one carrier address from the descriptor, which by convention ends in `/v1`; the descriptor sits at `/.well-known/nightside` on its origin ([spec/carriers/http.md, H2](carriers/http.md#addresses-and-versioning-h2)). Only the descriptor, `POST {addr}/messages`, `GET {addr}/inbox`, `GET {addr}/messages/{id}` and `POST {addr}/inbox/ack` are built in 0.1, as [spec/carriers/http.md, H1](carriers/http.md#endpoints-h1) specifies them. `POST {addr}/paste` and `POST {addr}/file` are built in 0.2, as optional paths ([H17 to H19](carriers/http.md#no-script-paths-h17)). The upload rows and the head and chunk reads are built in 0.3 and released in 0.4.0 ([H23 to H28](carriers/http.md#multi-part-messages-h23)); the other rows are design intent and may change ([spec/carriers/http.md, Deferred](carriers/http.md#deferred)).
 
 | Call | Who | Does |
 |---|---|---|
@@ -124,7 +124,7 @@ In 0.1 a drop takes `tip`, `contact` and `file` only, and refuses `secret`, `rep
 
 ## Multi-part messages
 
-The message shape (header, manifest as part 0, numbered parts 1 to N, 1 MiB chunks) is normative in [spec/schema.md, Part and chunks](schema.md#part-and-chunks). The multi-part upload API, part and chunk fetch and resuming are built for 0.3, not yet released ([spec/carriers/http.md, H23 to H31](carriers/http.md#multi-part-messages-h23)); with the released 0.2.0 packages every message travels whole as one compact envelope. Splitting one message across several carriers is not specified.
+The message shape (header, manifest as part 0, numbered parts 1 to N, 1 MiB chunks) is normative in [spec/schema.md, Part and chunks](schema.md#part-and-chunks). The multi-part upload API, part and chunk fetch and resuming are built in 0.3 and released in 0.4.0 ([spec/carriers/http.md, H23 to H31](carriers/http.md#multi-part-messages-h23)); with the 0.2.0 packages every message travels whole as one compact envelope. Splitting one message across several carriers is not specified.
 
 Every message has the same shape, whether it is one line or a tip with forty documents. Small messages travel whole. Large ones move in chunks, resume after a dropped connection, and can be split across several carriers.
 

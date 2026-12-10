@@ -2,7 +2,7 @@
 
 `<nightside-form>`, a web component that seals a message in the sender's browser and posts it to a Nightside drop ([spec/carriers/http.md, H16](https://github.com/starside-io/nightside/blob/main/spec/carriers/http.md#browser-form-in-01-h16)). The drop only ever holds ciphertext. From 0.4 it shows the sender a receipt of ten words once, and a second element, `<nightside-receipt>`, takes those words to check whether the owner has the message and to read the owner's reply ([H35](https://github.com/starside-io/nightside/blob/main/spec/carriers/http.md#receipts-and-replies-in-clients-h35)). All checks and all cryptography run in the WebAssembly builds of `@starside-io/nightside`.
 
-The released packages are 0.2.0. This README describes the package as built on `main`: file uploads above the compact cap (0.3), and receipts, `<nightside-receipt>` and key and name addresses (0.4) are built and not yet released, and so are any sections marked "from 0.3" or "from 0.4".
+The released packages are 0.4.0, which carry the 0.3 work and the 0.4 work together (there was no 0.3.0 release). File uploads above the compact cap (0.3), and receipts, `<nightside-receipt>` and key and name addresses (0.4) ship from 0.4.0 on, and so does anything in sections marked "from 0.3" or "from 0.4".
 
 ## Install
 

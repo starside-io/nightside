@@ -327,7 +327,7 @@ The header inside the envelope is encoded exactly as it is hashed, so the envelo
 
 ## Receipt
 
-Built for 0.4, not yet released. The header's `receipt` (key 3) and the manifest's `reply` (key 4) are the fields wire version 1 already reserved for receipts and replies; 0.4 uses them as they are, and adds no field.
+Built in 0.4. The header's `receipt` (key 3) and the manifest's `reply` (key 4) are the fields wire version 1 already reserved for receipts and replies; 0.4 uses them as they are, and adds no field.
 
 - `receipt`, when a sender sets it, is the 32-byte receipt id derived from a ten-word receipt phrase ([spec/sealing.md, S17](sealing.md#receipt-phrase-receipt-token-and-receipt-id-s17), decisions 39 and 40). The decoder still takes any byte string, so every message valid in 0.3 stays valid; a drop files a receipt only for a 32-byte id and otherwise ignores the field, as it always has ([spec/carriers/http.md, H32](carriers/http.md#receipts-get-addrreceiptstoken-h32)).
 - `reply` is the one-time reply public key derived from the same phrase (S18), set only when `receipt` is set.

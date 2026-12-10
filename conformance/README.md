@@ -2,7 +2,7 @@
 
 The suite RELEASING.md step 4 runs: every binding against the vectors in `test-vectors/v1`, and every binding against every other binding. It is a small Node program with no dependencies (built-in modules only) that treats each binding as a black box behind one adapter.
 
-The checks for uploads, receipts, replies and discovery (0.3 and 0.4) run against what is built on `main` and not yet in the released 0.2.0 packages.
+The checks for uploads, receipts, replies and discovery (0.3 and 0.4) cover what ships from version 0.4.0 on, which carries the 0.3 work and the 0.4 work together (there was no 0.3.0 release).
 
 ## Running it
 

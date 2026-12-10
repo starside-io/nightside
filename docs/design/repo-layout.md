@@ -39,11 +39,11 @@ Every package is split by job, and every job is opt-in. A contact form that only
 
 | Where | How it stays small |
 |---|---|
-| **JavaScript entry points** | `@starside-io/nightside/seal`, `/open`, `/carrier`, `/armor` (from 0.2), `/upload` (from 0.3) and `/discovery` (from 0.4) as separate exports. `/upload` and `/discovery` are built and not yet released: the published 0.2.0 package has the first four. ESM only, `"sideEffects": false`, so bundlers drop what isn't imported. The bare `@starside-io/nightside` import is a convenience that re-exports them. |
-| **WebAssembly** | A sender build with sealing only, an owner build that also opens, and the drop's build; from 0.4 (built, not yet released) also a reply build and a discovery build. Each is loaded lazily on the first call, compiled with size settings (`opt-level = "z"`, LTO, one codegen unit, `panic = "abort"`, stripped) and shrunk again with `wasm-opt -Oz`. |
+| **JavaScript entry points** | `@starside-io/nightside/seal`, `/open`, `/carrier`, `/armor` (from 0.2), `/upload` (from 0.3) and `/discovery` (from 0.4) as separate exports. `/upload` and `/discovery` ship from 0.4.0 on, which carries the 0.3 work and the 0.4 work together (there was no 0.3.0 release); the 0.2.0 package has the first four. ESM only, `"sideEffects": false`, so bundlers drop what isn't imported. The bare `@starside-io/nightside` import is a convenience that re-exports them. |
+| **WebAssembly** | A sender build with sealing only, an owner build that also opens, and the drop's build; from 0.4 also a reply build and a discovery build. Each is loaded lazily on the first call, compiled with size settings (`opt-level = "z"`, LTO, one codegen unit, `panic = "abort"`, stripped) and shrunk again with `wasm-opt -Oz`. |
 | **JS dependencies** | None at runtime. The glue code is generated, the rest is ours, minified in the published build with source maps alongside. |
 | **Carriers** | Their own packages: `@starside-io/nightside-carrier-http`, and `-dns` when the DNS carrier is built (0.5). HTTP is the default inside `send`; the others are installed only by apps that need them. |
-| **Rust features** | `nightside-core` builds with `default-features = false` to the bare envelope. Features add `seal`, `open`, `archive-suites` and `std`, and from 0.4 (built, not yet released) `receipt`, which embeds the EFF large wordlist. The HTTP server and DNS live in other crates, so a library user never compiles them by accident. No package embeds Tor; an embedded Tor (Arti), if ever built, is its own transport package. |
+| **Rust features** | `nightside-core` builds with `default-features = false` to the bare envelope. Features add `seal`, `open`, `archive-suites` and `std`, and from 0.4 `receipt`, which embeds the EFF large wordlist. The HTTP server and DNS live in other crates, so a library user never compiles them by accident. No package embeds Tor; an embedded Tor (Arti), if ever built, is its own transport package. |
 | **Suites** | Both launch suites are built in. Reserved suites like FrodoKEM become features and separate lazy WASM modules, fetched only when a descriptor asks for them. |
 | **Size budgets** | Each entry point and WASM build has a gzip budget checked on every pull request. Going over fails CI and needs a written reason. Gzip sizes measured at 0.1.0 with Rust 1.94: sender WebAssembly module 198 KB (197,978 bytes), owner module 267 KB (267,484 bytes), drop module 110 KB (109,929 bytes), and the one-file form script 8 KB (8,481 bytes), which loads the sender module. Most of each module is post-quantum signature verification and key encapsulation. The budgets live in `size/budgets.json`. |
 | **Dependency review** | `cargo deny` and a lockfile diff on every change. A new dependency in the core needs two approvals. |
@@ -66,8 +66,8 @@ In 0.1 the form's `to` is a drop URL, and from 0.2 the no-script paste page is s
 | Item | Decision |
 |---|---|
 | Home | `github.com/starside-io/nightside`, Homebrew tap in `starside-io/homebrew-tap` (both free, checked 2 December 2026) |
-| Rust crates | `nightside-protocol` plus `nightside-core`, `-cli`, `-wasm` and the rest (free). Published at 0.2.0: `nightside-core`, `nightside-armor`, `nightside-protocol`, `nightside-carriers`, `nightside-drop` and `nightside-cli`. `nightside-discovery` is built and not yet published. Rust 1.94 or newer. The plain `nightside` name is held by an abandoned 2022 placeholder whose owner offers to hand it over; if it transfers, it becomes an alias. |
-| npm | `@starside-io` scope (the owner's existing scope), package names prefixed `nightside-` (`@starside-io/nightside`, `@starside-io/nightside-cli`, ...). Published at 0.2.0: the CLI and the four libraries `@starside-io/nightside`, `-carrier-http`, `-drop` and `-form` |
+| Rust crates | `nightside-protocol` plus `nightside-core`, `-cli`, `-wasm` and the rest (free). Published at 0.4.0: `nightside-core`, `nightside-discovery`, `nightside-armor`, `nightside-protocol`, `nightside-carriers`, `nightside-drop` and `nightside-cli`. `nightside-discovery` is published for the first time at 0.4.0. Rust 1.94 or newer. The plain `nightside` name is held by an abandoned 2022 placeholder whose owner offers to hand it over; if it transfers, it becomes an alias. |
+| npm | `@starside-io` scope (the owner's existing scope), package names prefixed `nightside-` (`@starside-io/nightside`, `@starside-io/nightside-cli`, ...). Published at 0.4.0: the CLI and the four libraries `@starside-io/nightside`, `-carrier-http`, `-drop` and `-form` |
 | PyPI | `nightside` (free) |
 | License | Code under Apache-2.0 OR MIT, the Rust convention, so GPLv2 projects can use it too. Spec under CC BY 4.0. |
 | Encoding | Deterministic CBOR on the wire, readable text through `nightside inspect` |
@@ -93,7 +93,7 @@ nightside/
 │   ├── nightside-protocol/    the public Rust crate, features pick the parts
 │   ├── nightside-core/        seal, open, chunks, streaming, descriptor, receipts and replies. No I/O
 │   ├── nightside-armor/       armor text block and .nightside file, no I/O
-│   ├── nightside-discovery/   key and name addresses, DNS TXT record, DNS over HTTPS codec, no I/O (0.4, not yet published)
+│   ├── nightside-discovery/   key and name addresses, DNS TXT record, DNS over HTTPS codec, no I/O (from 0.4)
 │   ├── nightside-carriers/    http today, onion addresses included; dns, folder planned
 │   ├── nightside-drop/        the drop server, its folder store, the optional no-script paths, uploads, receipts
 │   ├── nightside-cli/         the nightside binary, onion addresses through a Tor the user runs

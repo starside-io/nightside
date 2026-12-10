@@ -1,6 +1,6 @@
 # Security policy
 
-Nightside 0.2.0 is released (9 December 2026), on specification draft 2. Nothing in this repository has been audited.
+Nightside 0.4.0 is released, on specification draft 2. It carries the 0.3 work and the 0.4 work together: there was no 0.3.0 release. Nothing in this repository has been audited.
 
 Do not rely on it to protect sources yet.
 

@@ -1,6 +1,6 @@
 # Test vectors
 
-The upload, receipt, reply and discovery vectors (0.3 and 0.4) cover what is built on `main` and not yet in the released 0.2.0 packages.
+The upload, receipt, reply and discovery vectors (0.3 and 0.4) cover what ships from version 0.4.0 on, which carries the 0.3 work and the 0.4 work together (there was no 0.3.0 release).
 
 Test vectors for Nightside wire version 1, in eight sets:
 

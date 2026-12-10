@@ -8,7 +8,7 @@
 # Build from the repository root, for one or both platforms:
 #
 #   docker buildx build -f deploy/docker/Dockerfile \
-#     --platform linux/amd64,linux/arm64 --build-arg VERSION=0.2.0 .
+#     --platform linux/amd64,linux/arm64 --build-arg VERSION=0.4.0 .
 #
 # The builder runs on the build machine's own platform and cross-compiles
 # a static musl binary for the target platform, so no emulation is needed

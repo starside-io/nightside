@@ -6,7 +6,7 @@ Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design
 
 One Rust binary, `nightside`. At launch it ships only through channels that publish from CI with no repository of our own to host: npm, Cargo and Homebrew, plus the GitHub release and its onion mirror. Every channel installs the same build from the same release tag.
 
-Version 0.2.0 is out: the [GitHub release](https://github.com/starside-io/nightside/releases/tag/v0.2.0), npm, crates.io and the Homebrew tap. The onion mirror is not built yet. Against 0.1.0, the proofs repository ([starside-io/nightside-proofs](https://github.com/starside-io/nightside-proofs)) installed the CLI through npm, Cargo, Homebrew and the release archive on Linux x64 and arm64, macOS on Apple Silicon and Intel, and Windows x64 and arm64 (Homebrew on macOS and Linux x64).
+Version 0.4.0 is out: the [GitHub release](https://github.com/starside-io/nightside/releases/tag/v0.4.0), npm, crates.io and the Homebrew tap. It carries the 0.3 work and the 0.4 work together; there was no 0.3.0 release. The onion mirror is not built yet. Against 0.1.0, the proofs repository ([starside-io/nightside-proofs](https://github.com/starside-io/nightside-proofs)) installed the CLI through npm, Cargo, Homebrew and the release archive on Linux x64 and arm64, macOS on Apple Silicon and Intel, and Windows x64 and arm64 (Homebrew on macOS and Linux x64).
 
 The drop, not the CLI, also ships as a Docker image, `ghcr.io/starside-io/nightside-drop`, holding the drop only, with Tor run next to it ([deploy/docker/README.md](../deploy/docker/README.md)). Its package on GitHub Container Registry stays private until the owner sets it public, once.
 

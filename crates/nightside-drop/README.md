@@ -2,7 +2,7 @@
 
 The reference self-hosted drop of the HTTP carrier (`spec/carriers/http.md`): one binary, a folder, no database. It serves the owner's signed descriptor, takes sealed envelopes from senders, whole or as uploads in chunks, and answers the owner's signed inbox, fetch, head, chunk and ack calls. It never holds a private key and has no option to load one.
 
-The released packages are 0.2.0. This README describes the drop as built on `main`: uploads (0.3) and receipts and replies (0.4) are built and not yet released, and so are any sections marked "from 0.3" or "from 0.4".
+The released packages are 0.4.0, which carry the 0.3 work and the 0.4 work together (there was no 0.3.0 release). Uploads (0.3) and receipts and replies (0.4) ship from 0.4.0 on, and so does anything in sections marked "from 0.3" or "from 0.4".
 
 Every protocol rule lives in `nightside-carriers` (`http::HttpDrop`, feature `drop`). This crate is the I/O around it: an HTTP/1.1 server on the standard library, a folder store, the clock and an optional log.
 

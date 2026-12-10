@@ -2,7 +2,7 @@
 
 A local, runnable demo of the Nightside 0.1 goal: a contact form in a browser seals a message, a drop stores it, and the owner reads it on this computer with the `nightside` CLI.
 
-Sections marked "from 0.3" or "from 0.4" describe what is built on `main` and not yet in the released 0.2.0 packages; the demo runs from this repository's source.
+Sections marked "from 0.3" or "from 0.4" describe what ships from version 0.4.0 on, which carries the 0.3 work and the 0.4 work together (there was no 0.3.0 release); the demo runs from this repository's source.
 
 What it proves, end to end, with the real pieces:
 

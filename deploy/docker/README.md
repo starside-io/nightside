@@ -37,7 +37,7 @@ For both platforms at once (needs a builder that can export a multi-platform ima
 
 ```
 docker buildx build -f deploy/docker/Dockerfile --platform linux/amd64,linux/arm64 \
-  --build-arg VERSION=0.2.0 -t nightside-drop:0.2.0 .
+  --build-arg VERSION=0.4.0 -t nightside-drop:0.4.0 .
 ```
 
 The build stage runs on the build machine's own platform and cross-compiles for the target, so neither platform needs emulation. It uses the Rust version of `rust-toolchain.toml`, `cargo build --locked` and the workspace release profile unchanged, and stops if `rust-toolchain.toml` and the builder image disagree.
@@ -45,7 +45,7 @@ The build stage runs on the build machine's own platform and cross-compiles for 
 The release workflow builds the same Dockerfile from the tag, pushes it, and adds a GitHub build attestation for the image digest. The package `ghcr.io/starside-io/nightside-drop` is private until the owner sets it public, once ([packaging/README.md](../../packaging/README.md#one-time-setup)); until then a pull without access to the organization fails. To check a pulled image:
 
 ```
-gh attestation verify oci://ghcr.io/starside-io/nightside-drop:0.2.0 --repo starside-io/nightside
+gh attestation verify oci://ghcr.io/starside-io/nightside-drop:0.4.0 --repo starside-io/nightside
 ```
 
 ## Running the example
@@ -124,7 +124,7 @@ docker run -d --name nightside-drop \
   -p 127.0.0.1:8787:8787 \
   -v nightside-store:/var/lib/nightside \
   -v "$PWD/descriptor.cbor:/etc/nightside/descriptor.cbor:ro" \
-  ghcr.io/starside-io/nightside-drop:0.2.0
+  ghcr.io/starside-io/nightside-drop:0.4.0
 ```
 
 and in the host's torrc:

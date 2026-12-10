@@ -2,7 +2,7 @@
 
 Carriers move sealed Nightside envelopes. Only the HTTP carrier exists so far (`spec/carriers/http.md` in the repository), shared by the `http` and `onion` carrier kinds. Like `nightside-core`, this crate does no I/O: no sockets, no files, no clock. Callers pass bytes, strings and the time, and move the bytes themselves. It is `no_std`.
 
-The released packages are 0.2.0. This README describes the crate as built on `main`: uploads and reading by pieces (0.3) and receipts and replies (0.4) are built and not yet released, and so are any sections marked "from 0.3" or "from 0.4".
+The released packages are 0.4.0, which carry the 0.3 work and the 0.4 work together (there was no 0.3.0 release). Uploads and reading by pieces (0.3) and receipts and replies (0.4) ship from 0.4.0 on, and so does anything in sections marked "from 0.3" or "from 0.4".
 
 The self-hosted drop server [`nightside-drop`](https://crates.io/crates/nightside-drop) and the [`nightside-cli`](https://crates.io/crates/nightside-cli) client are built on it.
 

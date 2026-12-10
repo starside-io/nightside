@@ -2,7 +2,7 @@
 
 The sender, owner and drop WebAssembly builds of Nightside: a thin export layer over `nightside-core`, `nightside-carriers` and `nightside-discovery` for the npm packages `@starside-io/nightside` and `@starside-io/nightside-drop`. All cryptography, all wire encoding and every rule of the HTTP carrier stay in those crates. The `wasm-bindgen` exports exist only on `wasm32`; on other targets the crate is plain Rust.
 
-The released packages are 0.2.0. This README describes the crate as built on `main`: the upload, reply and discovery parts (0.3 and 0.4) are built and not yet in any released npm package, and so are any sections marked "from 0.3" or "from 0.4".
+The released packages are 0.4.0, which carry the 0.3 work and the 0.4 work together (there was no 0.3.0 release). The upload, reply and discovery parts (0.3 and 0.4) ship in the npm packages from 0.4.0 on, and so does anything in sections marked "from 0.3" or "from 0.4".
 
 It reads no random number generator and no clock, and does not link `getrandom`: the JavaScript wrapper passes in 32 bytes from `crypto.getRandomValues` and the time.
 

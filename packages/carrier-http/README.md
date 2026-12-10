@@ -2,7 +2,7 @@
 
 HTTP carrier for Nightside: `getDescriptor`, `send`, `checkReceipt`, `inbox`, `fetchMessage`, `fetchHead`, `fetchChunk`, `ack` and `postReply` over `fetch`. It re-exports `@starside-io/nightside/carrier`, where the code lives; see the `@starside-io/nightside` README for the API.
 
-The released packages are 0.2.0. This README describes the package as built on `main`: uploads and reading by pieces (0.3) and receipts and replies (0.4) are built and not yet released, and so are any sections marked "from 0.3" or "from 0.4".
+The released packages are 0.4.0, which carry the 0.3 work and the 0.4 work together (there was no 0.3.0 release). Uploads and reading by pieces (0.3) and receipts and replies (0.4) ship from 0.4.0 on, and so does anything in sections marked "from 0.3" or "from 0.4".
 
 | Import                                       | Re-exports                       | Has                                                                                                                                                                                                                     |
 | -------------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -2,7 +2,7 @@
 
 The core of the Nightside sealed drop protocol: sealing, opening, chunks, descriptors and their owner signatures, and the deterministic CBOR (RFC 8949) wire format. It takes bytes and returns bytes. It does no I/O: no network, no files, and no clock it is not given. It is `no_std` and never reads a system random number generator; every operation that needs randomness takes 32 bytes of caller entropy.
 
-The released packages are 0.2.0. This README describes the crate as built on `main`: streaming sealing and opening (0.3) and receipts and replies (0.4, feature `receipt`) are built and not yet released, and so are any sections marked "from 0.3" or "from 0.4".
+The released packages are 0.4.0, which carry the 0.3 work and the 0.4 work together (there was no 0.3.0 release). Streaming sealing and opening (0.3) and receipts and replies (0.4, feature `receipt`) ship from 0.4.0 on, and so does anything in sections marked "from 0.3" or "from 0.4".
 
 Most Rust apps should depend on [`nightside-protocol`](https://crates.io/crates/nightside-protocol), the public crate, which re-exports this one under the short name `nightside`.
 

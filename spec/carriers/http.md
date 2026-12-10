@@ -12,9 +12,9 @@ The HTTP API that the `http` carrier (carrier kind 1) and the `onion` carrier (k
 - Expiry, profiles and archive on a 0.1 drop (H11), the sender gate question (H12), the storage contract (H13), what a drop may store and log (H14), and transport rules (H15).
 - The 0.1 browser form (H16).
 - Built in 0.2: the no-JavaScript paths, `POST {addr}/paste` and `POST {addr}/file`, their HTML responses and the no-script page at `GET {addr}/paste` (H17 to H20); a drop serving the form bundle itself (H21); and the browser form with scripts off (H22). The armor text block they carry is in [spec/armor.md](../armor.md), and the client rules for onion addresses are in [spec/carriers/onion.md](onion.md).
-- Built for 0.3, not yet released: multi-part messages (H23), the upload API (`POST {addr}/uploads`, `PUT {addr}/uploads/{id}/{part}/{n}`, `POST {addr}/uploads/{id}/commit`, H24 to H27), reading a message by head and chunk (H28), storage for uploads (H29), streaming (H30), and the no-script paths and the browser form with uploads (H31).
+- Built in 0.3, released in 0.4.0: multi-part messages (H23), the upload API (`POST {addr}/uploads`, `PUT {addr}/uploads/{id}/{part}/{n}`, `POST {addr}/uploads/{id}/commit`, H24 to H27), reading a message by head and chunk (H28), storage for uploads (H29), streaming (H30), and the no-script paths and the browser form with uploads (H31).
 
-- Built for 0.4, not yet released: receipts (`GET {addr}/receipts/{token}`, H32), replies (`POST {addr}/replies/{receipt-id}`, H33), their storage (H34) and their clients (H35). Key addresses and the DNS record that lead a client to a drop are in [spec/discovery.md](../discovery.md).
+- Built in 0.4: receipts (`GET {addr}/receipts/{token}`, H32), replies (`POST {addr}/replies/{receipt-id}`, H33), their storage (H34) and their clients (H35). Key addresses and the DNS record that lead a client to a drop are in [spec/discovery.md](../discovery.md).
 
 Out of scope, and listed under [Deferred](#deferred): the service sealed form, the DNS carrier, sending one message to several drops, and any proof of work algorithm.
 
@@ -838,7 +838,7 @@ Built in 0.2. A drop MAY serve the one-file form script and its WebAssembly modu
 - **Other origins.** The page that embeds the form writes the descriptor's `form` as its Subresource Integrity value and loads the script in CORS mode. Subresource Integrity requires CORS for a resource on another origin (SRI, 3.3.4, note), which `Access-Control-Allow-Origin: *` (H15) provides.
 - When the bundle is not turned on, both paths get 404 `not-found`. The no-script page of H20 never loads it.
 
-**Modules loaded on demand.** Built for 0.4, not yet released. The script also loads two modules next to itself, only when it needs them: `nightside-form-reply.wasm`, to open an owner's reply, and `nightside-form-discovery.wasm`, for a key or name address. When the bundle is turned on, a drop MAY also be given either or both, and then serves each at `GET {addr}/nightside-form-reply.wasm` and `GET {addr}/nightside-form-discovery.wasm`, unchanged, with the `Content-Type`, the `HEAD` answer and the caching of `nightside-form.wasm` above (decisions 47 and 78). Each is optional on its own: a path whose module the drop was not given gets 404 `not-found`, and so do both when the bundle is not turned on. The drop does not check these two modules against the descriptor. It does not need to: the script carries the SHA-256 of each module and checks it before instantiating the module, and the script itself is pinned by the descriptor's `form` (decision 48), so a wrong or missing module only makes the feature that needs it fail.
+**Modules loaded on demand.** Built in 0.4. The script also loads two modules next to itself, only when it needs them: `nightside-form-reply.wasm`, to open an owner's reply, and `nightside-form-discovery.wasm`, for a key or name address. When the bundle is turned on, a drop MAY also be given either or both, and then serves each at `GET {addr}/nightside-form-reply.wasm` and `GET {addr}/nightside-form-discovery.wasm`, unchanged, with the `Content-Type`, the `HEAD` answer and the caching of `nightside-form.wasm` above (decisions 47 and 78). Each is optional on its own: a path whose module the drop was not given gets 404 `not-found`, and so do both when the bundle is not turned on. The drop does not check these two modules against the descriptor. It does not need to: the script carries the SHA-256 of each module and checks it before instantiating the module, and the script itself is pinned by the descriptor's `form` (decision 48), so a wrong or missing module only makes the feature that needs it fail.
 
 ```html
 <script type="module" src="http://exampleabcxyz.onion/v1/nightside-form.js" crossorigin="anonymous"
@@ -855,7 +855,7 @@ Built in 0.2. A browser that runs no script shows the element's fallback content
 
 ## Multi-part messages (H23)
 
-Built for 0.3, not yet released. A message too large for one request travels as an upload: the sender opens it with the header, sends the sealed chunks of parts 1 to N one per request, and commits it with the sealed manifest (part 0). The owner reads the header and the manifest first and fetches only the chunks it wants. Nothing about the message changes: it is the same header, the same envelope id, the same manifest and the same chunks as the compact envelope of that message (spec/schema.md, "Compact envelope"), carried in pieces.
+Built in 0.3, released in 0.4.0. A message too large for one request travels as an upload: the sender opens it with the header, sends the sealed chunks of parts 1 to N one per request, and commits it with the sealed manifest (part 0). The owner reads the header and the manifest first and fetches only the chunks it wants. Nothing about the message changes: it is the same header, the same envelope id, the same manifest and the same chunks as the compact envelope of that message (spec/schema.md, "Compact envelope"), carried in pieces.
 
 **Compact or multi-part** (decision 51). With `C` the compact cap (H6 step 3) and `M` the message cap below:
 
@@ -1079,7 +1079,7 @@ The form contacts the same origins as before (H16). A `PUT` and a body of `appli
 
 ## Receipts: GET {addr}/receipts/{token} (H32)
 
-Built for 0.4, not yet released. A sender who set a receipt (spec/sealing.md, S17) can ask the drop, with nothing but its ten words, whether the owner has its message, and fetch the owner's reply. A drop MAY offer receipts; one that does not answers every path of H32 and H33 with 404 `not-found`, as a 0.3 drop does (decision 68).
+Built in 0.4. A sender who set a receipt (spec/sealing.md, S17) can ask the drop, with nothing but its ten words, whether the owner has its message, and fetch the owner's reply. A drop MAY offer receipts; one that does not answers every path of H32 and H33 with 404 `not-found`, as a 0.3 drop does (decision 68).
 
 **Filing a receipt.** When a drop that offers receipts commits a message (H6 step 11, H18, H26 step 10) whose header has a `receipt` of exactly 32 bytes, it files a receipt under that receipt id, create if absent, with the message's expiry (H11). A receipt id of any other length is ignored, as in 0.3, and never makes a message fail: H6 "What a drop MUST NOT check or do" still holds. A repeat of a message files nothing new. If a receipt is already filed under that id (a sender that reused a phrase, or a header copied with its receipt id into another message), the first stays and the later message has no receipt of its own (decision 68).
 
@@ -1114,7 +1114,7 @@ The set is the smallest that answers the sender's two questions, "did it arrive"
 
 ## Replies: POST {addr}/replies/{receipt-id} (H33)
 
-Built for 0.4, not yet released. The owner answers a message by posting one sealed reply, filed under the message's receipt id. `{receipt-id}` is the header's 32-byte `receipt` in the text form of H3. The path names the receipt, not the message, because the owner may reply after acknowledging, when the drop no longer holds the message or its envelope id (decision 73).
+Built in 0.4. The owner answers a message by posting one sealed reply, filed under the message's receipt id. `{receipt-id}` is the header's 32-byte `receipt` in the text form of H3. The path names the receipt, not the message, because the owner may reply after acknowledging, when the drop no longer holds the message or its envelope id (decision 73).
 
 The body, `Content-Type: application/cbor`:
 
@@ -1143,7 +1143,7 @@ On success, 204 No Content. Sent again, the same reply gets the same answer.
 
 ## Storage and logs for receipts (H34)
 
-Built for 0.4, not yet released. Receipts and replies use the five store operations of H13 with create-if-absent entries only, so no entry is ever rewritten (decision 76). One layout (informative), next to those of H13 and H29:
+Built in 0.4. Receipts and replies use the five store operations of H13 with create-if-absent entries only, so no entry is ever rewritten (decision 76). One layout (informative), next to those of H13 and H29:
 
 | Key | Value | Expiry |
 |---|---|---|
@@ -1159,7 +1159,7 @@ Built for 0.4, not yet released. Receipts and replies use the five store operati
 
 ## Receipts and replies in clients (H35)
 
-Built for 0.4, not yet released.
+Built in 0.4.
 
 **Sender** (decision 77).
 
@@ -1259,7 +1259,7 @@ The owner accepted decisions 1 to 34 as proposed for wire version 1. Decisions 3
 | 75 | Reply signature on the drop | The drop verifies it before storing | Store it unchecked | Catches an owner client bug at once; costs one verification per reply |
 | 76 | Receipt storage | Create-if-absent entries for the receipt, its ack and its reply, with the message's expiry; nothing that links them to the envelope id | A status field rewritten in place | Fits the five store operations, which have no update; a seized store ties no receipt to a message |
 | 77 | Client defaults | A receipt and a reply key for `tip` and `contact` by default, `--no-receipt` to skip; the phrase shown once, never stored | Receipts only on request; save the phrase to a file | A source who did not ask for a receipt cannot get an answer; a stored phrase is a trace on the device |
-| 78 | Modules the form loads on demand | With the bundle on, a drop MAY also serve `nightside-form-reply.wasm` and `nightside-form-discovery.wasm` at `{addr}/` and the same file name, each optional on its own, as `nightside-form.wasm` is served (decision 47); 404 when not given; not checked against the descriptor | Serve the script and its main module only; pin each module in the descriptor too | The script finds them next to itself and checks their SHA-256, which the descriptor's `form` already covers; without them a form loaded from a drop cannot open a reply or use a key or name address (built for 0.4, not yet released) |
+| 78 | Modules the form loads on demand | With the bundle on, a drop MAY also serve `nightside-form-reply.wasm` and `nightside-form-discovery.wasm` at `{addr}/` and the same file name, each optional on its own, as `nightside-form.wasm` is served (decision 47); 404 when not given; not checked against the descriptor | Serve the script and its main module only; pin each module in the descriptor too | The script finds them next to itself and checks their SHA-256, which the descriptor's `form` already covers; without them a form loaded from a drop cannot open a reply or use a key or name address (built in 0.4) |
 
 ## Deferred
 

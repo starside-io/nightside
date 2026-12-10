@@ -2,7 +2,7 @@
 
 The `nightside` binary. Every cryptographic step and all CBOR encoding and decoding happen in `nightside-core`, and every HTTP carrier request and response check in `nightside-carriers`; this crate adds file I/O, OS entropy (`getrandom`), argument parsing, the key file, the `inspect` printer, the armor text form through `nightside-armor`, key and name addresses through `nightside-discovery` and, for the commands that reach a drop (`send`, `inbox`, `receipt`, `reply`), an HTTP client that moves bytes, directly or through a Tor the user runs. Every other command works on local files only.
 
-The released packages are 0.2.0. This README describes the CLI as built on `main`: large messages, resume and streaming (0.3), and key and name addresses, receipts and replies (0.4) are built and not yet released, and so are any sections marked "from 0.3" or "from 0.4".
+The released packages are 0.4.0, which carry the 0.3 work and the 0.4 work together (there was no 0.3.0 release). Large messages, resume and streaming (0.3), and key and name addresses, receipts and replies (0.4) ship from 0.4.0 on, and so does anything in sections marked "from 0.3" or "from 0.4".
 
 ## Commands
 

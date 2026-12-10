@@ -1224,7 +1224,7 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
     <table>
       <thead><tr><th>Where</th><th>How it stays small</th></tr></thead>
       <tbody>
-        <tr><td><b>JavaScript entry points</b></td><td><code>@starside-io/nightside/seal</code>, <code>/open</code>, <code>/carrier</code> and <code>/armor</code> (from 0.2) as separate exports. <code>/upload</code> (0.3) and <code>/discovery</code> (0.4) are built and not yet released. ESM only, <code>"sideEffects": false</code>, so bundlers drop what isn't imported. The bare <code>@starside-io/nightside</code> import is a convenience that re-exports them.</td></tr>
+        <tr><td><b>JavaScript entry points</b></td><td><code>@starside-io/nightside/seal</code>, <code>/open</code>, <code>/carrier</code> and <code>/armor</code> (from 0.2) as separate exports. <code>/upload</code> (0.3) and <code>/discovery</code> (0.4) ship from 0.4.0 on (there was no 0.3.0 release). ESM only, <code>"sideEffects": false</code>, so bundlers drop what isn't imported. The bare <code>@starside-io/nightside</code> import is a convenience that re-exports them.</td></tr>
         <tr><td><b>WebAssembly</b></td><td>Two builds: a sender build with sealing only, and an owner build that also opens. Each is loaded lazily on the first call, compiled with size settings (<code>opt-level = "z"</code>, LTO, one codegen unit, <code>panic = "abort"</code>, stripped) and shrunk again with <code>wasm-opt -Oz</code>.</td></tr>
         <tr><td><b>JS dependencies</b></td><td>None at runtime. The glue code is generated, the rest is ours, minified in the published build with source maps alongside.</td></tr>
         <tr><td><b>Carriers</b></td><td>Their own packages: <code>@starside-io/nightside-carrier-http</code>, <code>-dns</code>. HTTP is the default inside <code>send</code>; the others are installed only by apps that need them.</td></tr>
@@ -1331,7 +1331,7 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
 </div>
 </main>
 
-<footer><div class="wrap">Nightside Protocol, draft 2. Version 0.2.0 released on 9 December 2026, not audited.</div></footer>
+<footer><div class="wrap">Nightside Protocol, draft 2. Version 0.4.0 released, not audited.</div></footer>
 
 <script>
 (function () {

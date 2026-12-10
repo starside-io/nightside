@@ -2,7 +2,7 @@
 
 Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design/nightside-protocol.html`).
 
-In 0.1 to 0.3 a client takes a drop URL and fetches the signed descriptor from `/.well-known/nightside` on its origin ([spec/carriers/http.md, H2 and H5](carriers/http.md#addresses-and-versioning-h2)). Sections D1 to D8 below are normative for wire version 1 and built for 0.4, not yet released: the two address forms a person can share instead of a URL, the DNS record behind the `name@domain` form, how a client looks it up and what it must verify. The sections under [Design intent](#design-intent) (sending without a website, the six words) are not specified and may change.
+In 0.1 to 0.3 a client takes a drop URL and fetches the signed descriptor from `/.well-known/nightside` on its origin ([spec/carriers/http.md, H2 and H5](carriers/http.md#addresses-and-versioning-h2)). Sections D1 to D8 below are normative for wire version 1 and built in 0.4: the two address forms a person can share instead of a URL, the DNS record behind the `name@domain` form, how a client looks it up and what it must verify. The sections under [Design intent](#design-intent) (sending without a website, the six words) are not specified and may change.
 
 ## Notation
 

@@ -1,6 +1,6 @@
 # Size budgets
 
-Entries and sections for 0.3 and 0.4 (marked "from 0.3" or "from 0.4" where they appear) measure what is built on `main` and not yet in the released 0.2.0 packages.
+Entries and sections for 0.3 and 0.4 (marked "from 0.3" or "from 0.4" where they appear) measure what ships from version 0.4.0 on, which carries the 0.3 work and the 0.4 work together (there was no 0.3.0 release).
 
 `budgets.json` lists one gzip size budget, in bytes, for each JavaScript entry point and each WebAssembly build:
 
