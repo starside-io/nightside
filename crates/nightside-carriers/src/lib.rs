@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 //! Carriers: the HTTP carrier, onion addresses included (reached through a
-//! Tor the user runs; no Tor library here). A dns carrier is planned; no
-//! relay carrier is planned.
+//! Tor the user runs; no Tor library here), and the file, QR, DNS and
+//! folder carriers of 0.5. No relay carrier is planned.
 //!
-//! Only the HTTP carrier exists so far ([`http`], spec/carriers/http.md),
-//! shared by the `http` and `onion` carrier kinds. Like nightside-core,
-//! this crate does no I/O: no sockets, no files, no clock. Callers pass
-//! bytes, strings and the time, and move the bytes themselves.
+//! The HTTP carrier ([`http`], spec/carriers/http.md) is shared by the
+//! `http` and `onion` carrier kinds. Like nightside-core, this crate does
+//! no I/O: no sockets, no files, no clock. Callers pass bytes, strings and
+//! the time, and move the bytes themselves.
 //!
 //! # Features
 //!
@@ -26,8 +26,7 @@
 //! - `test-util`: an in-memory store, `http::MemoryStore`, for tests. It
 //!   is also compiled for this crate's own unit tests.
 //!
-//! The 0.5 carriers, each behind its own feature, each with no I/O (not
-//! built yet):
+//! The 0.5 carriers, each behind its own feature, each with no I/O:
 //!
 //! - `file`: the file carrier, `file` (spec/carriers/file.md).
 //! - `qr`: the QR carrier, `qr` (spec/carriers/qr.md).

@@ -36,10 +36,11 @@ Given a directory DIR, write DIR/ID.nightside, ID the envelope id (52
 characters), under a temporary name renamed once it is complete
 (spec/carriers/file.md, E2 and E4).
 
-With --armor, FILE gets the envelope as an armor text block instead of the
-binary envelope: a -----BEGIN NIGHTSIDE MESSAGE----- line, base64 in lines
-of 64 characters, and an -----END NIGHTSIDE MESSAGE----- line, to paste into
-a drop's page, an email or a chat. Both forms are the same envelope; 'open',
+With --armor, FILE (or DIR/ID.nightside) gets the envelope as an armor
+text block instead of the binary envelope: a
+-----BEGIN NIGHTSIDE MESSAGE----- line, base64 in lines of 64 characters,
+and an -----END NIGHTSIDE MESSAGE----- line, to paste into a drop's page,
+an email or a chat. Both forms are the same envelope; 'open',
 'inspect' and a drop take either.
 
 Each file is read twice at most in slices of one chunk (1 MiB) and never
@@ -61,8 +62,9 @@ Receipts. A message of the tip or contact profile carries a receipt unless
 when FILE is written (never on standard output, which may carry the
 envelope). With them and the address of the drop the file goes to,
 'nightside receipt' later tells whether the owner has the message and
-reads the owner's reply. The words are never written to any file: write
-them down. Other profiles never carry a receipt.
+reads the owner's reply. The receipt works only once the file reaches a
+drop that offers receipts. The words are never written to any file:
+write them down. Other profiles never carry a receipt.
 
 Options:
   --to DESCRIPTOR    The owner's signed descriptor ('-' for standard input)

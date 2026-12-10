@@ -9,14 +9,16 @@
 use core::fmt;
 
 use nightside_core::{
-    Carrier, CarrierKind, Descriptor, Envelope, EnvelopeId, Error, FULL, Header, ProfileId,
-    REPLY_KID, ReceiptId, ReplyObject, TAG, WRAPPED_KEY_LEN, chunk_count, compact_envelope_len,
-    enc_len, sealed_chunk_len, verify_reply,
+    Carrier, CarrierKind, Descriptor, Envelope, EnvelopeId, Error, Header, ProfileId, REPLY_KID,
+    ReceiptId, ReplyObject, TAG, WRAPPED_KEY_LEN, chunk_count, compact_envelope_len, enc_len,
+    verify_reply,
 };
 
 use super::addr::{AddrError, check_addr};
 use super::error::ErrorCode;
 use super::expiry::{is_taken, ttl};
+use super::public::layout_ok;
+pub use super::public::part0_layout_ok;
 
 /// Why a drop refuses to start with a descriptor (H5, H11).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,40 +195,10 @@ pub fn check_upload_header(
 }
 
 /// H6 steps 5 to 8 on a decoded header: suite, profile, sealing marker
-/// and recipients. Returns the message's ttl.
+/// and recipients, with the profile offered and taken by this drop (H11).
+/// Returns the message's ttl.
 fn check_header(descriptor: &Descriptor, header: &Header) -> Result<u64, ErrorCode> {
-    if !descriptor.suites.contains(&header.suite) {
-        return Err(ErrorCode::Suite);
-    }
-    let ttl = ttl(&descriptor.profiles, header.profile).ok_or(ErrorCode::Profile)?;
-    if header.sealed.is_some() {
-        return Err(ErrorCode::Sealed);
-    }
-    for wrap in &header.wraps {
-        let has_key = descriptor
-            .recipients
-            .iter()
-            .find(|r| r.kid == wrap.kid)
-            .is_some_and(|r| r.keys.contains_key(header.suite));
-        if !has_key || wrap.enc.len() != enc_len(header.suite) || wrap.key.len() != WRAPPED_KEY_LEN
-        {
-            return Err(ErrorCode::Recipient);
-        }
-    }
-    Ok(ttl)
-}
-
-/// H6 step 9 for part 0 alone (H26 step 6): every chunk but the last is
-/// exactly 1,048,592 bytes and the last is from 17 to 1,048,592 bytes.
-/// `false` for no chunk.
-pub fn part0_layout_ok<C: AsRef<[u8]>>(part0: &[C]) -> bool {
-    match part0.split_last() {
-        Some((last, full)) => {
-            full.iter().all(|c| c.as_ref().len() == FULL)
-                && (TAG + 1..=FULL).contains(&last.as_ref().len())
-        }
-        None => false,
-    }
+    super::public::check_header(descriptor, header, |p| ttl(&descriptor.profiles, p))
 }
 
 /// What a drop learns from a body that passes H6 steps 3 to 9.
@@ -291,7 +263,9 @@ pub fn check_message_via(
     let envelope = Envelope::decode(body).map_err(|_| ErrorCode::Malformed)?;
     let header = envelope.header();
     let ttl = check_header(descriptor, header)?;
-    check_layout(&envelope).map_err(|()| ErrorCode::Layout)?;
+    if !layout_ok(&envelope) {
+        return Err(ErrorCode::Layout);
+    }
     let envelope_id =
         EnvelopeId::from_header_bytes(envelope.header_bytes()).map_err(|_| ErrorCode::Malformed)?;
     Ok(Accepted {
@@ -357,33 +331,11 @@ pub fn check_reply(
     if !one_reply_wrap {
         return Err(ErrorCode::Recipient);
     }
-    check_layout(&envelope).map_err(|()| ErrorCode::Layout)?;
+    if !layout_ok(&envelope) {
+        return Err(ErrorCode::Layout);
+    }
     if reply.envelope.len() as u64 > compact_cap {
         return Err(ErrorCode::TooLarge);
     }
     verify_reply(&descriptor.owner, receipt_id, &reply).map_err(|_| ErrorCode::Malformed)
-}
-
-/// H6 step 9 (decision 20): the part count and every chunk length.
-fn check_layout(envelope: &Envelope<'_>) -> Result<(), ()> {
-    let sizes = &envelope.header().sizes;
-    let parts = envelope.parts();
-    if parts.len() != sizes.len().checked_add(1).ok_or(())? {
-        return Err(());
-    }
-    let (part0, rest) = parts.split_first().ok_or(())?;
-    for (&padded, chunks) in sizes.iter().zip(rest) {
-        if chunks.len() as u64 != chunk_count(padded) {
-            return Err(());
-        }
-        for (i, chunk) in chunks.iter().enumerate() {
-            if sealed_chunk_len(padded, i as u64).map_err(|_| ())? != chunk.len() {
-                return Err(());
-            }
-        }
-    }
-    if !part0_layout_ok(part0) {
-        return Err(());
-    }
-    Ok(())
 }

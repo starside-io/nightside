@@ -81,8 +81,8 @@ Commands:
   descriptor   Build and sign a descriptor from the key file
   seal         Seal a message and files to a descriptor
   open         Open an envelope with the key file and write its parts
-  send         Seal a message to a drop's descriptor and post it to the drop
-  inbox        List, fetch, open and acknowledge the owner's messages at a drop
+  send         Seal a message and send it to a drop, or write it to a folder
+  inbox        List, fetch, open and acknowledge messages at a drop or a folder
   receipt      Ask a drop about a message sent with a receipt; read the reply
   reply        Answer a fetched message, as the owner
   inspect      Print a descriptor, envelope, header, manifest or key file

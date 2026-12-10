@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased (0.5)
+
+Built on the 0.5 branch, not yet released. Four new carriers move the same sealed envelope by other media: a file, QR codes, DNS queries and a shared folder (spec/carriers/file.md, qr.md, dns.md and folder.md). Wire version 1 is unchanged: no field is added, and no byte of the envelope or the descriptor changes.
+
+### Carriers
+
+- File carrier (spec/carriers/file.md): a message or a descriptor as a file, told apart by its first byte, named `{id}.nightside`, written by temporary name and rename.
+- QR carrier (spec/carriers/qr.md): a message or a descriptor as numbered QR codes (`NS1M/...`, `NS1D/...`), read back in any order, with the project's own QR encoder in Rust and in JavaScript.
+- DNS carrier (spec/carriers/dns.md): a small message (at most 4,096 bytes) sent as DNS queries under a zone delegated to the drop, which answers as the zone's name server and commits into its store. Only when the person asks for it.
+- Folder carrier (spec/carriers/folder.md): senders write `{id}.nightside` into a shared or synced folder; the owner reads, stores and removes.
+
+### Rust
+
+- `nightside-carriers`: new features `file`, `qr`, `dns` and `folder`, each with no I/O; `HttpDrop::commit_envelope_sync`, which commits a whole envelope with the checks of `POST {addr}/messages`, for the DNS name server.
+- `nightside-discovery`: its DNS message codec reads and writes TXT answers and the `SOA` and `NS` records an authoritative server needs.
+- `nightside-drop`: a `dns` feature (off by default, no new crate) with `--dns-listen ADDR:PORT`, which answers DNS for the zones of the descriptor's dns carriers over UDP and TCP.
+- `nightside-cli`:
+  - `seal --out DIR` writes `DIR/{id}.nightside`.
+  - New command `qr`: shows a message or a descriptor as QR codes on the terminal, as SVG files (`--svg DIR`) or as frame texts (`--text`), with `--frame-bytes` and `--level`; `qr --read --out FILE` reads frames as lines of text.
+  - `send --via dns`, with `--dns-server ADDR:PORT` or `--doh URL`.
+  - `send --folder DIR` and `inbox --folder DIR --out-dir DIR [--no-ack]`.
+  - `open` refuses a descriptor file, and `seal --to` and a descriptor file given to `send`, `inbox`, `receipt` or `reply` refuse a message file, with an error that names what was found.
+  - `descriptor` refuses to sign a dns carrier without an http or onion carrier.
+
+### JavaScript
+
+- New packages, private until the release: `@starside-io/nightside-carrier-file`, `@starside-io/nightside-carrier-qr`, `@starside-io/nightside-carrier-dns` (with a `/server` entry point) and `@starside-io/nightside-carrier-folder` (Node only).
+- `@starside-io/nightside-drop`: `Drop.commit(envelope, {cap})`, which commits a whole envelope with the checks of `POST {addr}/messages`, for the DNS name server.
+- `@starside-io/nightside/armor`: `envelopeId(envelope)`, the 32-byte envelope id of a compact envelope.
+
 ## 0.4.0
 
 Everything built since 0.2.0. The 0.3 work (multi-part messages) and the 0.4 work (receipts, replies and discovery) ship together in this release: there is no 0.3.0 release. Wire version 1 is unchanged: receipts and replies use the header and manifest fields it already reserved, and add no field.

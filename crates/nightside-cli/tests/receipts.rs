@@ -895,6 +895,14 @@ fn receipts_by_profile_and_the_dns_record_line() {
     for profile in ["tip", "contact"] {
         let (out, reply_to) = seal(&["--profile", profile]);
         assert!(out.phrase().is_some(), "{profile}: {}", out.stderr);
+        // spec/carriers/file.md, Receipts: the note comes before the
+        // drop address.
+        let works = out
+            .stderr
+            .find("this receipt works only once the file reaches a drop")
+            .expect("the receipt note");
+        let address = out.stderr.find("drop address: ").unwrap();
+        assert!(works < address, "{}", out.stderr);
         assert!(
             out.stderr
                 .contains("this descriptor lists https://127.0.0.1:")

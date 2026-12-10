@@ -5,10 +5,7 @@
 
 use core::fmt;
 
-use nightside_core::{
-    Descriptor, Envelope, EnvelopeId, Error, FULL, Fingerprint, Header, TAG, WRAPPED_KEY_LEN,
-    chunk_count, enc_len, sealed_chunk_len,
-};
+use nightside_core::{Descriptor, Envelope, EnvelopeId, Error, Fingerprint, Header};
 
 use super::{Decision, decide, first_byte_ok};
 use crate::http::ErrorCode;
@@ -47,27 +44,9 @@ pub fn read_decision(name_id: &str, bytes: &[u8], held: bool) -> Decision {
 ///
 /// The [`ErrorCode`] of the first failing check.
 pub fn check_header(descriptor: &Descriptor, header: &Header) -> Result<(), ErrorCode> {
-    if !descriptor.suites.contains(&header.suite) {
-        return Err(ErrorCode::Suite);
-    }
-    if !descriptor.profiles.keys().any(|p| p == header.profile) {
-        return Err(ErrorCode::Profile);
-    }
-    if header.sealed.is_some() {
-        return Err(ErrorCode::Sealed);
-    }
-    for wrap in &header.wraps {
-        let has_key = descriptor
-            .recipients
-            .iter()
-            .find(|r| r.kid == wrap.kid)
-            .is_some_and(|r| r.keys.contains_key(header.suite));
-        if !has_key || wrap.enc.len() != enc_len(header.suite) || wrap.key.len() != WRAPPED_KEY_LEN
-        {
-            return Err(ErrorCode::Recipient);
-        }
-    }
-    Ok(())
+    crate::http::public::check_header(descriptor, header, |p| {
+        descriptor.profiles.keys().any(|k| k == p).then_some(())
+    })
 }
 
 /// The sender's checks before writing a compact envelope into a folder
@@ -94,38 +73,10 @@ pub fn check_envelope(descriptor: &Descriptor, bytes: &[u8]) -> Result<EnvelopeI
     }
     let envelope = Envelope::decode(bytes).map_err(|_| ErrorCode::Malformed)?;
     check_header(descriptor, envelope.header())?;
-    if !layout_ok(&envelope) {
+    if !crate::http::public::layout_ok(&envelope) {
         return Err(ErrorCode::Layout);
     }
     EnvelopeId::from_header_bytes(envelope.header_bytes()).map_err(|_| ErrorCode::Malformed)
-}
-
-/// H6 step 9 (decision 20 of spec/carriers/http.md).
-fn layout_ok(envelope: &Envelope<'_>) -> bool {
-    let sizes = &envelope.header().sizes;
-    let parts = envelope.parts();
-    if Some(parts.len()) != sizes.len().checked_add(1) {
-        return false;
-    }
-    let Some((part0, rest)) = parts.split_first() else {
-        return false;
-    };
-    for (&padded, chunks) in sizes.iter().zip(rest) {
-        if chunks.len() as u64 != chunk_count(padded) {
-            return false;
-        }
-        for (i, chunk) in chunks.iter().enumerate() {
-            if sealed_chunk_len(padded, i as u64).ok() != Some(chunk.len()) {
-                return false;
-            }
-        }
-    }
-    match part0.split_last() {
-        Some((last, full)) => {
-            full.iter().all(|c| c.len() == FULL) && (TAG + 1..=FULL).contains(&last.len())
-        }
-        None => false,
-    }
 }
 
 /// Why a sender's client refuses `nightside-descriptor.cbor` (F6).

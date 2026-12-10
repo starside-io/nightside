@@ -1,8 +1,8 @@
 # Test vectors
 
-The upload, receipt, reply and discovery vectors (0.3 and 0.4) cover what ships from version 0.4.0 on, which carries the 0.3 work and the 0.4 work together (there was no 0.3.0 release).
+The upload, receipt, reply and discovery vectors (0.3 and 0.4) cover what ships from version 0.4.0 on, which carries the 0.3 work and the 0.4 work together (there was no 0.3.0 release). The file, QR, DNS and folder vectors cover the 0.5 carriers, built on the 0.5 branch and not yet released.
 
-Test vectors for Nightside wire version 1, in eight sets:
+Test vectors for Nightside wire version 1, in twelve sets:
 
 - Encoding vectors (`v1/valid/`, `v1/invalid/`): deterministic CBOR (RFC 8949) for the wire format of `spec/schema.md`. Every implementation must match them byte for byte.
 - Sealed vectors (`v1/sealed/`): whole messages sealed and opened as `spec/sealing.md` defines. Every implementation must open them; see below.
@@ -12,6 +12,7 @@ Test vectors for Nightside wire version 1, in eight sets:
 - Receipt vectors (`v1/receipt/`): the receipt phrase and its derivations of `spec/sealing.md` S17 and S18; see below.
 - Reply vectors (`v1/reply/`): a message with a receipt, the owner's signed reply and the `receipt-state` bodies of S18, S19 and `spec/carriers/http.md` H32; see below.
 - Discovery vectors (`v1/discovery/`): addresses, the `_nightside` TXT record and DNS over HTTPS messages of `spec/discovery.md`; see below.
+- File, QR, DNS and folder carrier vectors (`v1/file/`, `v1/qr/`, `v1/dns/`, `v1/folder/`): the carriers of `spec/carriers/file.md`, `qr.md`, `dns.md` and `folder.md`; see "Carrier vectors (0.5)" below.
 
 ## Layout
 
@@ -25,6 +26,8 @@ v1/
   sealed/            sealed messages, see "Sealed vectors"
   signed/            signed descriptors, see "Signed vectors"
   http/              HTTP carrier vectors, see "HTTP carrier vectors"
+  file/ qr/ dns/ folder/
+                     the 0.5 carrier vectors, see "Carrier vectors (0.5)"
 ```
 
 `object` in `index.json` is one of `descriptor`, `unsigned-descriptor`, `descriptor-to-sign`, `header`, `manifest` or `envelope`. Entries are sorted by name.
@@ -392,3 +395,35 @@ cargo run -p nightside-discovery --example discovery-vectors
 ```
 
 Running it twice writes identical files, and `cargo test -p nightside-discovery` compares every file with the generator byte for byte.
+
+## Carrier vectors (0.5)
+
+Four sets, one per carrier of 0.5, each with its own `index.json` whose `description` fields say what every list holds. Paths in them are relative to `v1/`, and every input is an existing vector file (`sealed/`, `signed/`, `armor/`, `http/descriptors/`, `http/envelopes/`) or a byte pattern defined by rule, so no set adds keys or seeds of its own. The carriers add no byte to an envelope or a descriptor, so these vectors are about names, frames, file kinds and decisions, never new wire objects.
+
+| Set | Spec | What it holds |
+|---|---|---|
+| `file/` | `spec/carriers/file.md`, "Test vectors" | `kinds`: files and the kind their first byte gives (E3); `expected_kind`: a message where a descriptor is expected and the reverse, each refused; `names`: the default name `{id}.nightside` of each sealed vector (E2); `streaming`: a multi-part envelope read chunk by chunk (E5); `messages`: duplicates, a truncated file and trailing bytes (E7); `descriptors`: a valid descriptor file, a changed signature byte and a wrong pinned fingerprint (E6). Inputs under `kinds/` and `messages/`. |
+| `qr/` | `spec/carriers/qr.md`, "Test vectors" | `writer`: a payload, `F` and the exact frame texts, or the refusal (Q3, Q6); `reader`: frame texts in scan order and the result of each scan, valid and invalid (Q4, Q5); `encoder`: a text, a level and the module matrix of the project's QR encoder, under `encoder/`; `svg`: the SVG string of a frame, under `svg/`. |
+| `dns/` | `spec/carriers/dns.md`, "Test vectors" | `senders`: the frame names of an envelope for a zone, byte for byte, with the tag (N3); `refused`: an envelope over the cap (N7); `scripts`: queries in order against a fresh DNS drop and the answer each gets, as the text of the one TXT record or `null` for an empty NOERROR answer, with what the store holds afterwards (N4, N5). Envelopes built by rule are under `blobs/`. |
+| `folder/` | `spec/carriers/folder.md`, "Test vectors" | `names` and `temp_names` (F2), `classify`: names and what a reader makes of them (F2, F4 step 1); `stale` and `start_of_hour`: the clock rules (F3 step 5, F4 steps 3 and 6); `listings`: a folder and the reader's decision for every name (F4); `writes`: what a sender writes, or not (F3); `descriptors`: `nightside-descriptor.cbor` verdicts (F6). Inputs under `files/` and `descriptors/`. |
+
+### What an implementation must do
+
+- A writer (a `.nightside` file name, QR frames, DNS frame names, a folder message name) produces exactly the listed strings and bytes.
+- A reader (the first-byte rule, the QR set builder, a DNS drop, a folder reader) gives exactly the listed result for every input, in the listed order, refusing what is listed as refused.
+- The QR encoder produces the listed module matrices and SVG strings; a reader of QR codes need not, since any conforming encoder may choose another symbol.
+
+### Provenance
+
+Every expected value is written in `crates/nightside-carriers/tests/support/{file,qr,dns,folder}.rs` and checked against the code before anything is written. The conformance suite (`conformance/README.md`, checks 12 to 15) runs the Rust and JavaScript implementations of each carrier against them.
+
+### Regenerating
+
+```
+cargo run -p nightside-carriers --example file-vectors --features file,drop
+cargo run -p nightside-carriers --example qr-vectors --features qr
+cargo run -p nightside-carriers --example dns-vectors --features dns,drop,test-util
+cargo run -p nightside-carriers --example folder-vectors --features folder,drop
+```
+
+Running each twice writes identical files, and `cargo test -p nightside-carriers --all-features` regenerates every file in memory and compares it byte for byte with the one on disk. `dns-vectors --check` writes nothing and fails if any file differs.

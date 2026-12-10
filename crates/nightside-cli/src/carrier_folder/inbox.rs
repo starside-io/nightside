@@ -15,6 +15,7 @@ use nightside_carriers::folder::{
 use nightside_core::{EnvelopeId, open_head};
 
 use super::{folder_dir, now, only, unix};
+use crate::cmd_inbox::{already_stored, message_comment};
 use crate::cmd_open::{PartFail, open_message, open_part, place, write_parts};
 use crate::envfile::EnvelopeFile;
 use crate::error::CliError;
@@ -187,15 +188,7 @@ fn held(out_dir: &Path, id: &str) -> Result<bool, CliError> {
     if out_dir.join(format!("{id}{MESSAGE_SUFFIX}")).exists() {
         return Ok(true);
     }
-    let dir = out_dir.join(id);
-    match fs::read_dir(&dir) {
-        Ok(mut entries) => Ok(entries.next().is_some()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(CliError::failure(format!(
-            "cannot read {}: {e}",
-            dir.display()
-        ))),
-    }
+    already_stored(&out_dir.join(id))
 }
 
 /// How long ago a time was, for a report.
@@ -312,20 +305,6 @@ fn not_opened(
         }
     }
     Ok(())
-}
-
-/// The comment before a message's printed manifest, as `inbox` prints it
-/// for a drop.
-fn message_comment(text: &str, reply: bool) -> String {
-    let mut comment = format!(
-        "message {text}: part n is written to part-n in the directory {text} of the output directory"
-    );
-    if reply {
-        comment.push_str(
-            ", and what a reply needs to reply-to there ('nightside reply --to-message DIR')",
-        );
-    }
-    comment
 }
 
 /// F4 step 5 for a failed message: the envelope is stored as

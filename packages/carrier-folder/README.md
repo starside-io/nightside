@@ -2,7 +2,9 @@
 
 The folder carrier for Nightside, for Node: senders write sealed messages into a shared folder (a network share, a synced folder, a mounted bucket, a USB stick) as `{id}.nightside`, and the owner reads, stores and removes them. There is no server: the file system is the carrier. See [spec/carriers/folder.md](https://github.com/starside-io/nightside/blob/main/spec/carriers/folder.md).
 
-ESM only, Node only (it uses `node:fs`), no side effects at import. Its only runtime dependency is `@starside-io/nightside`, whose WebAssembly build decodes envelopes and computes envelope ids: nothing is decoded or hashed in JavaScript.
+Built for 0.5, not yet released: the package is private in this repository and not on npm yet.
+
+ESM only, Node only (it uses `node:fs`), no side effects at import. Its only runtime dependency is `@starside-io/nightside`, whose WebAssembly build decodes envelopes and computes envelope ids (the public `envelopeId` of `@starside-io/nightside/armor`): nothing is decoded or hashed in JavaScript.
 
 ## Sending
 
@@ -56,7 +58,7 @@ for (const { name, id } of messages) {
 | `report` | the bytes are another envelope (`found`) than the name says             | leave it, report it, never open it                                                       |
 | `open`   | the bytes are the envelope the name says                                | store it, open it, then `removeMessage`                                                  |
 
-Keep your own record of the ids you hold, so that a message written again after you removed it is not opened twice. Use file times only for display, and for the one rule that needs them: a temporary name (`listMessages(dir).temporaries`) more than 86,400 seconds old was never finished and may be removed.
+Keep your own record of the ids you hold, so that a message written again after you removed it is not opened twice. Use file times only for display, and for the two rules that need them: a file that still does not decode after 86,400 seconds is reported (`leave` above), and a temporary name (`listMessages(dir).temporaries`) more than 86,400 seconds old was never finished and may be removed.
 
 ## API
 

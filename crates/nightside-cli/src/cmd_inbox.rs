@@ -42,7 +42,7 @@ Usage: nightside inbox --at WHERE [--key KEYFILE] --out-dir DIR
          [--tor-proxy socks5h://HOST:PORT] [--via onion|http]
        nightside inbox --at WHERE [--key KEYFILE] --list [--doh URL]
          [--tor-proxy socks5h://HOST:PORT] [--via onion|http]
-       nightside inbox --folder DIR [--key KEYFILE] --out-dir DIR
+       nightside inbox --folder FOLDER [--key KEYFILE] --out-dir DIR
          [--no-ack]
 
 Fetch and verify the drop's descriptor, check that its owner key is the key
@@ -93,25 +93,32 @@ deletes, messages that failed to open.
 A request refused with 401 is often a clock more than 300 seconds off; the
 error shows the drop's Date and this computer's clock.
 
-Folders (spec/carriers/folder.md). With --folder DIR instead of --at, read
-the messages senders wrote into the folder DIR (ID.nightside, ID the
+Folders (spec/carriers/folder.md). With --folder FOLDER instead of --at,
+read the messages senders wrote into FOLDER (ID.nightside, ID the
 envelope id): each one whose bytes give that id is opened and written to
-the output directory as above, then removed from DIR, its only
-acknowledgement; with --no-ack nothing is removed. A file that does not
-decode yet (still arriving) is left for the next run, and one whose
-bytes give another id is left and reported. A message already in the
-output directory is not opened again, and is removed.
+DIR as above, then removed from FOLDER, its only acknowledgement. A
+message that fails to open is reported, its envelope stored as
+DIR/<id>.nightside ('nightside open' can try it again), and removed from
+FOLDER too. Unfinished temporary files a sender left (.ID.R.tmp) are
+removed once they are more than a day (86,400 seconds) old. With --no-ack
+nothing is removed. A file that does not decode yet (still arriving) is
+left for the next run, and reported once it is more than a day old; one
+whose bytes give another id is left and reported. A message already in
+DIR (DIR/<id> or DIR/<id>.nightside) is not opened again, and is removed.
+DIR must not be inside FOLDER. The run ends with an error when a file
+needs attention.
 
 Options:
   --at WHERE      The drop's URL, key address or name address, or a
                   descriptor file
-  --folder DIR    Read the messages in the folder DIR instead of a drop
+  --folder FOLDER Read the messages in FOLDER instead of a drop
   --doh URL       The DNS over HTTPS server for a name address (see
                   'nightside send --help')
   --key KEYFILE   Key file (default: the key file 'init' writes)
   --out-dir DIR   Directory for the messages, created (0700) if missing
   --list          Only list the messages
-  --no-ack        Do not acknowledge anything
+  --no-ack        Do not acknowledge anything (with --folder: remove
+                  nothing)
   --ack-failed    Also acknowledge messages that failed to open
 
 Tor:
@@ -298,7 +305,7 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
 }
 
 /// The comment before a message's printed manifest.
-fn message_comment(text: &str, reply: bool) -> String {
+pub(crate) fn message_comment(text: &str, reply: bool) -> String {
     let mut comment = format!(
         "message {text}: part n is written to part-n in the directory {text} of the output directory"
     );
@@ -312,7 +319,7 @@ fn message_comment(text: &str, reply: bool) -> String {
 
 /// Whether `dir` exists and holds at least one entry: a message an
 /// earlier run wrote. An empty directory is what a failed write leaves.
-fn already_stored(dir: &Path) -> Result<bool, CliError> {
+pub(crate) fn already_stored(dir: &Path) -> Result<bool, CliError> {
     match fs::read_dir(dir) {
         Ok(mut entries) => Ok(entries.next().is_some()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),

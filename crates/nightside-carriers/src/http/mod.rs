@@ -35,6 +35,8 @@ pub mod form;
 pub mod handler;
 #[cfg(feature = "drop")]
 pub mod page;
+#[cfg(any(feature = "drop", all(feature = "folder", feature = "client")))]
+pub(crate) mod public;
 pub mod store;
 #[cfg(feature = "drop")]
 pub mod upload;

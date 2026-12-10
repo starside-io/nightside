@@ -2,7 +2,7 @@
 
 The `nightside` binary. Every cryptographic step and all CBOR encoding and decoding happen in `nightside-core`, and every HTTP carrier request and response check in `nightside-carriers`; this crate adds file I/O, OS entropy (`getrandom`), argument parsing, the key file, the `inspect` printer, the armor text form through `nightside-armor`, key and name addresses through `nightside-discovery` and, for the commands that reach a drop (`send`, `inbox`, `receipt`, `reply`), an HTTP client that moves bytes, directly or through a Tor the user runs. Every other command works on local files only.
 
-The released packages are 0.4.0, which carry the 0.3 work and the 0.4 work together (there was no 0.3.0 release). Large messages, resume and streaming (0.3), and key and name addresses, receipts and replies (0.4) ship from 0.4.0 on, and so does anything in sections marked "from 0.3" or "from 0.4".
+The released packages are 0.4.0, which carry the 0.3 work and the 0.4 work together (there was no 0.3.0 release). Large messages, resume and streaming (0.3), and key and name addresses, receipts and replies (0.4) ship from 0.4.0 on, and so does anything in sections marked "from 0.3" or "from 0.4". The file, QR, DNS and folder carriers are built on the 0.5 branch, not yet released: sections marked "0.5, not yet released" describe them.
 
 ## Commands
 
@@ -10,14 +10,15 @@ The released packages are 0.4.0, which carry the 0.3 work and the 0.4 work toget
 |---|---|
 | `nightside init [--dir DIR]` | Generates owner keys (Ed25519 and ML-DSA-87) and one device key with a key pair for each launch suite (mlkem1024-p384 and xwing) under a random 8-byte kid. Writes them to a new key file `DIR/key.cbor` (mode 0600, directory 0700) and prints the owner fingerprint and the key file path. |
 | `nightside descriptor --out FILE [--key KEYFILE] ...` | Builds a descriptor from the key file's public keys and the options, signs it, verifies the result and writes it. `--print-dns DESCRIPTOR` prints the DNS record of a name address instead. |
-| `nightside seal --to DESCRIPTOR --out FILE ...` | Verifies the descriptor, then seals a message and files to every recipient with a key for the chosen suite. `--armor` writes the envelope as armor text. |
+| `nightside seal --to DESCRIPTOR --out FILE\|DIR ...` | Verifies the descriptor, then seals a message and files to every recipient with a key for the chosen suite. `--armor` writes the envelope as armor text. Given a directory, writes `DIR/<id>.nightside`. |
 | `nightside open ENVELOPE --out-dir DIR [--key KEYFILE]` | Opens an envelope, binary or armored, with every device key in the key file, prints the manifest and writes part n to `DIR/part-n`. |
-| `nightside send --to WHERE ...` | Fetches and verifies a drop's descriptor, seals as `seal` does, and posts the envelope to the drop. Prints the envelope id. |
-| `nightside inbox --at WHERE --out-dir DIR [--key KEYFILE]` | Lists, fetches, opens and acknowledges the owner's messages at a drop, writing each as `open` does. `--list` only lists. |
+| `nightside send --to WHERE ...` | Fetches and verifies a drop's descriptor, seals as `seal` does, and posts the envelope to the drop. Prints the envelope id. `--via dns` sends it as DNS queries; `--folder DIR` writes it into a folder instead. |
+| `nightside inbox --at WHERE --out-dir DIR [--key KEYFILE]` | Lists, fetches, opens and acknowledges the owner's messages at a drop, writing each as `open` does. `--list` only lists. `--folder FOLDER` reads a folder instead of a drop. |
 | `nightside receipt --at WHERE [WORD...]` | The sender asks the drop about a message sent with a receipt, with its ten words, and reads the owner's verified reply. |
 | `nightside reply --at WHERE --to-message DIR --message FILE` | The owner answers a fetched message: seals a reply to its reply key, signs it with both owner keys and posts it. |
 | `nightside inspect FILE [--as KIND] [--full]` | Prints an object in CBOR diagnostic notation with field names as comments. |
 | `nightside fingerprint FILE` | Prints the owner fingerprint of a descriptor or key file. |
+| `nightside qr FILE [--svg DIR \| --text]` | Shows a sealed message or a descriptor as QR codes on the terminal, as SVG files or as frame texts. `--read --out FILE` reads frames back. |
 
 `nightside <command> --help` lists every option of a command. `--version` prints the version.
 
@@ -205,6 +206,46 @@ nightside send --to http://exampleabcxyz.onion/v1 --fingerprint FP \
 - An `https` address through Tor runs TLS over the tunnel, with the certificate checked as for any other address.
 - `--insecure-plain-http-loopback` and `--tor-proxy` exclude each other.
 - The proxy is never taken from environment variables such as `ALL_PROXY`.
+
+### The file carrier (0.5, not yet released)
+
+`seal --out DIR`, given an existing directory, writes `DIR/<id>.nightside`, `<id>` the envelope id (spec/carriers/file.md, E2), under a hidden temporary name that is renamed once every byte is written and synced, with its modification time set to the start of the hour (E4). An existing `<id>.nightside` is never overwritten. With `--armor` the file holds the armor block. A file's kind is read from its first byte (E3): `open` refuses a descriptor, and `seal --to` and a descriptor file given to `send`, `inbox`, `receipt` or `reply` refuse a message, with an error that names what was found. A message sealed with a receipt to a file gets a note that the receipt works only once the file reaches a drop.
+
+```sh
+nightside seal --to descriptor.cbor --out outbox/ --message note.txt
+```
+
+### qr (0.5, not yet released)
+
+`nightside qr FILE [--svg DIR | --text] [--frame-bytes N] [--level L|M|Q|H]` shows FILE, a sealed message (binary or armor) or a signed descriptor, as numbered QR codes (spec/carriers/qr.md), drawn on the terminal for a dark background. `--svg DIR` writes one SVG file per code instead, `--text` prints the frame texts, one per line. `--frame-bytes` (16 to 2667, default 1000) and `--level` (default M; Q for print) set the payload per code and the error correction. A message that carries a receipt gets a note that the receipt cannot be checked over QR codes.
+
+`nightside qr --read --out FILE` reads frames as lines of text from standard input (from a scanner that types, or pasted), in any order, and writes the message or descriptor once every frame of its set is read and its tag checks (Q4). Progress and the missing codes go to standard error; a line that holds an address is named as one.
+
+```sh
+nightside qr message.nightside --text > frames.txt
+nightside qr --read --out message.nightside < frames.txt
+```
+
+### DNS (0.5, not yet released)
+
+`nightside send --to WHERE --via dns [--dns-server ADDR:PORT] [--doh URL]` seals as usual and sends the envelope as DNS queries for names under the zone of the descriptor's first `dns` carrier (spec/carriers/dns.md, N3), which the drop answers as the zone's name server. The queries go through the system resolver (the `nameserver` lines of `/etc/resolv.conf`; there is none on Windows), to the server `--dns-server` names over UDP (TCP after a truncated answer), or with `--doh` as DNS over HTTPS. One frame at a time, each resent after 10 seconds without an answer, up to 5 times; after `busy` or `full` the same frame waits at least 60 seconds, up to 5 times. Only when asked, never as a fallback, and never with `--tor-proxy`: every resolver on the way sees the whole sealed message. An envelope over the zone's cap (at most 4,096 bytes) is refused before anything is sealed. A message with a receipt gets a note that the receipt is checked over the web or Tor, and makes more queries.
+
+```sh
+nightside send --to https://drop.example.com/v1 --via dns --message note.txt --no-receipt
+```
+
+`nightside descriptor` refuses to sign a `dns` carrier without an `http` or `onion` carrier (N2): the owner reads messages sent by DNS over HTTP.
+
+### Folders (0.5, not yet released)
+
+`nightside send --folder DIR [--to DESCRIPTOR] [--fingerprint FP] ...` seals to the descriptor file `--to` gives, or else to `DIR/nightside-descriptor.cbor` (verified, and pinned with `--fingerprint` or shown as unpinned, spec/carriers/folder.md F6), checks the envelope as a drop would (F5), and writes it as `DIR/<id>.nightside` (F3): a hidden temporary name, then a hard link that fails when the name exists, or a plain rename where links are not supported. A message already there is not written again. It carries no receipt. Nothing goes over the network.
+
+`nightside inbox --folder FOLDER --out-dir DIR [--key KEYFILE] [--no-ack]` reads every `<id>.nightside` in FOLDER whose bytes give that id (F4), opens and writes it to `DIR/<id>` as `inbox` does for a drop, then removes it from FOLDER. A message that fails to open is stored as `DIR/<id>.nightside` and removed too; unfinished temporary files more than a day old are removed; a file that does not decode yet is left for the next run; a file under another envelope's name is left and reported. `--no-ack` removes nothing. DIR must not be inside FOLDER.
+
+```sh
+nightside send --folder /mnt/share/tips --fingerprint FP --message note.txt
+nightside inbox --folder /mnt/share/tips --out-dir ~/tips
+```
 
 ### inspect
 

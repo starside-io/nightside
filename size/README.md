@@ -10,7 +10,7 @@ Entries and sections for 0.3 and 0.4 (marked "from 0.3" or "from 0.4" where they
 - `nightside-wasm/sender` (sealing and sending, no opening or signing), `nightside-wasm/owner` (also opens and signs owner requests), `nightside-wasm/drop` (the drop's request handler: verification only) and `nightside-wasm/form` (the copy of the sender module that the one-file form script loads, `packages/form/dist/nightside-form.wasm`)
 - From 0.4, `nightside-wasm/form-reply` and `nightside-wasm/form-discovery`: the copies of the reply and discovery modules that the one-file form script loads on demand (`packages/form/dist/nightside-form-reply.wasm`, `packages/form/dist/nightside-form-discovery.wasm`)
 
-The 0.5 carrier packages keep their budgets in files of their own, read after `budgets.json`, in the same format: `carriers/file.json` (`@starside-io/nightside-carrier-file`), `carriers/qr.json` (`@starside-io/nightside-carrier-qr`), `carriers/dns.json` (`@starside-io/nightside-carrier-dns` and its `/server` entry) and `carriers/folder.json` (`@starside-io/nightside-carrier-folder`). Each is `null` until its package is built.
+The 0.5 carrier packages keep their budgets in files of their own, read after `budgets.json`, in the same format: `carriers/file.json` (`@starside-io/nightside-carrier-file`), `carriers/qr.json` (`@starside-io/nightside-carrier-qr`), `carriers/dns.json` (`@starside-io/nightside-carrier-dns` and its `/server` entry) and `carriers/folder.json` (`@starside-io/nightside-carrier-folder`). Each package is built on the 0.5 branch, not yet released, and each budget is set; the measurements and the one reset are below.
 
 Budgets are checked on every pull request by `measure.mjs` (run `pnpm build` first, then `node size/measure.mjs`). Going over a budget fails CI and needs a written reason.
 
@@ -164,3 +164,13 @@ What grew:
 - The module copies are byte for byte the `reply` and `discovery` builds of `@starside-io/nightside`; the sender module and its copy are unchanged.
 
 On 2026-12-10 the `@starside-io/nightside-drop` budget was reset by the rule above, from 12,288 to 15,360 bytes, for the commit function the DNS carrier's name server needs (`Drop.commit`, spec/carriers/dns.md N4): the entry grew from 11,965 to 12,298 bytes gzip (46,379 to 49,290 raw), made of `commit` itself (about 150 bytes gzip of unminified code driving the same store steps as `handle`) and the wasm-bindgen glue of the drop build's new `commit` binding (about 190). The `nightside-wasm/drop` module, with the new binding, measures 138,127 bytes gzip, within its budget of 139,264.
+
+On 2026-12-10, for the 0.5 carrier packages (built on the 0.5 branch, not yet released), every budget in `carriers/*.json` is set, and the `@starside-io/nightside-carrier-folder` budget was reset by the rule above, from 8,192 to 23,552 bytes: its envelope id now comes from the public `envelopeId` of `@starside-io/nightside/armor` instead of a dynamic import of the package's internal sender glue by file URL, which `measure.mjs` did not follow. The entry grew to 21,137 bytes gzip (122,653 raw), almost all of it the `/armor` entry and its glue (15,640 gzip), the same import `@starside-io/nightside-carrier-file` already counts. Measured that day, bytes gzip (raw in parentheses), and budget:
+
+| id | gzip | budget |
+|---|---|---|
+| `@starside-io/nightside-carrier-file` | 18197 (115653) | 19456 |
+| `@starside-io/nightside-carrier-qr` | 9033 (27491) | 10000 |
+| `@starside-io/nightside-carrier-dns` | 11621 (33611) | 14336 |
+| `@starside-io/nightside-carrier-dns/server` | 11725 (35062) | 14336 |
+| `@starside-io/nightside-carrier-folder` | 21137 (122653) | 23552 |

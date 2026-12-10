@@ -2,7 +2,9 @@
 
 The QR carrier for Nightside: a sealed message or a signed descriptor split into numbered frames, one per QR code, put back together in any order, with the project's own QR encoder (alphanumeric mode only) that returns the module matrix and an SVG string. See [spec/carriers/qr.md](https://github.com/starside-io/nightside/blob/main/spec/carriers/qr.md).
 
-It does not read images: a page uses the platform's barcode reader where there is one (`BarcodeDetector`), or the application supplies the scanned text. ESM only, no runtime dependency. The tag of a set is SHA-256 from Web Crypto (`crypto.subtle`), in browsers and in Node.
+Built for 0.5, not yet released: the package is private in this repository and not on npm yet.
+
+It does not read images: a page uses the platform's barcode reader where there is one (`BarcodeDetector`), or the application supplies the scanned text. ESM only, no runtime dependency. The tag of a set is SHA-256 from Web Crypto (`crypto.subtle`), in browsers and in Node: a checksum that the set was put back together right, not a security check (Q3).
 
 ```js
 import { encode, frames, Reader, toSvg } from "@starside-io/nightside-carrier-qr";

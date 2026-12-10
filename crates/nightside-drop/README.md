@@ -26,6 +26,7 @@ nightside-drop --descriptor descriptor.cbor --store /var/lib/nightside --listen 
 | `--no-uploads` | Take no uploads: `POST {addr}/uploads` and every path under `{addr}/uploads/` are 404. Uploads are otherwise on when the descriptor's `limits.message` is larger than its `limits.compact` (decision 51). Reading by head and chunk stays on. See [Uploads](#uploads). |
 | `--max-open-uploads COUNT` | Hold at most COUNT uploads at once; a new upload over it gets 503 `full` (H27). An upload counts until it expires, 25 hours after its open hour at most, committed or not. Default: no cap. Not with `--no-uploads`. |
 | `--no-receipts` | Keep no receipts: file none at commit or ack, and answer `GET {addr}/receipts/{token}` and `POST {addr}/replies/{receipt-id}` with 404, as a drop before 0.4 does. Messages are taken either way. See [Receipts and replies](#receipts-and-replies-from-04). |
+| `--dns-listen ADDR:PORT` | Only in a drop built with the `dns` feature (0.5, not yet released): also answer DNS on ADDR:PORT, UDP and TCP, as the authoritative name server of every zone of the descriptor's `dns` carriers, committing the messages it receives into the same store. See [DNS](#dns-05-not-yet-released). |
 | `--insecure-test-clock SECONDS` | Test only: every request is handled as if the time were SECONDS. Prints a warning. Never for a real drop. |
 
 At start the drop decodes the descriptor, verifies both owner signatures, refuses a descriptor that offers `secret`, `report`, `hook` or `agent` (H11), and checks every `http` and `onion` address (H2). If any check fails it prints one line, `nightside-drop: refusing to start: <reason>`, and exits with 1. Otherwise it prints:
@@ -129,6 +130,14 @@ H14 allows the commit hour and nothing finer. The drop sets each new file's acce
 - A filesystem journal, snapshots, backups, and the bytes of deleted files until they are overwritten.
 
 These fall under the specification's "What a drop cannot control". Put the store on an encrypted volume, mount it `noatime`, and keep it out of backups.
+
+## DNS (0.5, not yet released)
+
+The `dns` feature, off by default and adding no crate, builds the DNS carrier's name server (spec/carriers/dns.md, N4): `cargo install nightside-drop --features dns`. With `--dns-listen 0.0.0.0:53` the drop answers frame queries for the zones of the descriptor's `dns` carriers, joins each message, checks it exactly as `POST {addr}/messages` does and commits it into the same store, so the owner reads it with `nightside inbox` over the drop's `http` or `onion` address. It refuses to start if the descriptor lists no `dns` carrier; `nightside descriptor` already refuses a `dns` carrier without an `http` or `onion` one. On start it also prints `dns listening ADDR:PORT`.
+
+To delegate a zone, add `NS` records for it in the parent zone that point to a host name whose `A` or `AAAA` record is this drop's public address, for example `in.drop.example.com. NS ns.drop.example.com.` in `drop.example.com`, with `ns.drop.example.com. A 192.0.2.1`. The drop then answers every query under `in.drop.example.com` on port 53, UDP and TCP, which must be reachable from the internet.
+
+Assemblies are kept in memory only, at most 64 open and 4,096 done per zone, each for 600 seconds; nothing about a frame is written to the store or the log. With `--log`, one line per frame: the hour, `dns` and the answer text, never a query name, a resolver address or a tag. The drop has no rate limiter, so a flood of first frames can fill the 64 open assemblies and make real senders get `busy` for up to 600 seconds (N11).
 
 ## What it logs
 

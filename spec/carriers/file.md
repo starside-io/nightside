@@ -1,6 +1,6 @@
 # File carrier
 
-File carrier for wire version 1. Sections E1 to E8 below are normative for wire version 1 and planned for 0.5, not built. Normative together with [spec/schema.md](../schema.md), [spec/sealing.md](../sealing.md) and [spec/armor.md](../armor.md).
+File carrier for wire version 1. Sections E1 to E8 below are normative for wire version 1 and built for 0.5, not yet released. Normative together with [spec/schema.md](../schema.md), [spec/sealing.md](../sealing.md) and [spec/armor.md](../armor.md).
 
 ## Scope
 
@@ -91,7 +91,7 @@ The file carrier has no carrier kind and is never listed in a descriptor's `carr
 
 ## Receipts and replies
 
-- **Receipts.** Not available on this carrier: a receipt is filed and checked by a drop ([spec/carriers/http.md, H32](http.md#receipts-get-addrreceiptstoken-h32)), and a file reaches no drop. A file that later reaches a drop that offers receipts (the sender uploads it with `POST {addr}/file`, or posts it with `POST {addr}/messages`) has its receipt filed there as for any message. A writer that sets a receipt on a message it writes to a file MUST say, when it shows the phrase, that the receipt works only once the file reaches a drop, and which drop.
+- **Receipts.** Not available on this carrier: a receipt is filed and checked by a drop ([spec/carriers/http.md, H32](http.md#receipts-get-addrreceiptstoken-h32)), and a file reaches no drop. A file that later reaches a drop that offers receipts (the sender uploads it with `POST {addr}/file`, or posts it with `POST {addr}/messages`) has its receipt filed there as for any message. A writer that sets a receipt on a message it writes to a file MUST say, when it shows the phrase, that the receipt works only once the file reaches a drop, and which drop. The reference CLI's `seal` does so on standard error, right after the phrase: a note that the receipt works only once the file reaches a drop that offers receipts, then the drop address to ask with, which is the drop the file is given to, with the descriptor's first http (else onion) address as a hint.
 - **Replies.** Not available on this carrier, for the same reason: a reply is filed under a receipt on a drop (H33).
 
 ## Threat notes
@@ -111,11 +111,11 @@ What a file does not reveal: the content, any part's name or type, the sender's 
 ## Packages (informative)
 
 - Rust: a `file` feature of `nightside-carriers`, with no I/O and no dependency: the first-byte rule of E3 (taking `nightside-armor` for A3, as the drop feature already does), the default name of E2, and the reader steps of E7. The CLI does the file I/O: `seal --out` writes `{id}.nightside` by temporary name and rename when given a directory, `open` and `inspect` read any form, and `seal --to` takes a descriptor file.
-- npm: `@starside-io/nightside-carrier-file`, ESM only, `"sideEffects": false`, no runtime dependency beyond `@starside-io/nightside`: `readFile(bytes)` returning `{kind: "envelope" | "descriptor", bytes}`, `fileName(envelope)`, and `toBlob(envelope, form)` for a browser download with the media types of E2. It reads and writes no file system itself: the caller passes bytes.
+- npm: `@starside-io/nightside-carrier-file`, ESM only, `"sideEffects": false`, no runtime dependency beyond `@starside-io/nightside`: `fileKind(bytes)` (E3), `readFile(bytes, {expect, compactCap})` returning `{kind: "envelope", form, bytes}` or `{kind: "descriptor", bytes}`, `fileName(envelope)` (E2, with the public `envelopeId` of `@starside-io/nightside/armor`), and `toBlob(envelope, form)` for a browser download with the media types of E2. It reads and writes no file system itself: the caller passes bytes.
 
 ## Test vectors
 
-Test vectors for the file carrier go under `test-vectors/v1/file/`, with an `index.json` in the style of the other sets: for each vector a name, the input file, and either what it must read as (`envelope` with the envelope file it equals, or `descriptor` with the descriptor file it equals) or the failure it must give and the rule it breaks. They are not in the repository yet. They MUST cover at least:
+Test vectors for the file carrier are under `test-vectors/v1/file/`, with an `index.json` in the style of the other sets: for each vector a name, the input file, and either what it must read as (`envelope` with the envelope file it equals, or `descriptor` with the descriptor file it equals) or the failure it must give and the rule it breaks. They MUST cover at least:
 
 - E3, kinds: a binary envelope (`sealed/xwing-one-recipient.cbor`); the same envelope armored (`armor/` canonical block); a signed descriptor (`signed/minimal.cbor`); an empty file; a file that starts with a byte order mark and an armor block; a file whose first byte is 0x9C to 0x9F (an array head of indefinite length or reserved: read as armor, and invalid); a file whose first byte is 0xBF (an indefinite map: read as armor, and invalid).
 - E3, expected kind: a descriptor given where a message is expected, and a message given where a descriptor is expected, each refused.

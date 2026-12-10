@@ -32,13 +32,15 @@ Usage: nightside send --to WHERE [--fingerprint FP] [--type TYPE]
          [--file PATH]... [--no-receipt] [--out FILE] [--state-dir DIR]
          [--doh URL] [--tor-proxy socks5h://HOST:PORT] [--via onion|http]
        nightside send --to WHERE --via dns [--dns-server ADDR:PORT]
-         [--doh URL] [sealing options as above]
-       nightside send --folder DIR [--to DESCRIPTOR] [--fingerprint FP]
-         [sealing options as above]
+         [--doh URL] [--out FILE] [sealing options]
+       nightside send --folder DIR [--to DESCRIPTOR] [sealing options]
        nightside send --resume ID [--state-dir DIR]
          [--tor-proxy socks5h://HOST:PORT]
        nightside send --pending [--state-dir DIR]
        nightside send --discard ID [--state-dir DIR]
+
+The sealing options are --fingerprint, --type, --profile, --suite,
+--from, --message, --file and --no-receipt.
 
 Fetch and verify the owner's descriptor, seal the message and files to it
 exactly as 'seal' does, and send the envelope to the drop. Print the
@@ -126,13 +128,17 @@ sent, and so is --via dns with --tor-proxy.
 
 Folders (spec/carriers/folder.md). With --folder DIR, the envelope is
 written to DIR as ID.nightside, ID the envelope id, under a temporary name
-renamed once complete; nothing is sent over the network. The descriptor
-is --to DESCRIPTOR, a file, or else DIR/nightside-descriptor.cbor, and is
-verified and pinned as any descriptor.
+renamed once complete; nothing is sent over the network. If DIR already
+holds ID.nightside, nothing is written. The descriptor is --to DESCRIPTOR,
+a descriptor file ('-' for standard input; not a URL or an address), or
+else DIR/nightside-descriptor.cbor, and is verified and pinned as any
+descriptor. A message written to a folder carries no receipt, whatever
+its profile: a receipt is filed and checked by a drop, and a folder has
+none. The envelope may be as large as the descriptor's limits.message.
 
 Options:
   --to WHERE         The drop's URL, key address or name address, or a
-                     descriptor file
+                     descriptor file; with --folder, a descriptor file
   --fingerprint FP   The owner fingerprint you expect (52 characters). If
                      given and the descriptor's (or the key address's, or
                      the record's) differs, nothing is sealed. If not given,

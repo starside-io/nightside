@@ -5,8 +5,8 @@
 use std::ffi::{OsStr, OsString};
 
 use nightside_core::{
-    Carrier, Descriptor, IdMap, Limits, ProfileId, ProfileRules, Profiles, Recipient, Sha256,
-    SuiteId, UnsignedDescriptor, WIRE_VERSION,
+    Carrier, CarrierKind, Descriptor, IdMap, Limits, ProfileId, ProfileRules, Profiles, Recipient,
+    Sha256, SuiteId, UnsignedDescriptor, WIRE_VERSION,
 };
 
 use crate::args::{self, Opt, usage};
@@ -31,7 +31,9 @@ for standard output). FILE is never overwritten.
 Required:
   --out FILE             Where to write the descriptor
   --carrier KIND=ADDR    Add a carrier of KIND (http, onion, dns, relay) with
-                         its first address. Repeat for more carriers
+                         its first address. Repeat for more carriers. A dns
+                         carrier (ADDR is its zone) needs an http or onion
+                         carrier too, where the owner reads its messages
   --limit-compact BYTES  Largest compact envelope the drop takes, in bytes
   --limit-message BYTES  Largest message the drop takes, in bytes
   --accept TYPE          A message type the owner takes, such as tip/v1.
@@ -119,7 +121,6 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
 /// same parser a sender's client uses before it is printed.
 fn dns_record(descriptor: &Descriptor) -> Result<String, CliError> {
     use nightside_carriers::http::check_addr;
-    use nightside_core::CarrierKind;
     let fingerprint = descriptor
         .fingerprint()
         .map_err(|e| CliError::failure(format!("descriptor rejected: {e}")))?;
@@ -270,6 +271,15 @@ impl Options {
         }
         if carriers.is_empty() {
             return Err(usage(CMD, "missing required option --carrier"));
+        }
+        // spec/carriers/dns.md N2, decision 4: the owner reads messages
+        // sent by DNS over an http or onion address of the same drop.
+        let kinds = |k: &[CarrierKind]| carriers.iter().any(|c| k.contains(&c.kind));
+        if kinds(&[CarrierKind::Dns]) && !kinds(&[CarrierKind::Http, CarrierKind::Onion]) {
+            return Err(usage(
+                CMD,
+                "a dns carrier needs an http or onion carrier too: the owner reads the messages sent by DNS over HTTP (spec/carriers/dns.md N2); nothing signed",
+            ));
         }
         if profiles.is_empty() {
             return Err(usage(CMD, "missing required option --profile"));

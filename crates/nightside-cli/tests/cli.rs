@@ -716,6 +716,51 @@ fn descriptor_refuses_archive_off_tip() {
     assert!(help.contains("which must be tip"), "{help}");
 }
 
+/// spec/carriers/dns.md N2, decision 4: a dns carrier without an http
+/// or onion carrier is refused, and nothing is written; with one, signed.
+#[test]
+fn descriptor_refuses_dns_without_http_or_onion() {
+    let mut env = Env::new("dns-alone");
+    env.init("keys");
+    let key = env.dir.s("keys/key.cbor");
+    let sign = |env: &mut Env, out: &str, carriers: &[&str]| {
+        let out = env.dir.s(out);
+        let mut args = vec!["descriptor", "--key", &key, "--out", &out];
+        for carrier in carriers {
+            args.extend(["--carrier", carrier]);
+        }
+        args.extend([
+            "--limit-compact",
+            "262144",
+            "--limit-message",
+            "262144",
+            "--accept",
+            "tip/v1",
+            "--profile",
+            "tip",
+        ]);
+        let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        env.run(&args)
+    };
+    let res = sign(&mut env, "alone.cbor", &["dns=in.drop.example.com"]);
+    assert_eq!(res.code, 2, "{}", res.stderr);
+    assert!(
+        res.stderr
+            .contains("a dns carrier needs an http or onion carrier too"),
+        "{}",
+        res.stderr
+    );
+    assert!(!env.dir.path("alone.cbor").exists());
+    for other in [
+        "http=https://drop.example.com/v1",
+        "onion=http://exampleabcxyz.onion/v1",
+    ] {
+        sign(&mut env, "d.cbor", &["dns=in.drop.example.com", other]).ok();
+        fs::remove_file(env.dir.path("d.cbor")).unwrap();
+    }
+}
+
 #[test]
 fn usage_errors_exit_2() {
     let mut env = Env::new("usage");

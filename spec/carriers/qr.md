@@ -1,6 +1,6 @@
 # QR carrier
 
-QR carrier for wire version 1. Sections Q1 to Q9 below are normative for wire version 1 and planned for 0.5, not built. Normative together with [spec/schema.md](../schema.md) and [spec/sealing.md](../sealing.md).
+QR carrier for wire version 1. Sections Q1 to Q9 below are normative for wire version 1 and built for 0.5, not yet released. Normative together with [spec/schema.md](../schema.md) and [spec/sealing.md](../sealing.md).
 
 ## Scope
 
@@ -93,7 +93,7 @@ The QR carrier has no carrier kind and is never listed in a descriptor's `carrie
 
 ## Receipts and replies (Q8)
 
-- **Receipts.** Not available on this carrier: a receipt is filed and checked by a drop ([spec/carriers/http.md, H32](http.md#receipts-get-addrreceiptstoken-h32)), and a QR code reaches no drop. A writer SHOULD NOT set a receipt on a message sealed for QR unless the person asks: the reply key it implies ([spec/sealing.md, S18](../sealing.md#reply-key-s18)) adds about 1,200 bytes with `xwing` and 1,700 with `mlkem1024-p384` to the sealed manifest, one or two more codes, for a receipt nobody can check. This is the one place where a sender's client departs from the receipt default of [spec/carriers/http.md, H35](http.md#receipts-and-replies-in-clients-h35) (decision 7).
+- **Receipts.** Not available on this carrier: a receipt is filed and checked by a drop ([spec/carriers/http.md, H32](http.md#receipts-get-addrreceiptstoken-h32)), and a QR code reaches no drop. A writer SHOULD NOT set a receipt on a message sealed for QR unless the person asks: the reply key it implies ([spec/sealing.md, S18](../sealing.md#reply-key-s18)) adds about 1,200 bytes with `xwing` and 1,700 with `mlkem1024-p384` to the sealed manifest, one or two more codes, for a receipt nobody can check. This is the one place where a sender's client departs from the receipt default of [spec/carriers/http.md, H35](http.md#receipts-and-replies-in-clients-h35) (decision 7). The reference CLI seals first and shows codes second (`nightside seal`, then `nightside qr`), so it cannot leave the receipt out for QR on its own: when `nightside qr` is given a message that carries a receipt, it prints one note on standard error, that the receipt cannot be checked over QR codes and that sealing with `--no-receipt` gives fewer codes, and still draws the codes.
 - **Replies.** Not available on this carrier.
 
 ## Threat notes (Q9)
@@ -110,12 +110,12 @@ What a QR code does not reveal: the content, any part's name or type, or the sen
 
 ## Packages (informative)
 
-- Rust: a `qr` feature of `nightside-carriers`, with no I/O and no dependency: the frame codec of Q2 and Q3 (frames from a payload, a set builder that takes frame texts and returns progress, a damaged frame, or the payload). The CLI prints codes to a terminal or an SVG file with the project's own QR encoder, alphanumeric mode only, with no dependency (decision 8). The CLI reads frames as lines of text (from a scanner that types, or pasted from a phone), so it needs no camera code.
-- npm: `@starside-io/nightside-carrier-qr`, ESM only, `"sideEffects": false`, no runtime dependency: the same frame codec, and the project's own QR encoder, alphanumeric mode only, that returns the module matrix and an SVG string (decision 8). It does not read images: a page uses the platform's barcode reader where there is one (the `BarcodeDetector` interface in some browsers) or an application supplies the scanned text.
+- Rust: a `qr` feature of `nightside-carriers`, with no I/O and no dependency: the frame codec of Q2 and Q3 (frames from a payload, a set builder that takes frame texts and returns progress, a damaged frame, or the payload), and the project's own QR encoder. SHA-256 for the tag is passed in by the caller, so the feature links no hash; the CLI passes nightside-core's. The CLI prints codes to a terminal or an SVG file with that encoder, alphanumeric mode only, with no dependency (decision 8), or with `--text` the frame texts, one per line. The CLI reads frames as lines of text (from a scanner that types, or pasted from a phone), so it needs no camera code.
+- npm: `@starside-io/nightside-carrier-qr`, ESM only, `"sideEffects": false`, no runtime dependency: the same frame codec, and the project's own QR encoder, alphanumeric mode only, that returns the module matrix and an SVG string (decision 8). SHA-256 comes from the platform's Web Crypto (`crypto.subtle`), used for the frame tag only, which is a checksum and not a security check (Q3). It does not read images: a page uses the platform's barcode reader where there is one (the `BarcodeDetector` interface in some browsers) or an application supplies the scanned text.
 
 ## Test vectors
 
-Test vectors for the QR carrier go under `test-vectors/v1/qr/`, with an `index.json` in the style of the other sets: for each vector a name, the payload file, `F`, and the exact frame texts; or a list of frame texts in scan order and the result it must give (the payload file, or a named failure and the rule it breaks). They are not in the repository yet. They MUST cover at least:
+Test vectors for the QR carrier are under `test-vectors/v1/qr/`, with an `index.json` in the style of the other sets: for each vector a name, the payload file, `F`, and the exact frame texts; or a list of frame texts in scan order and the result it must give (the payload file, or a named failure and the rule it breaks). They MUST cover at least:
 
 Writer, byte for byte:
 

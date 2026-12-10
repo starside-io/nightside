@@ -2,6 +2,8 @@
 
 The file carrier for Nightside: a sealed message or a signed descriptor as a file, told apart by its first byte, named `{id}.nightside`, and offered as a browser download with the right media type. It reads and writes no file system itself: the caller passes bytes. See [spec/carriers/file.md](https://github.com/starside-io/nightside/blob/main/spec/carriers/file.md).
 
+Built for 0.5, not yet released: the package is private in this repository and not on npm yet.
+
 ESM only, no side effects. Its one dependency is `@starside-io/nightside`, whose `/armor` entry reads and writes armor text in WebAssembly, loaded on the first armor call only.
 
 ## Use

@@ -13,7 +13,7 @@
 //! - [`time`]: the clock and the two time formats.
 //! - `signal` (Unix): `SIGTERM` and `SIGINT` as a clean stop.
 //! - `dns` (feature `dns`): the DNS carrier's name server
-//!   (spec/carriers/dns.md, N4), started by `--dns-listen`. Not built yet.
+//!   (spec/carriers/dns.md, N4), started by `--dns-listen`.
 //!
 //! The drop holds the owner's signed descriptor and sealed envelopes. It
 //! never holds a private key and has no option to load one.
@@ -158,12 +158,13 @@ Options:
                      before 0.4 does. Messages are taken either way
   --dns-listen ADDR:PORT
                      Also answer DNS on ADDR:PORT, UDP and TCP, as the
-                     authoritative name server of the zone of the
-                     descriptor's dns carrier (spec/carriers/dns.md),
+                     authoritative name server of every zone of the
+                     descriptor's dns carriers (spec/carriers/dns.md),
                      committing the messages it receives into the same
-                     store. ADDR is an IP address, such as 0.0.0.0:53.
-                     Only in a nightside-drop built with the dns feature.
-                     Off by default
+                     store. Refuses to start if the descriptor lists no
+                     dns carrier. ADDR is an IP address, such as
+                     0.0.0.0:53. Only in a nightside-drop built with the
+                     dns feature. Off by default
   -h, --help         Print this help
   -V, --version      Print the version
 

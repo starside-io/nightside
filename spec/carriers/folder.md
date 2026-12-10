@@ -1,6 +1,6 @@
 # Folder carrier
 
-Folder carrier for wire version 1. Sections F1 to F9 below are normative for wire version 1 and planned for 0.5, not built. Normative together with [spec/schema.md](../schema.md) and [spec/sealing.md](../sealing.md).
+Folder carrier for wire version 1. Sections F1 to F9 below are normative for wire version 1 and built for 0.5, not yet released. Normative together with [spec/schema.md](../schema.md) and [spec/sealing.md](../sealing.md).
 
 ## Scope
 
@@ -61,7 +61,7 @@ The owner's client, on each run (decision 4):
 5. Stores the envelope locally and opens it as [spec/sealing.md, S8](../sealing.md#opening-a-message-s8) says. A message that fails to open is stored and reported like any other, as an owner acknowledges a bad message on a drop ([spec/carriers/http.md, H10](http.md#ack-post-addrinboxack-h10)).
 6. **Removes** the file once the envelope is stored locally, unless the owner keeps an archive in the folder. Removing is the folder's only acknowledgement. The owner's client also removes a temporary name (`.{id}.{r}.tmp`) whose modification time is more than 86,400 seconds old: a sender that never finished it.
 
-The owner's client keeps its own record of the envelope ids it holds, as for any carrier ([spec/sealing.md, S9](../sealing.md#what-this-does-not-give-s9), "Replay"), so a message written again after it was removed is recognized and not opened twice. It MUST NOT use a file's times, owner or other metadata for anything but showing them.
+The owner's client keeps its own record of the envelope ids it holds, as for any carrier ([spec/sealing.md, S9](../sealing.md#what-this-does-not-give-s9), "Replay"), so a message written again after it was removed is recognized and not opened twice. It MUST NOT use a file's times, owner or other metadata for anything but showing them, with two exceptions: the modification time decides the two 86,400-second rules of steps 3 (reporting a file that still fails to decode) and 6 (removing an unfinished temporary file) (decision 8).
 
 **Expiry.** A folder enforces no expiry. The profile ttls of [spec/carriers/http.md, H11](http.md#profiles-expiry-and-archive-h11) are a drop's to enforce; in a folder a message stays until the owner removes it.
 
@@ -112,11 +112,11 @@ What a folder does not reveal: the content, any part's name or type, or the send
 ## Packages (informative)
 
 - Rust: a `folder` feature of `nightside-carriers`, with no I/O and no dependency: the names of F2 (making `{id}.nightside` and `.{id}.{r}.tmp`, telling a message name from anything else), and the reader decisions of F4 (given a name and bytes: open, skip, leave for later, or report). The file system calls are in the CLI, which already reads and writes files: `nightside send --folder PATH`, and `nightside inbox --folder PATH`, which reads, stores and removes. No new crate.
-- npm: `@starside-io/nightside-carrier-folder`, ESM only, `"sideEffects": false`, Node only (it uses `node:fs`), with `@starside-io/nightside` as its only runtime dependency: `writeMessage(folder, envelope)` and `readFolder(folder, {remove})`. Node's `fs.rename` overwrites an existing target, so the package uses `fs.link` followed by `fs.unlink` of the temporary name, which fails when the target exists, and falls back to the check and rename of F3 step 4 where links are not supported. A browser has no folder to write to without a person choosing one, so there is no browser entry point.
+- npm: `@starside-io/nightside-carrier-folder`, ESM only, `"sideEffects": false`, Node only (it uses `node:fs`), with `@starside-io/nightside` as its only runtime dependency: `writeMessage(folder, envelope)` (F3), `listMessages(folder)` (F4 step 1), `readMessage(folder, name, {held})` (F4 steps 2 to 4), `removeMessage(folder, id)` (F4 step 6) and `envelopeId(bytes)`, which computes the id with the public `envelopeId` of `@starside-io/nightside/armor`, plus the pure rules of F2 and F4 (names, classes, the stale rule). Node's `fs.rename` overwrites an existing target, so the package uses `fs.link` followed by `fs.unlink` of the temporary name, which fails when the target exists, and falls back to the check and rename of F3 step 4 where links are not supported. A browser has no folder to write to without a person choosing one, so there is no browser entry point.
 
 ## Test vectors
 
-Test vectors for the folder carrier go under `test-vectors/v1/folder/`, with an `index.json` in the style of the other sets: each vector is a folder listing (names and file contents, referring to existing envelope files) and the decisions the owner's reader must make for each name (open, skip, leave, report, remove), or for a sender, an envelope and the name it must write. They are not in the repository yet. They MUST cover at least:
+Test vectors for the folder carrier are under `test-vectors/v1/folder/`, with an `index.json` in the style of the other sets: each vector is a folder listing (names and file contents, referring to existing envelope files) and the decisions the owner's reader must make for each name (open, skip, leave, report, remove), or for a sender, an envelope and the name it must write. They MUST cover at least:
 
 - F2: for each sealed vector in `test-vectors/v1/sealed/`, the name `{id}.nightside`, byte for byte.
 - F2: names that are ignored: uppercase `{id}`, a 51- or 53-character id, a `1`, `8` or `9` in the id, `{id}.nightside.tmp`, `{id} (1).nightside`, `{id}.NIGHTSIDE`, a directory named `{id}.nightside`.
@@ -137,6 +137,7 @@ The owner answers by number. Taken as defaults for 0.5 under the owner's standin
 | 5 | Descriptor in the folder | Optional `nightside-descriptor.cbor`, verified and pinned like any descriptor | No descriptor in the folder; a descriptor required | Lets people who share a folder find the keys where they write, without trusting the folder for them |
 | 6 | Folder in the descriptor | Not listed; no carrier kind | A `folder` carrier kind with a path or URL address | A path in a public descriptor shows internal names to everyone; a new kind would make every 0.4 decoder reject the whole descriptor (spec/schema.md, decision 42) |
 | 7 | Replies on a folder | None in 0.5 | The owner writes a sealed reply file into the folder under the receipt id | A folder has no receipt to file a reply under |
+| 8 | File times in F4 | Shown only, except the modification time in the two 86,400-second rules (steps 3 and 6) | No age rules; a creation time | A reader needs some age to tell a file still arriving from one that never will, and the modification time is the one every file system and sync tool keeps |
 
 ## Sources
 

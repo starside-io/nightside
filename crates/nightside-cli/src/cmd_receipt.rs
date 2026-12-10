@@ -142,6 +142,12 @@ pub(crate) fn show_phrase(
             let hint = listed
                 .map(|a| format!(" (this descriptor lists {a})"))
                 .unwrap_or_default();
+            // spec/carriers/file.md, Receipts: a file reaches no drop on
+            // its own, so the phrase is good only once it does.
+            note(
+                io,
+                "this receipt works only once the file reaches a drop that offers receipts (sent with 'nightside send', or uploaded to the drop)",
+            )?;
             note(
                 io,
                 &format!("drop address: the address of the drop you give this file to{hint}"),

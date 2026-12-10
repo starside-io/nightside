@@ -1,6 +1,6 @@
 # DNS carrier
 
-DNS carrier for wire version 1, carrier kind `dns` (3). Sections N1 to N11 below are normative for wire version 1 and planned for 0.5, not built. Normative together with [spec/schema.md](../schema.md), [spec/sealing.md](../sealing.md) and [spec/carriers/http.md](http.md), whose drop checks, storage and inbox it reuses.
+DNS carrier for wire version 1, carrier kind `dns` (3). Sections N1 to N11 below are normative for wire version 1 and built for 0.5, not yet released. Normative together with [spec/schema.md](../schema.md), [spec/sealing.md](../sealing.md) and [spec/carriers/http.md](http.md), whose drop checks, storage and inbox it reuses.
 
 ## Scope
 
@@ -76,14 +76,14 @@ A DNS drop MUST take frames with any number of data labels and any slice length,
 
 The DNS drop is an authoritative name server for `{zone}` that is part of a drop: it commits into the drop's store, with the drop's descriptor, under the drop's rules (decision 6). It needs nothing a drop does not already have, plus a UDP and TCP listener on port 53.
 
-**Zone data.** It answers the zone's `SOA` and `NS` queries as any authoritative server does. The `SOA` record's MINIMUM field is 0, so a resolver does not cache a negative answer for a frame name (RFC 2308, section 5).
+**Zone data.** It answers the zone's `SOA` and `NS` queries as any authoritative server does. The `SOA` record's MINIMUM field is 0, so a resolver does not cache a negative answer for a frame name (RFC 2308, section 5). The `SOA` and `NS` records name the zone itself (`{zone}`) as the name server, and the `SOA` names `hostmaster.{zone}` as the mailbox: the descriptor does not say which host runs the name server, and resolvers reach it through the parent zone's delegation, never through these records (decision 12).
 
-**Names that are not frames.** For any name at or under `{zone}` that is not a TXT query for a valid frame name, it answers NOERROR with no answer records, never NXDOMAIN. A resolver doing QNAME minimisation first asks for `{tag}.{zone}` and other shorter names; an NXDOMAIN there would tell it that nothing exists below, and it would stop (RFC 8020, section 2). A frame name asked with another query type gets the same empty answer and is not processed (decision 7).
+**Names that are not frames.** For any name at or under `{zone}` that is not a TXT query for a frame attempt (defined below), it answers NOERROR with no answer records, never NXDOMAIN. A resolver doing QNAME minimisation first asks for `{tag}.{zone}` and other shorter names; an NXDOMAIN there would tell it that nothing exists below, and it would stop (RFC 8020, section 2). A frame name asked with another query type gets the same empty answer and is not processed (decision 7). Which TXT names are frames is decided by their number of labels below `{zone}` (decision 13): a TXT query with three or more labels below the zone is a frame attempt and goes through the steps below, so it gets `malformed` at step 2 when it does not parse as a `frame-name`; a name with fewer labels below the zone (`{zone}` itself, `{tag}.{zone}`, `{index}-{count}.{tag}.{zone}`, as a QNAME-minimising resolver asks them) is not a frame and gets the empty NOERROR answer.
 
-**Frames.** For a TXT query whose name, folded to lowercase, is a valid `frame-name` under `{zone}`, the DNS drop processes the frame and answers with one TXT record (N5). It keeps, in memory only, one assembly per `tag`:
+**Frames.** For a TXT query that is a frame attempt, the DNS drop folds its name to lowercase, processes the frame and answers with one TXT record (N5). It keeps, in memory only, one assembly per `tag`:
 
-1. **Rate.** If the drop limits its rate (H14), a frame over the limit gets `busy`.
-2. **Grammar.** A name that does not match `frame-name`, an `index` greater than `count`, or data that is not valid base32 (a length whose remainder modulo 8 is 1, 3 or 6, or non-zero pad bits) gets `malformed`. Nothing is kept.
+1. **Rate.** If the drop limits its rate (H14), a frame over the limit gets `busy`. The reference drops (nightside-drop and `@starside-io/nightside-carrier-dns/server`) have no rate limiter yet, so this step never fires in them, and with their default bound of 64 open assemblies an attacker sending first frames can make the DNS drop answer `busy` to real senders for up to 600 seconds (step 4, decision 8).
+2. **Grammar.** A name that does not match `frame-name`, an `index` greater than `count`, or data that is not valid base32 (a length whose remainder modulo 8 is 1, 3 or 6, or non-zero pad bits) gets `malformed`. Nothing is kept. These rules apply to the name as text: a label of 64 characters or more cannot be encoded in a DNS message (RFC 1035, section 2.3.4), so over the wire a query that carries one is a format error, answered FORMERR, and never reaches this step (decision 14).
 3. **Done.** If the assembly for `tag` is done (step 7), the frame gets the answer that assembly gave, whichever frame it is. A resolver's retry, or a sender asking again, learns the result.
 4. **Assembly.** If there is no assembly for `tag`, the drop opens one with this `count`, unless it already holds as many open assemblies as it allows, in which case the frame gets `busy`. An assembly whose `count` differs from this frame's gets `malformed` and is dropped.
 5. **Slot.** If the assembly already has data at `index`: the same data is ignored and gets `more`; other data gets `conflict`, and the first data stays (as [spec/carriers/http.md, H25](http.md#sending-a-chunk-put-addruploadsidpartn-h25) keeps the first chunk). Otherwise the data is stored at `index`.
@@ -93,7 +93,7 @@ The DNS drop is an authoritative name server for `{zone}` that is part of a drop
    - Steps 3 to 11 of [spec/carriers/http.md, H6](http.md#checks-in-order) on `E`, with `C` as the compact cap of step 3: size, strict decode, suite, profile, sealing marker, recipients, layout, room, then commit. The result is `done` on commit, a repeat of a held envelope included (H6, "Duplicates and why they are not an oracle"), or the code of the first check that fails.
    The frame gets that result. Otherwise the frame gets `more`.
 
-An assembly, done or not, lives 600 seconds from its first frame and is then dropped (decision 8). A drop MUST NOT write an assembly, a frame or a tag to storage or to a log: if it restarts, open assemblies are lost and a sender sends them again. A sender whose message takes longer than 600 seconds to send starts over.
+An assembly, done or not, lives 600 seconds from its first frame and is then dropped (decision 8). A done assembly keeps its answer for its whole lifetime, and that is intended also when the commit gave `full` or `busy`: every frame of that message then gets `full` or `busy` for up to 600 seconds, so a sender that retries as N5 says sees the same answer each time, gives up after its last retry and says the message was not sent, and a send started after the assembly is dropped is committed afresh (decision 15). A drop MUST NOT write an assembly, a frame or a tag to storage or to a log: if it restarts, open assemblies are lost and a sender sends them again. A sender whose message takes longer than 600 seconds to send starts over.
 
 **Commit.** A message committed by DNS is committed exactly as `POST {addr}/messages` commits one: the same store entries, the same commit hour, the same expiry ([spec/carriers/http.md, H11 and H13](http.md#storage-h13)), the same receipt filing when the drop offers receipts (H32). The inbox does not say which carrier a message came by.
 
@@ -106,7 +106,7 @@ Every answer to a frame is RCODE NOERROR with exactly one TXT record, with TTL 0
 | `more` | The frame is held; the message is not complete | Sends the frames it has not sent, or waits for their answers |
 | `done` | The message is committed (or was already held) | Stops: the message is sent |
 | `malformed`, `too-large`, `suite`, `profile`, `sealed`, `recipient`, `layout`, `conflict` | The check of that name failed (the error codes of [spec/carriers/http.md, H4](http.md#errors-h4)) | Stops and reports it; sending again will not help |
-| `busy`, `full` | The drop limits its rate, or has no room | Waits at least 60 seconds and sends the same frame again |
+| `busy`, `full` | The drop limits its rate, or has no room | Waits at least 60 seconds and sends the same frame again, at most 5 times; then gives up and says the message was not sent (decision 16) |
 
 - A sender treats the message as sent as soon as any frame gets `done`.
 - If every frame has had an answer, none `done` and none an error (the frame that completed the message lost its answer, or the drop restarted), the sender sends frame 1 again: it gets `done` if the message is committed, and `more` if the drop lost the assembly, in which case the sender sends every frame once more, then gives up.
@@ -150,17 +150,18 @@ DNS carries the same sealed envelope as every other carrier, so what [spec/seali
 - **It looks like tunneling.** Many networks and security products flag long, random-looking query names to one zone as DNS tunneling. Using this carrier can draw attention to the sender's device.
 - **The name server sees** the resolver's address, sometimes part of the sender's address (EDNS Client Subnet, N6), the frames, and the time; it keeps only what a drop keeps (H14).
 - **Timing.** A message is tens of queries in a burst, which is easy to see and time.
+- **Busy by first frames.** The reference drops (nightside-drop and `@starside-io/nightside-carrier-dns/server`) have no rate limiter yet, so N4 step 1 never fires in them, and with their default bound of 64 open assemblies an attacker sending first frames can make the DNS drop answer `busy` to real senders for up to 600 seconds.
 
 What DNS does not reveal: the content, any part's name or type, or the sender's name unless typed into the sealed manifest. Through a resolver, the drop does not see the sender's address.
 
 ## Packages (informative)
 
-- Rust: a `dns` feature of `nightside-carriers`, with no I/O: frame names from an envelope and a zone (N3), the assembly state machine of N4 (a frame name in, an answer text out, the joined envelope handed to the H6 checks the crate already has), and the answers of N5. It takes the DNS message codec of `nightside-discovery`, extended to TXT answers and the `SOA` and `NS` records an authoritative server needs. The DNS listener (UDP and TCP on port 53) is in `nightside-drop`, behind a `dns` feature, because it is I/O and belongs with the store it commits to. The CLI's `send --via dns` sends frames through the system resolver with a small UDP client of its own over the same codec, or as DNS over HTTPS with the HTTP client it already has. No new crate.
-- npm: `@starside-io/nightside-carrier-dns` (a private stub exists at `packages/carrier-dns`), ESM only, `"sideEffects": false`: frame names and the sender loop, with `node:dns` in Node (its `Resolver` asks the system resolver for TXT records, no dependency) and DNS over HTTPS with `fetch` elsewhere, through the codec of `@starside-io/nightside/discovery`; and a `/server` entry point with the assembler and a `node:dgram` and `node:net` listener, which hands complete envelopes to the commit function of `@starside-io/nightside-drop`. Its only runtime dependency is `@starside-io/nightside`.
+- Rust: a `dns` feature of `nightside-carriers`, with no I/O: frame names from an envelope and a zone (N3), the assembly state machine of N4 (a frame name in, an answer text out, the joined envelope handed to the H6 checks the crate already has), and the answers of N5. It takes the DNS message codec of `nightside-discovery`, extended to TXT answers and the `SOA` and `NS` records an authoritative server needs. The DNS listener (UDP and TCP on port 53) is in `nightside-drop`, behind a `dns` feature, because it is I/O and belongs with the store it commits to. The CLI's `send --via dns` sends frames through the system resolver, or to a DNS server given with `--dns-server`, with a small UDP client of its own over the same codec (TCP after a truncated answer), or as DNS over HTTPS with the HTTP client it already has, one frame at a time (N3 allows up to 4 in flight). No new crate.
+- npm: `@starside-io/nightside-carrier-dns` (`packages/carrier-dns`, private until it is released), ESM only, `"sideEffects": false`: frame names and the sender loop, with up to 4 frames in flight, with `node:dns` in Node (its `Resolver` asks the system resolver for TXT records, no dependency) and DNS over HTTPS with `fetch` elsewhere, over a small DNS message codec of its own (queries, TXT answers, and the `SOA` and `NS` records the server needs); and a `/server` entry point with the assembler and a `node:dgram` and `node:net` listener, which hands complete envelopes to the commit function of `@starside-io/nightside-drop` (`Drop.commit`). Its only runtime dependency is `@starside-io/nightside`.
 
 ## Test vectors
 
-Test vectors for the DNS carrier go under `test-vectors/v1/dns/`, with an `index.json` in the style of the other sets. They are not in the repository yet. They MUST cover at least:
+Test vectors for the DNS carrier are under `test-vectors/v1/dns/`, with an `index.json` in the style of the other sets. They MUST cover at least:
 
 Sender, byte for byte:
 
@@ -172,7 +173,7 @@ Drop, as a script of frame names (in any case) and the answer text each must get
 
 - Every frame of a valid envelope in order, in reverse and shuffled; the last frame gets `done`, every other `more`; any frame of the set asked again gets `done`.
 - The same with a frame asked twice before completion (`more` both times), and with mixed case names.
-- A frame name with an `index` of 0 or over `count`, a `count` of 100, a leading zero, a 15-character tag, a data label of 64 characters, a `1`, `8`, `9` or `-` in data, non-zero pad bits: each `malformed`.
+- A frame name with an `index` of 0 or over `count`, a `count` of 100, a leading zero, a 15-character tag, a data label of 64 characters (in a name given as text; over the wire it is a format error, decision 14), a `1`, `8`, `9` or `-` in data, non-zero pad bits: each `malformed`.
 - Two frames of one tag with different `count`: `malformed`.
 - Two frames with the same index and different data: `conflict` for the second.
 - An assembly whose stored data passes `C`: `too-large`.
@@ -198,6 +199,11 @@ The owner answers by number. Taken as defaults for 0.5 under the owner's standin
 | 9 | Answers | One TXT string: `more`, `done`, or an H4 error code name; TTL 0 | Status in an A record (127.0.0.x); a CBOR error | Readable in any DNS tool, no new codes, and the same names as the HTTP carrier |
 | 10 | Size limit | 4,096 bytes, or less if `limits.compact` or `max` says so | 2,048; no fixed limit, only `max` | Fits a short message to one or two devices with either suite, in about 33 queries; more queries make the burst more visible and more likely to be cut |
 | 11 | When it is used | Only when the person asks; never an automatic fallback; never when a Tor proxy is configured | Fallback when HTTP fails | DNS shows the whole sealed message to every resolver; a person should choose that |
+| 12 | `SOA` and `NS` contents | The zone itself as the name server, `hostmaster.{zone}` as the mailbox | A host name from the descriptor or the drop's options | The descriptor names no host for the name server, and resolvers find it through the parent zone's delegation, never through these records |
+| 13 | Which TXT names are frames | Three or more labels below the zone: a frame attempt, `malformed` if it does not parse; fewer: not a frame, the empty NOERROR answer | Every TXT name under the zone a frame attempt | A frame has at least a data label, an index label and a tag, and the shorter names are the ones a QNAME-minimising resolver asks on its way down |
+| 14 | A data label of 64 characters or more | A format error on the wire (FORMERR); `malformed` applies to names as text | `malformed` on the wire too | Such a label cannot be encoded in a DNS message, so the codec refuses the message before any name is read |
+| 15 | A `full` or `busy` commit | Kept as the done assembly's answer for its lifetime, as any other result | Forget the assembly so a retry commits again | One answer per message for the assembly's lifetime, as for every other result, and no second commit attempt from resolver retries while the drop is full |
+| 16 | Retries after `busy` or `full` | At least 60 seconds apart, at most 5 for one frame, then the sender gives up | Retry without a bound | A sender that never stops keeps a burst of queries going against a drop that is full |
 
 ## Sources
 

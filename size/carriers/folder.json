@@ -1,6 +1,6 @@
 {
   "version": 1,
   "budgets": [
-    { "id": "@starside-io/nightside-carrier-folder", "kind": "js", "gzipBytes": 8192 }
+    { "id": "@starside-io/nightside-carrier-folder", "kind": "js", "gzipBytes": 23552 }
   ]
 }

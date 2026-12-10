@@ -70,10 +70,10 @@ Proofs live in their own repository, [starside-io/nightside-proofs](https://gith
 | [spec/discovery.md](spec/discovery.md) | From an address to a drop: key address, DNS TXT, well-known |
 | [spec/carriers/](spec/carriers/) | Carriers, onion services and other networks |
 | [spec/carriers/http.md](spec/carriers/http.md) | The HTTP carrier: drop API and browser form |
-| [spec/carriers/file.md](spec/carriers/file.md) | The file carrier: a sealed message or a descriptor as a file (planned for 0.5) |
-| [spec/carriers/qr.md](spec/carriers/qr.md) | The QR carrier: a sealed message or a descriptor as numbered QR codes (planned for 0.5) |
-| [spec/carriers/dns.md](spec/carriers/dns.md) | The DNS carrier: a small sealed message sent as DNS queries to a drop's name server (planned for 0.5) |
-| [spec/carriers/folder.md](spec/carriers/folder.md) | The folder carrier: a drop that is a shared or synced directory (planned for 0.5) |
+| [spec/carriers/file.md](spec/carriers/file.md) | The file carrier: a sealed message or a descriptor as a file (built for 0.5, not yet released) |
+| [spec/carriers/qr.md](spec/carriers/qr.md) | The QR carrier: a sealed message or a descriptor as numbered QR codes (built for 0.5, not yet released) |
+| [spec/carriers/dns.md](spec/carriers/dns.md) | The DNS carrier: a small sealed message sent as DNS queries to a drop's name server (built for 0.5, not yet released) |
+| [spec/carriers/folder.md](spec/carriers/folder.md) | The folder carrier: a drop that is a shared or synced directory (built for 0.5, not yet released) |
 | [spec/archive.md](spec/archive.md) | Archive on the `tip` profile, and several drops for one message (planned for 0.6) |
 | [THREAT_MODEL.md](THREAT_MODEL.md) | Privacy, sealing modes, threats |
 | [RELEASING.md](RELEASING.md) | Build targets, versions, release steps, signing |
