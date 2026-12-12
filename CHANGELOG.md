@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.0
+
+Not released. This is a draft for 0.6.0, written with the specification; nothing below is built yet, and the build phase will complete it.
+
+Several drops, one inbox: one sealed message is held by several independent drops, so it survives the loss of all but one (spec/carriers/http.md, H36 to H43, decisions 79 to 93). Wire version 1 is unchanged: no field is added, no endpoint, no error code and no carrier kind.
+
+### Specification
+
+- A sender seals once and sends the same envelope to every drop address its route allows (every `http` and `onion` address, under the route rules of spec/carriers/onion.md, O4), where 0.5 used the first one (H37, H38).
+- A send succeeds when at least one address commits the envelope; the sender may require more as a local setting, and is told which addresses failed and why (H38).
+- A large message is uploaded to each address on its own (H38).
+- The owner reads from every reachable drop, keeps one copy per envelope id, fetches another drop's copy when one fails to open, and keeps a record of the ids it has taken (H39).
+- The owner acknowledges a message it has opened and stored at every drop that listed it, and a copy that failed to open only at the drop that served it; a copy on a drop it never reaches again goes when that drop's retention ends (H40).
+- Receipts are asked, and a reply posted, at every address (H41).
+- Adding or removing a drop is an ordinary descriptor update (H42).
+- Drops do not change, and do not talk to each other.
+
 ## 0.5.0
 
 Four new carriers move the same sealed envelope by other media: a file, QR codes, DNS queries and a shared folder (spec/carriers/file.md, qr.md, dns.md and folder.md). Wire version 1 is unchanged: no field is added, and no byte of the envelope or the descriptor changes.

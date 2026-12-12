@@ -15,8 +15,9 @@ The HTTP API that the `http` carrier (carrier kind 1) and the `onion` carrier (k
 - Built in 0.3, released in 0.4.0: multi-part messages (H23), the upload API (`POST {addr}/uploads`, `PUT {addr}/uploads/{id}/{part}/{n}`, `POST {addr}/uploads/{id}/commit`, H24 to H27), reading a message by head and chunk (H28), storage for uploads (H29), streaming (H30), and the no-script paths and the browser form with uploads (H31).
 
 - Built in 0.4: receipts (`GET {addr}/receipts/{token}`, H32), replies (`POST {addr}/replies/{receipt-id}`, H33), their storage (H34) and their clients (H35). Key addresses and the DNS record that lead a client to a drop are in [spec/discovery.md](../discovery.md).
+- Specified for 0.6, not built yet: one message sent to several drops and collected from them (H36 to H43), with no new endpoint and no change on the drop.
 
-Out of scope, and listed under [Deferred](#deferred): the service sealed form, the DNS carrier, sending one message to several drops, and any proof of work algorithm.
+Out of scope, and listed under [Deferred](#deferred): the service sealed form, the DNS carrier, and any proof of work algorithm.
 
 A drop is the server side of this API. It holds the owner's signed descriptor (public keys only) and sealed envelopes. It never holds a private key and never reads a plaintext.
 
@@ -474,7 +475,7 @@ ack = [+ envelope-id]       ; at most 256 ids, no repeats
 - An id the drop does not hold is ignored. Ack is idempotent: the same body sent twice has the same effect as once.
 - An empty list, more than 256 ids, or a repeated id gets 400 `malformed`. The body cap is 16,384 bytes (H15).
 - Response: 204 No Content, once every deletion in the list is durable. If the drop fails partway, it answers 5xx and the owner sends the same ack again.
-- An owner SHOULD ack a message once it has stored it locally, including a message that failed to open: a drop cannot tell a bad message from a good one, and an unacknowledged message only waits for its expiry.
+- An owner SHOULD ack a message once it has stored it locally, including a message that failed to open: a drop cannot tell a bad message from a good one, and an unacknowledged message only waits for its expiry. With several drops (0.6), a message that failed to open is acknowledged only at the addresses whose copy failed (H40).
 - From 0.4, ack of a message with a receipt marks the receipt acknowledged before the message is deleted (H32, H34).
 - From 0.3, ack of a message that arrived as an upload also deletes its upload, and its chunks are removed within 86,400 seconds (H27, H29). An ack covers every part, fetched or not (H28).
 
@@ -1174,11 +1175,129 @@ Built in 0.4.
 
 **Interoperability with 0.3.** A 0.3 drop stores the `receipt` field and ignores it (H6), and answers H32 and H33 with 404, which a 0.4 sender reports as "no receipt at this drop: it may not keep receipts, or the receipt expired". A 0.3 sender sets no receipt, and a 0.4 drop files none. A 0.3 owner's client ignores the manifest's `reply`.
 
+## Several drops (H36)
+
+Specified for 0.6. One sealed message is held by several independent drops, so it survives the loss of all but one. The sender posts the same envelope to every drop address the descriptor lists, and the owner collects from every drop it can reach and keeps one copy per envelope id. Drops do not talk to each other. Each drop stays one drop, exactly as H1 to H35 describe it. Nothing on the wire changes: no new field in the descriptor, the header or any request, no new endpoint, no new error code and no new carrier kind (decision 79).
+
+**Drop addresses.** The drop addresses of a descriptor are every well-formed entry (H2) of the `addrs` of every `http` (kind 1) and `onion` (kind 2) carrier, in descriptor order. Each is one place to send to and to collect from. A descriptor with one such address is the one drop case of every earlier version, and every rule below reduces to the earlier rules for it.
+
+**Addresses, not drops.** The descriptor does not say which addresses belong to one drop. A drop with a clearnet and an onion address appears twice, and a client that sends to both sends one drop the same envelope twice, which that drop answers as a first commit and stores once (H6, "Duplicates and why they are not an oracle"). That is not an error. A client counts and reports addresses; it MUST NOT claim that a count of addresses is a count of independent drops (decision 79).
+
+**The drops.** Each drop is configured with the owner's signed descriptor as H5 says, and the owner SHOULD give every drop the same descriptor bytes, so that every drop takes the same suites, recipients, profiles and limits. A drop needs nothing new: it never contacts, lists or copies to another drop (H14, "A drop MUST NOT send any request to a third party"), and nothing in its answers depends on other drops. An owner SHOULD give every `http` and `onion` carrier entry of such a descriptor the same `max`, or none: a drop that cannot tell the entry a request came through uses the smallest (H6 step 3), and a sender that expected a larger cap then gets 413 from that drop (decision 84).
+
+**Out of scope.** Drops copying messages to each other, erasure coding, witness logs, a Nostr bridge, a browser owner, and any relay network run by the project are not part of 0.6 (decision 92). The project publishes the rules here and a reference example (H43); it does not deploy or operate drops for anyone.
+
+## Which addresses (H37)
+
+A client (a sender, an owner, or a sender checking a receipt) uses every drop address its route allows, where 0.5 used the first one. The route rules of [spec/carriers/onion.md, O4](onion.md#choosing-an-address-o4) are unchanged; only "the first address" becomes "every address" (decision 80):
+
+| Route (O4) | Addresses used |
+|---|---|
+| 1. Onion asked for (an onion `to`, or the CLI's `--via onion`) | Every onion address, through Tor. Never an `http` address. None listed, or no Tor proxy: the operation fails (O2) |
+| 2. A Tor proxy and nothing asked | Every onion address and every `http` address, all through Tor |
+| 3. No Tor proxy and nothing asked | Every `http` address. Onion addresses are skipped with a note; a descriptor with only onion addresses fails (O2) |
+| 4. `http` asked for (the CLI's `--via http`) | Every `http` address, through Tor when a proxy is configured |
+
+- Once a Tor proxy is configured, no request of the operation goes around it (O4). One operation keeps one SOCKS username and password for all its connections, as O3 says (decision 81).
+- A client MAY let the person narrow the set to one or a few of these addresses, as a local setting. It MUST NOT add an address outside the set.
+- **The browser form** (H16) uses every onion address when `to` is an onion address, and every `http` address otherwise.
+- **The descriptor** is still fetched from the one origin the address the person gave leads to (spec/discovery.md, D1 to D3), before any address is used. Every drop serves the same descriptor, so a drop URL of any of the owner's drops works as that address. If that one origin is unreachable, nothing is sent: several drops make a message survive the loss of drops after it is sent, not the loss of the place its descriptor is fetched from. A person who knows another drop URL of the same owner, or holds a descriptor file ([spec/carriers/file.md, E6](file.md#the-descriptor-file-e6)), uses that (decision 91).
+
+## Sending to several drops (H38)
+
+**Seal once.** The sender seals the message once, and sends that one envelope, with its one envelope id, to every address of H37. It MUST NOT seal the message again for another address: a second sealing gives a new header and so a new id, and the owner would see two messages (decision 82).
+
+**Per address.** For each address, with `C` and `M` the compact cap and the message cap of that address (H6 step 3, H23), all read from the verified descriptor before any request:
+
+- an envelope of at most `C` bytes is sent with `POST {addr}/messages` (H6);
+- a larger one of at most `M` bytes is sent as an upload (H24 to H26);
+- a larger one still is not sent to that address, which counts as failed, "too large for this address".
+
+Each address has one outcome: committed (any 2xx, H6), refused (4xx, with the H4 code; an upload path answered 404 means the drop offers no uploads, H23), or failed (no answer, a timeout, a 5xx, 429 or 503 after the retries the client allows). A refusal or a failure at one address MUST NOT stop the client from trying the others, and different answers from different addresses (one 413 `too-large`, another 2xx) are each that address's own outcome (decision 84).
+
+**Order and time.** Whether the addresses are tried one after another or at once is the implementation's choice. A slow or dead address MUST NOT keep the client from trying the others for longer than that address's own timeout (O5 for an address reached through Tor) (decision 85).
+
+**Large messages.** Each address gets its own complete upload of the same header, the same part 0 and the same chunks. The sender pays the upload once per address: three addresses cost three times the bytes and three times the time on a shared link. Each upload resumes on its own (H27). Chunk sealing takes no randomness (S5), so a client reads or seals the same chunks again for each address; the reference CLI reads them from its sealed `.nightside` file.
+
+**When a send succeeds** (decision 83). A send succeeds when at least `min` addresses committed the envelope. `min` is a local setting of the sender's client, 1 by default (the CLI's `--min-drops N` and an option of the same meaning in the libraries); it is never sent on the wire. The client reports how many addresses committed out of how many were tried, and for each address that did not commit, the address and the reason. When fewer than `min` committed, the send fails, and the client says which addresses did commit: those copies stay on their drops until the owner acknowledges them or they expire, because no call withdraws a committed message.
+
+**The receipt phrase** (H35) is shown once, after the last address has its outcome, when at least one address committed, even when the send fails for want of `min`: a message that reached one drop can reach the owner, and its sender needs the phrase to ask (decision 86).
+
+**Sending again.** A sender MAY later send the same envelope to the addresses that failed, for as long as it holds the sealed message. Sending it again to an address that already committed it does nothing there (H6, "Duplicates and why they are not an oracle").
+
+**No-script paths.** A person without scripts posts to one drop's page (H17 to H20). Posting the same block or file on the page of another drop of the same owner is sending the same envelope to a second address. Nothing on those paths changes.
+
+## Collecting from several drops (H39)
+
+**List every address.** The owner's client lists the inbox (H8) at every address of H37. An address that does not answer, or answers with an error, is reported and skipped for this run; the client collects from the others (decision 87).
+
+**One copy per envelope id.** The client keeps one entry per envelope id across every listing, with the addresses that listed it. For each id it does not already hold (see "Ids taken" below), it fetches the message from one of those addresses (H9, or H28 for a message larger than `C`), checks that SHA-256 of the header bytes is the listed id before anything else (H9), and opens it (S8).
+
+**A copy that fails.** Two envelopes with the same header and different chunks share an id (H6, "Duplicates and why they are not an oracle"; spec/schema.md, "Envelope id"), so the id check cannot catch a copy whose chunks were changed. A copy whose id check fails, or that does not open, is discarded, and the client fetches the same id from another address that listed it. The message counts as failed only when every copy the client could reach failed. Honest drops serve the bytes they committed (H6), so this happens only when a drop, or a party that saw the header before a drop committed it, changed the chunks.
+
+**Ids taken** (decision 88). The owner's client MUST keep a local record of the envelope id of every message it has stored after it opened. An id whose every reachable copy failed is not recorded as taken: a failed copy says nothing about the copies on other drops. A listed id that is in the record is not fetched, opened or shown again; it is acknowledged at that address (H40). A listed id that is not in the record is fetched and tried at every address whose copy has not already failed (see "Failed copies" below). This is the replay rule of spec/sealing.md, S9, applied across drops: a copy that turns up on a drop the owner could not reach on an earlier run, or a copy committed again after an ack deleted the first one (H6), is recognised and not delivered twice.
+
+- The record MUST keep an id at least until `hour + 3,600 + ttl + 90,000`, where `hour` is the latest commit hour (the inbox `time`, H8) any address listed for that id, and `ttl` is the ttl of the message's profile (H11). `hour + 3,600 + ttl` is when the copies the owner saw expire; the 90,000 seconds cover a copy committed on another drop as late as an upload of the same send can commit (H27). The client MAY forget the id after that.
+- A copy that appears after its id was forgotten (a replay by anyone who holds the envelope, or a sender sending the same envelope again much later) is delivered as a new message, as spec/sealing.md, S9 already allows. It opens to the same content.
+- The record holds envelope ids only: no address, no time beyond what its lifetime needs, no content. It lives where the owner's messages live (the reference CLI uses the message directories it already writes, `DIR/<id>`).
+
+**Failed copies.** The client MAY keep a local note of each pair of an envelope id and an address whose copy of it failed (the id check or the opening), so that it does not fetch that same copy again on every run; this matters on a profile that archives, where an ack deletes nothing. The note holds the id and the address only, and follows the lifetime bound of the record above. It MUST NOT stop the client from fetching and trying the copy of any other address, and it is dropped for an id once that id is in the record.
+
+**Archive.** A profile that archives (H11, decision 16) works on each drop as before: an ack changes nothing there, the message stays listed until it expires, and the record keeps it from being delivered again on every run.
+
+## Acknowledging on several drops (H40)
+
+- Once a message has opened and is stored locally, the owner's client acknowledges its id at every address that listed it in this run: the address it fetched from, every address it did not fetch from, and every address whose copy failed when another copy opened (decision 89).
+- While no copy of an id has opened, the client acknowledges, when it acknowledges messages that failed to open (H10), only at the addresses whose own copy it fetched and saw fail. It MUST NOT acknowledge that id at an address whose copy it has not fetched and checked. A failed copy from one address therefore never causes the copy of another address to be acknowledged unread. On a later run, an address that lists the id and whose copy has not failed before is fetched and tried (H39).
+- An ack that does not succeed at one address (no answer, a 5xx) is not retried in a loop. For a stored message the id is in the record (H39), so the next run that reaches that address finds the copy listed and acknowledges it then.
+- A drop the owner never reaches again keeps its copy until the copy expires (H11), and then removes it (H13). No other drop can delete it for the owner, because drops do not talk to each other. An owner who wants copies gone sooner reaches that drop again, or uses a shorter `ttl`.
+- The order of acks across addresses carries no meaning, and no address learns whether the owner acknowledged the message anywhere else.
+
+## Receipts and replies with several drops (H41)
+
+Receipts and replies stay per drop (H32 to H35), with no new mechanism (decision 90):
+
+- **Filing.** Every drop that commits a message with a receipt files it (H32). Each drop marks its own receipt acknowledged when the owner acknowledges the message there (H34). A drop that does not offer receipts, or never got the message, answers 404 for it.
+- **Asking.** The sender keeps nothing after sending (H35), so it does not know which addresses committed. A sender's client that checks a receipt sends `GET {addr}/receipts/{token}` to every address of H37, in place of the one address of H35. It reads the answers together: a reply that verifies (S19) from any address is the reply, and a reply that does not verify is discarded without stopping the client from reading the other answers; the status is `acknowledged` if any address says so, else `held` if any address says so; only when every address answers 404 or fails does it report no receipt. A 404 from some addresses is expected and not reported as an error.
+- **Replying.** The owner seals and signs one reply (S18, S19) and posts the same reply bytes to every address of H37 (H33). It MUST NOT seal a second, different reply for another address: one reply per receipt (decision 74) holds across drops, so every drop that has a reply has the same one. An address that answers 404 has no receipt for it, which is not a failure of the reply; the reply is posted when at least one address stores it (204). A 409 `conflict` at an address means another reply is already filed there, and is reported.
+
+## Changing the set of drops (H42)
+
+Adding or removing a drop is an ordinary descriptor change: the owner signs a descriptor with the new addresses and gives it to every drop (H5). Nothing else is announced, and no drop tells another (decision 93).
+
+- **A sender with an older descriptor** (one cached for up to 300 seconds, decision 28, or a descriptor file) sends to the addresses that descriptor lists. A drop the owner removed and stopped is a failed address (H38); a removed drop still running takes the copy, which the owner reads only if it still collects from it. A drop the owner added gets nothing from that sender.
+- **While drops hold different descriptors**, a drop may refuse with 422 (`suite`, `profile` or `recipient`) a message sealed against the other descriptor. That is a refusal at that address (H38), not a failure of the send.
+- **The owner** SHOULD keep collecting from a drop it removed until the longest `ttl` of its profiles has passed since the drop stopped taking messages, so that no copy committed there before the change waits unread.
+
+## Several drops: reference example and checks (H43)
+
+Informative. What the build phase of 0.6 delivers, so that it can follow this document. The example and the checks are not written yet.
+
+**Reference example.** A directory `examples/several-drops/` holding a compose file and a walkthrough:
+
+- The compose file runs three drops from the project's drop image (`ghcr.io/starside-io/nightside-drop`, [deploy/docker](../../deploy/docker/README.md)), each with its own store volume and its own loopback port, and nothing else. It is an example of a very simple deployment, not a network the project runs.
+- The walkthrough makes an owner key, signs one descriptor with one `http` carrier listing the three loopback addresses, and gives the same descriptor to all three drops. On loopback without TLS the CLI is run with `--insecure-plain-http-loopback`, which is for tests only.
+- Then: send one message and see "3 of 3 addresses committed"; stop two drops; run `nightside inbox` and read the message from the one left; start the two again and run `inbox` once more, which recognises the copies by id, does not deliver them again, and acknowledges them; stop two drops before a send and see the send succeed with 1 of 3, and fail with `--min-drops 2` while saying which address holds the copy.
+
+**Conformance checks** the suite needs for 0.6 ([conformance/](../../conformance/)), for each client binding against three drops of each drop binding, over loopback:
+
+1. Sending: one envelope id at every address; the report counts committed addresses and names every address that did not commit, with its reason.
+2. A dead address (nothing listening) and a slow address (accepts and never answers) do not stop the other addresses from committing, and the send still succeeds with 1 of 3.
+3. `min`: a send with fewer committed addresses than `min` fails and names the addresses that committed; the phrase is shown when at least one committed.
+4. Different answers: one drop with a smaller `max` answers 413 while the others commit; the send succeeds and reports the 413 at that address; an address whose caps the message exceeds is not sent to at all.
+5. Uploads: a message over `C` is uploaded to each address, and an interrupted upload to one address resumes without resending to the others.
+6. Two addresses of one drop: the drop stores one copy and the client reports two committed addresses.
+7. Collecting: with copies on three drops, the owner stores one message and acknowledges it at all three; with two drops stopped, it reads from the third; once they are started again, their copies are not delivered again and are acknowledged.
+8. A copy with the same header and changed chunks on one drop: the owner fetches another drop's copy, stores the message, and acknowledges every copy.
+9. The same, with only the drop holding the changed chunks reachable in a first run: the message fails, nothing is delivered, and no other drop is acknowledged. In a second run an honest drop is reachable: the message is delivered once, then acknowledged at every drop that lists it.
+10. Receipts: the status reads `held` until the owner acknowledges at any drop, then `acknowledged`; one reply posted to all three is read back byte for byte from any one of them; a drop without receipts answers 404 and the check still finds the reply.
+11. Route rules (H37): with only onion addresses and no proxy the send fails before any request; with `--via onion` no `http` address is contacted.
+
 ## Decisions
 
 The owner answers by number.
 
-The owner accepted decisions 1 to 34 as proposed for wire version 1. Decisions 35 to 50 are the defaults taken for 0.2, decisions 51 to 67 the defaults taken for 0.3, and decisions 68 to 77 the defaults taken for 0.4, under the owner's standing instruction; each can be overturned by number.
+The owner accepted decisions 1 to 34 as proposed for wire version 1. Decisions 35 to 50 are the defaults taken for 0.2, decisions 51 to 67 the defaults taken for 0.3, decisions 68 to 77 the defaults taken for 0.4, and decisions 79 to 93 the defaults taken for 0.6, under the owner's standing instruction; each can be overturned by number.
 
 | # | Decision | Draft proposes | Alternatives | Why |
 |---|---|---|---|---|
@@ -1260,8 +1379,25 @@ The owner accepted decisions 1 to 34 as proposed for wire version 1. Decisions 3
 | 76 | Receipt storage | Create-if-absent entries for the receipt, its ack and its reply, with the message's expiry; nothing that links them to the envelope id | A status field rewritten in place | Fits the five store operations, which have no update; a seized store ties no receipt to a message |
 | 77 | Client defaults | A receipt and a reply key for `tip` and `contact` by default, `--no-receipt` to skip; the phrase shown once, never stored | Receipts only on request; save the phrase to a file | A source who did not ask for a receipt cannot get an answer; a stored phrase is a trace on the device |
 | 78 | Modules the form loads on demand | With the bundle on, a drop MAY also serve `nightside-form-reply.wasm` and `nightside-form-discovery.wasm` at `{addr}/` and the same file name, each optional on its own, as `nightside-form.wasm` is served (decision 47); 404 when not given; not checked against the descriptor | Serve the script and its main module only; pin each module in the descriptor too | The script finds them next to itself and checks their SHA-256, which the descriptor's `form` already covers; without them a form loaded from a drop cannot open a reply or use a key or name address (built in 0.4) |
+| 79 | Several drops on the wire | Nothing new: the drop addresses are every well-formed `addrs` entry of every `http` and `onion` carrier; clients count addresses, not drops | A descriptor field grouping addresses by drop; a `relay` carrier; a field listing the drops in the header | A descriptor already lists carriers with address lists; H6 already answers a repeat as a first commit, so two addresses of one drop cost one stored copy |
+| 80 | Addresses used | Every address the O4 route allows, in place of the first; route rules unchanged; narrowing the set is a local setting | Onion addresses only when any exist; the first address with the others as fallback | Resilience needs every drop; through Tor a clearnet drop still sees no sender address; O4's promises (no clearnet when onion was asked, nothing around Tor) stay as they are |
+| 81 | Tor circuits across addresses | One SOCKS username and password per operation, as O3 | A fresh pair per address | Fewer moving parts; colluding drops link the copies by envelope id anyway (THREAT_MODEL.md) |
+| 82 | Sealing for several addresses | Seal once, send the same envelope everywhere | Seal per drop | One id is what lets the owner keep one copy; a second sealing is a second message |
+| 83 | When a send succeeds | At least `min` addresses committed, `min` a local setting with default 1 (CLI `--min-drops N`); report committed out of tried and every failure with its reason | All must commit; a majority; a count in the descriptor | The message exists once one drop holds it; a stricter rule is the sender's own policy and needs nothing on the wire |
+| 84 | Caps and refusals per address | `C` and `M` per address from the descriptor; over `M` an address is not tried; every refusal is that address's own failure; same `max` on every entry recommended | One cap for all addresses, the smallest | The descriptor already binds the caps per carrier entry; a drop's refusal says nothing about the others |
+| 85 | Order and time | One after another or at once, the implementation's choice; a dead or slow address holds the others no longer than its own timeout | Always in parallel; always in descriptor order | Both work; the rule that matters is that one dead drop does not stop a send |
+| 86 | Receipt phrase with several addresses | Shown once after the last outcome when at least one address committed, even if the send fails for want of `min` | Shown only when the send succeeds | A committed copy can reach the owner, and its sender then needs the phrase |
+| 87 | Owner collect | List every address of H37, skip and report the unreachable ones, one copy per envelope id, fetch another address's copy when one fails | Stop at the first unreachable address; read the first address only | Reading from whichever drops answer is the point of several drops; the id check cannot catch changed chunks under a true header |
+| 88 | Record of ids taken | Kept by the owner's client, ids of messages stored after they opened only, at least until `hour + 3,600 + ttl + 90,000` from the latest listed commit hour; may be forgotten after; an optional note of which address's copy failed, same bound, never a reason to skip another address | Forget at once; keep forever; record failed ids too | Recognises late copies and replays for as long as a copy of that send can exist; a bound keeps the record from growing without end; recording a failed id would let one bad copy hide the good ones |
+| 89 | Ack with several drops | Once a copy has opened and is stored, ack every address that listed the id; while none has opened, ack a failed copy only where it was fetched and failed; a failed ack waits for the next run that reaches the address; unreached copies go at expiry | Ack only the address fetched from; ack every address after any failure; a tombstone sent to the other drops | Deletes every reachable copy of a message the owner has; one lying drop cannot get good copies deleted unread; needs no message between drops; expiry already bounds the rest |
+| 90 | Receipts and replies with several drops | Per drop as H32 to H35; the sender asks every address and reads the answers together; the owner seals one reply and posts the same bytes everywhere | Ask only one address; a reply per drop | The sender keeps nothing, so it cannot know which drops hold its message; one reply keeps decision 74 true across drops |
+| 91 | Descriptor fetch | Unchanged: from the one origin the address leads to; no fallback added to discovery | Several `d` and `o` values in the DNS record; try each drop URL in turn | No change to D1 to D3; any drop URL of the owner already works, and a descriptor file covers an unreachable origin |
+| 92 | Out of scope for 0.6 | Drops copying to each other, erasure coding, witness logs, a Nostr bridge, a browser owner, a relay network run by the project | Specify drop to drop copying now | The simplest design first: the sender already reaches every drop |
+| 93 | Changing the set of drops | An ordinary descriptor update given to every drop; the owner keeps collecting from a removed drop for the longest `ttl` | A message announcing drop changes; a descriptor serial | Nothing new to build; senders pick up a changed descriptor within 300 seconds (decision 28) |
 
 ## Deferred
+
+Specified for 0.6, and so no longer deferred: sending one message to several drops and merging them on the owner side (H36 to H43).
 
 Specified for 0.4, and so no longer deferred: receipts and replies (H32 to H35, with the reply path renamed `POST {addr}/replies/{receipt-id}`, decision 73), and discovery by key address and DNS record ([spec/discovery.md](../discovery.md)).
 
@@ -1278,7 +1414,7 @@ Specified for 0.2, and so no longer deferred: the no-JavaScript paths `POST {add
 | A receipt body on the `POST {addr}/messages` response, and a receipt on the success page of H19 | Not planned (decision 71) |
 | Several replies to a message, replies to a reply, and replies larger than the compact cap | After 0.4 (decision 74) |
 | DNS carrier | 0.5 |
-| Sending one message to several drops, and merging them on the owner side ([spec/archive.md](../archive.md#several-drops-one-inbox-06)) | Planned for 0.6, not specified yet. No relay carrier is specified or planned, and relay retention promises are not planned |
+| Drops copying messages to each other, erasure coding, witness logs, a Nostr bridge, and a relay network run by the project (decision 92) | Not planned. Several drops are specified for 0.6 (H36 to H43); no relay carrier is specified or planned, and relay retention promises are not planned |
 | Proof of work algorithm, gate bytes and difficulty (decision 19), for messages from the browser, the CLI and a pasted block alike | A gate specification, before `contact` requires proof of work; not in 0.2 |
 | Invite tokens, and so the `secret` profile on a drop, with read once on fetch | Before the `secret` profile ships |
 | Signed app and agent keys (`report`, `agent`) and edge sealing (`hook`) on a drop | When those profiles ship; no roadmap step yet |

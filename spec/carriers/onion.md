@@ -48,6 +48,8 @@ In every case, once a Tor proxy is configured, no request of the operation goes 
 
 **In a browser.** The form (H16) sends to the first onion address of the descriptor when its `to` is an onion address, and fails when the descriptor lists none; otherwise it sends to the first `http` address, as in 0.1. Without Tor (any browser other than Tor Browser) an onion `to` fails when the descriptor fetch fails, which is the fail closed of O2.
 
+**Several drops (0.6).** From 0.6 a client uses every address its route allows where the rules above say "the first", in the browser too: [spec/carriers/http.md, H37](http.md#which-addresses-h37). The routes themselves, the fail closed of O2 and the one SOCKS pair per operation of O3 are unchanged.
+
 ## Timeouts (O5)
 
 Reaching an onion service takes longer than a clearnet host: Tor builds a circuit to a rendezvous point before the first byte moves. Tor's own default for how long a SOCKS request may wait for a circuit is two minutes (`SocksTimeout`, "Default: 2 minutes", tor(1)). So a client SHOULD allow at least 120 seconds for a connection through a Tor proxy to be established, and at least 300 seconds for one whole request on it, before it gives up (decision 6). On a timeout it MAY retry the operation as O3 allows.
