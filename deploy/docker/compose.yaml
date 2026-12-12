@@ -34,6 +34,16 @@ services:
       - --listen
       - 0.0.0.0:8787
       - --no-script
+      # DNS carrier, off by default (README.md, "DNS carrier"): with a dns
+      # carrier in the descriptor and its zone delegated to this host,
+      # uncomment these two lines and the ports below.
+      # - --dns-listen
+      # - 0.0.0.0:53
+    # Docker publishes no port from an internal-only network, so the drop
+    # then also needs a network with a route out, such as egress.
+    # ports:
+    #   - "53:53/udp"
+    #   - "53:53/tcp"
     volumes:
       - drop-store:/var/lib/nightside
       - ./descriptor.cbor:/etc/nightside/descriptor.cbor:ro

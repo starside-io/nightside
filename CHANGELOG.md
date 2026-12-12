@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased (0.5)
+## 0.5.0
 
-Built on the 0.5 branch, not yet released. Four new carriers move the same sealed envelope by other media: a file, QR codes, DNS queries and a shared folder (spec/carriers/file.md, qr.md, dns.md and folder.md). Wire version 1 is unchanged: no field is added, and no byte of the envelope or the descriptor changes.
+Four new carriers move the same sealed envelope by other media: a file, QR codes, DNS queries and a shared folder (spec/carriers/file.md, qr.md, dns.md and folder.md). Wire version 1 is unchanged: no field is added, and no byte of the envelope or the descriptor changes.
 
 ### Carriers
 
@@ -26,9 +26,14 @@ Built on the 0.5 branch, not yet released. Four new carriers move the same seale
 
 ### JavaScript
 
-- New packages, private until the release: `@starside-io/nightside-carrier-file`, `@starside-io/nightside-carrier-qr`, `@starside-io/nightside-carrier-dns` (with a `/server` entry point) and `@starside-io/nightside-carrier-folder` (Node only).
+- New packages, published for the first time: `@starside-io/nightside-carrier-file`, `@starside-io/nightside-carrier-qr`, `@starside-io/nightside-carrier-dns` (with a `/server` entry point) and `@starside-io/nightside-carrier-folder` (Node only). They are released at the same version as the four existing libraries, and `-carrier-file` and `-carrier-folder` pin `@starside-io/nightside` to it exactly.
 - `@starside-io/nightside-drop`: `Drop.commit(envelope, {cap})`, which commits a whole envelope with the checks of `POST {addr}/messages`, for the DNS name server.
 - `@starside-io/nightside/armor`: `envelopeId(envelope)`, the 32-byte envelope id of a compact envelope.
+
+### Packaging
+
+- The drop's Docker image (`ghcr.io/starside-io/nightside-drop`) is built with the drop's `dns` feature and exposes 53/udp and 53/tcp next to 8787. DNS stays off unless `--dns-listen` is given. The `nightside-drop` crate on crates.io and the CLI archives keep the default features.
+- The release publishes the eight JavaScript libraries in dependency order, and checks each one's version against the tag.
 
 ## 0.4.0
 

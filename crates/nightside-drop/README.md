@@ -2,7 +2,7 @@
 
 The reference self-hosted drop of the HTTP carrier (`spec/carriers/http.md`): one binary, a folder, no database. It serves the owner's signed descriptor, takes sealed envelopes from senders, whole or as uploads in chunks, and answers the owner's signed inbox, fetch, head, chunk and ack calls. It never holds a private key and has no option to load one.
 
-The released packages are 0.4.0, which carry the 0.3 work and the 0.4 work together (there was no 0.3.0 release). Uploads (0.3) and receipts and replies (0.4) ship from 0.4.0 on, and so does anything in sections marked "from 0.3" or "from 0.4".
+The released packages are 0.5.0. The 0.3 work and the 0.4 work were released together in 0.4.0 (there was no 0.3.0 release). Uploads (0.3) and receipts and replies (0.4) ship from 0.4.0 on, and so does anything in sections marked "from 0.3" or "from 0.4".
 
 Every protocol rule lives in `nightside-carriers` (`http::HttpDrop`, feature `drop`). This crate is the I/O around it: an HTTP/1.1 server on the standard library, a folder store, the clock and an optional log.
 
@@ -26,7 +26,7 @@ nightside-drop --descriptor descriptor.cbor --store /var/lib/nightside --listen 
 | `--no-uploads` | Take no uploads: `POST {addr}/uploads` and every path under `{addr}/uploads/` are 404. Uploads are otherwise on when the descriptor's `limits.message` is larger than its `limits.compact` (decision 51). Reading by head and chunk stays on. See [Uploads](#uploads). |
 | `--max-open-uploads COUNT` | Hold at most COUNT uploads at once; a new upload over it gets 503 `full` (H27). An upload counts until it expires, 25 hours after its open hour at most, committed or not. Default: no cap. Not with `--no-uploads`. |
 | `--no-receipts` | Keep no receipts: file none at commit or ack, and answer `GET {addr}/receipts/{token}` and `POST {addr}/replies/{receipt-id}` with 404, as a drop before 0.4 does. Messages are taken either way. See [Receipts and replies](#receipts-and-replies-from-04). |
-| `--dns-listen ADDR:PORT` | Only in a drop built with the `dns` feature (0.5, not yet released): also answer DNS on ADDR:PORT, UDP and TCP, as the authoritative name server of every zone of the descriptor's `dns` carriers, committing the messages it receives into the same store. See [DNS](#dns-05-not-yet-released). |
+| `--dns-listen ADDR:PORT` | Only in a drop built with the `dns` feature (0.5; the Docker image has it): also answer DNS on ADDR:PORT, UDP and TCP, as the authoritative name server of every zone of the descriptor's `dns` carriers, committing the messages it receives into the same store. See [DNS](#dns-05-not-yet-released). |
 | `--insecure-test-clock SECONDS` | Test only: every request is handled as if the time were SECONDS. Prints a warning. Never for a real drop. |
 
 At start the drop decodes the descriptor, verifies both owner signatures, refuses a descriptor that offers `secret`, `report`, `hook` or `agent` (H11), and checks every `http` and `onion` address (H2). If any check fails it prints one line, `nightside-drop: refusing to start: <reason>`, and exits with 1. Otherwise it prints:
@@ -131,7 +131,7 @@ H14 allows the commit hour and nothing finer. The drop sets each new file's acce
 
 These fall under the specification's "What a drop cannot control". Put the store on an encrypted volume, mount it `noatime`, and keep it out of backups.
 
-## DNS (0.5, not yet released)
+## DNS (0.5)
 
 The `dns` feature, off by default and adding no crate, builds the DNS carrier's name server (spec/carriers/dns.md, N4): `cargo install nightside-drop --features dns`. With `--dns-listen 0.0.0.0:53` the drop answers frame queries for the zones of the descriptor's `dns` carriers, joins each message, checks it exactly as `POST {addr}/messages` does and commits it into the same store, so the owner reads it with `nightside inbox` over the drop's `http` or `onion` address. It refuses to start if the descriptor lists no `dns` carrier; `nightside descriptor` already refuses a `dns` carrier without an `http` or `onion` one. On start it also prints `dns listening ADDR:PORT`.
 

@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Publishes the four JavaScript libraries from a maintainer machine, the
+# Publishes the eight JavaScript libraries from a maintainer machine, the
 # fallback for when the release workflow cannot (CI is the normal path:
 # packaging/README.md). In dependency order:
 #
 #   @starside-io/nightside, @starside-io/nightside-carrier-http,
-#   @starside-io/nightside-drop, @starside-io/nightside-form
+#   @starside-io/nightside-drop, @starside-io/nightside-form,
+#   @starside-io/nightside-carrier-file, @starside-io/nightside-carrier-qr,
+#   @starside-io/nightside-carrier-dns, @starside-io/nightside-carrier-folder
 #
 # Usage, from anywhere in the repository:
 #
@@ -80,9 +82,13 @@ packages=(
   "carrier-http @starside-io/nightside-carrier-http"
   "drop @starside-io/nightside-drop"
   "form @starside-io/nightside-form"
+  "carrier-file @starside-io/nightside-carrier-file"
+  "carrier-qr @starside-io/nightside-carrier-qr"
+  "carrier-dns @starside-io/nightside-carrier-dns"
+  "carrier-folder @starside-io/nightside-carrier-folder"
 )
 
-# One version for all four: pnpm pins each `workspace:*` dependency to it.
+# One version for all eight: pnpm pins each `workspace:*` dependency to it.
 version=
 for entry in "${packages[@]}"; do
   dir=${entry%% *}
@@ -92,7 +98,7 @@ for entry in "${packages[@]}"; do
   if [ -z "$version" ]; then
     version=$found
   elif [ "$found" != "$version" ]; then
-    die "packages/$dir is at $found, not $version: the four libraries are published at one version"
+    die "packages/$dir is at $found, not $version: the eight libraries are published at one version"
   fi
 done
 dist_tag=latest
@@ -129,7 +135,7 @@ if [ "$dry_run" != true ]; then
   printf '%s\n' '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' >"$npmrc"
 fi
 
-printf 'publish: %s of the four libraries, dist-tag %s%s\n' "$version" "$dist_tag" \
+printf 'publish: %s of the eight libraries, dist-tag %s%s\n' "$version" "$dist_tag" \
   "$([ "$dry_run" = true ] && printf ' (dry run, nothing is published)')"
 
 # The same build and checks as the release workflow's npm-libs job.
@@ -137,7 +143,9 @@ pnpm install --frozen-lockfile
 cargo build -p nightside-cli -p nightside-drop
 pnpm build
 pnpm --filter @starside-io/nightside --filter @starside-io/nightside-carrier-http \
-  --filter @starside-io/nightside-drop --filter @starside-io/nightside-form test
+  --filter @starside-io/nightside-drop --filter @starside-io/nightside-form \
+  --filter @starside-io/nightside-carrier-file --filter @starside-io/nightside-carrier-qr \
+  --filter @starside-io/nightside-carrier-dns --filter @starside-io/nightside-carrier-folder test
 node size/measure.mjs
 
 # Checks one extracted package directory (DIR/package): every file its
@@ -265,7 +273,7 @@ if (problems.length > 0) {
 console.log(`${files.length} files, ${entries.size} export targets and ${seen.size} files reached from them present`);
 CHECK
 
-# Pack and check all four first, so a bad tarball stops the run before
+# Pack and check all eight first, so a bad tarball stops the run before
 # anything is published.
 tarballs=()
 for entry in "${packages[@]}"; do

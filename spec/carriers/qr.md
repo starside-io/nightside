@@ -1,6 +1,6 @@
 # QR carrier
 
-QR carrier for wire version 1. Sections Q1 to Q9 below are normative for wire version 1 and built for 0.5, not yet released. Normative together with [spec/schema.md](../schema.md) and [spec/sealing.md](../sealing.md).
+QR carrier for wire version 1. Sections Q1 to Q9 below are normative for wire version 1 and built in 0.5. Normative together with [spec/schema.md](../schema.md) and [spec/sealing.md](../sealing.md).
 
 ## Scope
 

@@ -1,6 +1,6 @@
 # Folder carrier
 
-Folder carrier for wire version 1. Sections F1 to F9 below are normative for wire version 1 and built for 0.5, not yet released. Normative together with [spec/schema.md](../schema.md) and [spec/sealing.md](../sealing.md).
+Folder carrier for wire version 1. Sections F1 to F9 below are normative for wire version 1 and built in 0.5. Normative together with [spec/schema.md](../schema.md) and [spec/sealing.md](../sealing.md).
 
 ## Scope
 

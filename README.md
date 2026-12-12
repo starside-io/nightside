@@ -2,7 +2,7 @@
 
 A protocol for sealed drops: a sender encrypts a message to an owner's keys before it leaves the device, any carrier moves the sealed bytes (HTTP drops, onion services, DNS, a file, a QR code), and only the owner opens it.
 
-Status: version 0.4.0, built on specification draft 2. It carries the 0.3 work (multi-part messages) and the 0.4 work (receipts, replies and discovery) together: there was no 0.3.0 release. Nothing has been audited: do not rely on it to protect sources yet ([SECURITY.md](SECURITY.md)).
+Status: version 0.5.0, built on specification draft 2. It adds the file, QR, DNS and folder carriers to 0.4.0, which carried the 0.3 work (multi-part messages) and the 0.4 work (receipts, replies and discovery) together: there was no 0.3.0 release. Nothing has been audited: do not rely on it to protect sources yet ([SECURITY.md](SECURITY.md)).
 
 ## Install
 
@@ -14,14 +14,18 @@ cargo install nightside-cli        # needs Rust 1.94 or newer
 
 Every channel, what each one checks, and the GitHub release archives: [docs/install.md](docs/install.md).
 
-Libraries on npm, version 0.4.0:
+Libraries on npm, version 0.5.0:
 
 - `@starside-io/nightside`: seal, send, list, fetch, open and acknowledge from a browser or Node, through WebAssembly, and the armor text block (`@starside-io/nightside/armor`).
 - `@starside-io/nightside-carrier-http`: the HTTP carrier on its own (`getDescriptor`, `send`, `inbox`, `fetchMessage`, `ack`).
 - `@starside-io/nightside-drop`: a drop as one web-standard request handler over a store you choose, with optional no-script paths.
 - `@starside-io/nightside-form`: a web component that seals in the sender's browser and posts to a drop.
+- `@starside-io/nightside-carrier-file`: a sealed message or a descriptor as a `.nightside` file (from 0.5).
+- `@starside-io/nightside-carrier-qr`: a sealed message or a descriptor as numbered QR codes, with its own QR encoder (from 0.5).
+- `@starside-io/nightside-carrier-dns`: a small sealed message sent as DNS queries, and the name server for a drop at `/server` (from 0.5).
+- `@starside-io/nightside-carrier-folder`: a shared or synced folder as a drop, in Node (from 0.5).
 
-Rust crates on crates.io: `nightside-protocol` (the public crate), `nightside-core`, `nightside-armor`, `nightside-discovery`, `nightside-carriers`, `nightside-drop` and `nightside-cli`. The drop also ships as a Docker image, `ghcr.io/starside-io/nightside-drop` ([deploy/docker](deploy/docker/README.md)), holding the drop only.
+Rust crates on crates.io: `nightside-protocol` (the public crate), `nightside-core`, `nightside-armor`, `nightside-discovery`, `nightside-carriers`, `nightside-drop` and `nightside-cli`. The drop also ships as a Docker image, `ghcr.io/starside-io/nightside-drop` ([deploy/docker](deploy/docker/README.md)), holding the drop only, built with its DNS name server (off unless `--dns-listen` is given).
 
 ## What works today
 
@@ -33,6 +37,15 @@ Rust crates on crates.io: `nightside-protocol` (the public crate), `nightside-co
 - [`@starside-io/nightside-form`](packages/form/): a web component that seals in the sender's browser and posts to a drop, onion addresses included.
 - A contact form demo: `node examples/contact-form/run.mjs` ([examples/contact-form](examples/contact-form/)).
 - Test vectors ([test-vectors/](test-vectors/)) and a cross-implementation conformance suite: `node conformance/run.mjs` ([conformance/](conformance/)).
+
+## New in 0.5.0
+
+Four carriers move the same sealed envelope by other media, with no change to wire version 1 ([spec/carriers/](spec/carriers/)):
+
+- File: a message or a descriptor as a file, told apart by its first byte, named `{id}.nightside`. CLI `seal --out DIR`; `@starside-io/nightside-carrier-file`.
+- QR: a message or a descriptor as numbered QR codes, read back in any order. CLI `qr`; `@starside-io/nightside-carrier-qr`.
+- DNS: a small message (at most 4,096 bytes) sent as DNS queries under a zone delegated to the drop, which answers as its name server. Only when the person asks for it. CLI `send --via dns`; `nightside-drop --dns-listen` (feature `dns`, in the Docker image, not in the default crate build); `@starside-io/nightside-carrier-dns`. Neither DNS drop has a rate limiter.
+- Folder: senders write `{id}.nightside` into a shared or synced folder; the owner reads, stores and removes. CLI `send --folder` and `inbox --folder`; `@starside-io/nightside-carrier-folder`.
 
 ## New in 0.4.0
 
@@ -52,7 +65,7 @@ Receipts, replies and discovery (the 0.4 work):
 - CLI: receipts by default on `tip` and `contact` (`--no-receipt`), the `receipt` and `reply` commands, and `descriptor --print-dns`. The ten words are shown on screen when typed into `nightside receipt`.
 - `@starside-io/nightside`: `seal`'s `receipt` option, `ReceiptPhrase`, `checkReceipt`, `sealReply` and `postReply`. The form shows the ten words once, offers a `<nightside-receipt>` element, and takes key and name addresses in `to`, with a `doh` attribute.
 
-Not built yet: an embedded Tor (it would be its own package), the service sealed form, proof of work, several drops for one message (planned for 0.6), the DNS carrier, multi-part on the no-script paths, rate limiting on the drops (neither drop has a limiter on any path), and IDN conversion (name addresses take A-labels only). See [docs/design/roadmap.md](docs/design/roadmap.md).
+Not built yet: an embedded Tor (it would be its own package), the service sealed form, proof of work, several drops for one message (planned for 0.6), multi-part on the no-script paths, rate limiting on the drops (neither drop has a limiter on any path), and IDN conversion (name addresses take A-labels only). See [docs/design/roadmap.md](docs/design/roadmap.md).
 
 ## Proofs
 
@@ -70,10 +83,10 @@ Proofs live in their own repository, [starside-io/nightside-proofs](https://gith
 | [spec/discovery.md](spec/discovery.md) | From an address to a drop: key address, DNS TXT, well-known |
 | [spec/carriers/](spec/carriers/) | Carriers, onion services and other networks |
 | [spec/carriers/http.md](spec/carriers/http.md) | The HTTP carrier: drop API and browser form |
-| [spec/carriers/file.md](spec/carriers/file.md) | The file carrier: a sealed message or a descriptor as a file (built for 0.5, not yet released) |
-| [spec/carriers/qr.md](spec/carriers/qr.md) | The QR carrier: a sealed message or a descriptor as numbered QR codes (built for 0.5, not yet released) |
-| [spec/carriers/dns.md](spec/carriers/dns.md) | The DNS carrier: a small sealed message sent as DNS queries to a drop's name server (built for 0.5, not yet released) |
-| [spec/carriers/folder.md](spec/carriers/folder.md) | The folder carrier: a drop that is a shared or synced directory (built for 0.5, not yet released) |
+| [spec/carriers/file.md](spec/carriers/file.md) | The file carrier: a sealed message or a descriptor as a file (from 0.5) |
+| [spec/carriers/qr.md](spec/carriers/qr.md) | The QR carrier: a sealed message or a descriptor as numbered QR codes (from 0.5) |
+| [spec/carriers/dns.md](spec/carriers/dns.md) | The DNS carrier: a small sealed message sent as DNS queries to a drop's name server (from 0.5) |
+| [spec/carriers/folder.md](spec/carriers/folder.md) | The folder carrier: a drop that is a shared or synced directory (from 0.5) |
 | [spec/archive.md](spec/archive.md) | Archive on the `tip` profile, and several drops for one message (planned for 0.6) |
 | [THREAT_MODEL.md](THREAT_MODEL.md) | Privacy, sealing modes, threats |
 | [RELEASING.md](RELEASING.md) | Build targets, versions, release steps, signing |

@@ -15,7 +15,7 @@ The `nightside-drop` image holds the drop binary and nothing else: no Tor, no sh
 | Entry point | `/nightside-drop` |
 | Default arguments | `--descriptor /etc/nightside/descriptor.cbor --store /var/lib/nightside --listen 0.0.0.0:8787` |
 | User | 65532:65532, not root |
-| Port | 8787, plain HTTP |
+| Ports | 8787, plain HTTP; 53 UDP and TCP only when `--dns-listen` is given (DNS carrier, off by default) |
 | Volume | `/var/lib/nightside`, the store: owned by 65532, mode 0700 |
 | Platforms | `linux/amd64`, `linux/arm64` |
 
@@ -37,7 +37,7 @@ For both platforms at once (needs a builder that can export a multi-platform ima
 
 ```
 docker buildx build -f deploy/docker/Dockerfile --platform linux/amd64,linux/arm64 \
-  --build-arg VERSION=0.4.0 -t nightside-drop:0.4.0 .
+  --build-arg VERSION=0.5.0 -t nightside-drop:0.5.0 .
 ```
 
 The build stage runs on the build machine's own platform and cross-compiles for the target, so neither platform needs emulation. It uses the Rust version of `rust-toolchain.toml`, `cargo build --locked` and the workspace release profile unchanged, and stops if `rust-toolchain.toml` and the builder image disagree.
@@ -45,7 +45,7 @@ The build stage runs on the build machine's own platform and cross-compiles for 
 The release workflow builds the same Dockerfile from the tag, pushes it, and adds a GitHub build attestation for the image digest. The package `ghcr.io/starside-io/nightside-drop` is private until the owner sets it public, once ([packaging/README.md](../../packaging/README.md#one-time-setup)); until then a pull without access to the organization fails. To check a pulled image:
 
 ```
-gh attestation verify oci://ghcr.io/starside-io/nightside-drop:0.4.0 --repo starside-io/nightside
+gh attestation verify oci://ghcr.io/starside-io/nightside-drop:0.5.0 --repo starside-io/nightside
 ```
 
 ## Running the example
@@ -124,7 +124,7 @@ docker run -d --name nightside-drop \
   -p 127.0.0.1:8787:8787 \
   -v nightside-store:/var/lib/nightside \
   -v "$PWD/descriptor.cbor:/etc/nightside/descriptor.cbor:ro" \
-  ghcr.io/starside-io/nightside-drop:0.4.0
+  ghcr.io/starside-io/nightside-drop:0.5.0
 ```
 
 and in the host's torrc:
@@ -135,6 +135,26 @@ HiddenServicePort 80 127.0.0.1:8787
 ```
 
 Publish on `127.0.0.1` only: `-p 8787:8787` would put the drop on every address of the host.
+
+## DNS carrier
+
+The image's drop is built with its `dns` feature, so it can also be the name server of the DNS carrier ([spec/carriers/dns.md](../../spec/carriers/dns.md)). DNS is off by default: the drop answers no DNS unless it is started with `--dns-listen`, and it then refuses to start if the descriptor lists no dns carrier.
+
+Delegate the zone first: the parent zone gets `NS` records for the dns carrier's zone that point to a host name whose address is this machine. Whoever controls the parent zone sets this up once, and resolvers then send the zone's queries to the drop.
+
+Inside the container the drop listens on port 53 as user 65532, which Docker allows (it sets `net.ipv4.ip_unprivileged_port_start` to 0 in containers). Add `--dns-listen 0.0.0.0:53` after the other arguments and publish port 53 for both protocols on the host's public address, since resolvers on the internet must reach it:
+
+```
+docker run -d --name nightside-drop \
+  -p 127.0.0.1:8787:8787 -p 53:53/udp -p 53:53/tcp \
+  -v nightside-store:/var/lib/nightside \
+  -v "$PWD/descriptor.cbor:/etc/nightside/descriptor.cbor:ro" \
+  ghcr.io/starside-io/nightside-drop:0.5.0 \
+  --descriptor /etc/nightside/descriptor.cbor --store /var/lib/nightside \
+  --listen 0.0.0.0:8787 --dns-listen 0.0.0.0:53
+```
+
+`compose.yaml` has the same as comments. Its drop sits on a network with no route out, and Docker publishes no port from such a network, so a DNS drop under compose also needs a network with a route out. The DNS drop has no rate limiter: an attacker sending first frames can make it answer `busy` to real senders for up to 600 seconds ([spec/carriers/dns.md](../../spec/carriers/dns.md)).
 
 ## What is stored and logged
 

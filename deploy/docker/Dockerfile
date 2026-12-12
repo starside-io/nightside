@@ -5,10 +5,15 @@
 # outbound request, spec/carriers/http.md H14). Tor runs next to it, as its
 # own container or the host's tor daemon (deploy/docker/README.md).
 #
+# The binary is built with the drop's `dns` feature, so it can also be the
+# name server of the DNS carrier (spec/carriers/dns.md). That listener is
+# off unless `--dns-listen ADDR:PORT` is given. The crates.io crate and the
+# CLI archives keep the default features.
+#
 # Build from the repository root, for one or both platforms:
 #
 #   docker buildx build -f deploy/docker/Dockerfile \
-#     --platform linux/amd64,linux/arm64 --build-arg VERSION=0.4.0 .
+#     --platform linux/amd64,linux/arm64 --build-arg VERSION=0.5.0 .
 #
 # The builder runs on the build machine's own platform and cross-compiles
 # a static musl binary for the target platform, so no emulation is needed
@@ -58,7 +63,7 @@ RUN set -eu; \
     cargo fetch --locked; \
     env "CARGO_TARGET_$(echo "$target" | tr 'a-z-' 'A-Z_')_LINKER=rust-lld" \
       RUSTFLAGS="--remap-path-prefix=$CARGO_HOME=/cargo --remap-path-prefix=/src=/src -C target-feature=+crt-static" \
-      cargo build --locked --release -p nightside-drop --bin nightside-drop --target "$target"; \
+      cargo build --locked --release -p nightside-drop --bin nightside-drop --features dns --target "$target"; \
     mkdir -p /out/var/lib/nightside /out/etc/nightside; \
     cp "target/$target/release/nightside-drop" /out/nightside-drop
 
@@ -82,7 +87,8 @@ COPY --from=build /out/nightside-drop /nightside-drop
 
 USER 65532:65532
 VOLUME ["/var/lib/nightside"]
-EXPOSE 8787
+# 8787 for HTTP; 53 only for the DNS carrier, when --dns-listen is given.
+EXPOSE 8787 53/udp 53/tcp
 
 # The descriptor is mounted read-only at /etc/nightside/descriptor.cbor.
 # The drop listens on every address inside the container: what reaches it

@@ -1,6 +1,6 @@
 # Test vectors
 
-The upload, receipt, reply and discovery vectors (0.3 and 0.4) cover what ships from version 0.4.0 on, which carries the 0.3 work and the 0.4 work together (there was no 0.3.0 release). The file, QR, DNS and folder vectors cover the 0.5 carriers, built on the 0.5 branch and not yet released.
+The upload, receipt, reply and discovery vectors (0.3 and 0.4) cover what ships from version 0.4.0 on, which carries the 0.3 work and the 0.4 work together (there was no 0.3.0 release). The file, QR, DNS and folder vectors cover the 0.5 carriers, released in 0.5.0.
 
 Test vectors for Nightside wire version 1, in twelve sets:
 

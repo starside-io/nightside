@@ -1,6 +1,6 @@
 # File carrier
 
-File carrier for wire version 1. Sections E1 to E8 below are normative for wire version 1 and built for 0.5, not yet released. Normative together with [spec/schema.md](../schema.md), [spec/sealing.md](../sealing.md) and [spec/armor.md](../armor.md).
+File carrier for wire version 1. Sections E1 to E8 below are normative for wire version 1 and built in 0.5. Normative together with [spec/schema.md](../schema.md), [spec/sealing.md](../sealing.md) and [spec/armor.md](../armor.md).
 
 ## Scope
 

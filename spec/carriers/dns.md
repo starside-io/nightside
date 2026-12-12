@@ -1,6 +1,6 @@
 # DNS carrier
 
-DNS carrier for wire version 1, carrier kind `dns` (3). Sections N1 to N11 below are normative for wire version 1 and built for 0.5, not yet released. Normative together with [spec/schema.md](../schema.md), [spec/sealing.md](../sealing.md) and [spec/carriers/http.md](http.md), whose drop checks, storage and inbox it reuses.
+DNS carrier for wire version 1, carrier kind `dns` (3). Sections N1 to N11 below are normative for wire version 1 and built in 0.5. Normative together with [spec/schema.md](../schema.md), [spec/sealing.md](../sealing.md) and [spec/carriers/http.md](http.md), whose drop checks, storage and inbox it reuses.
 
 ## Scope
 
@@ -157,7 +157,7 @@ What DNS does not reveal: the content, any part's name or type, or the sender's 
 ## Packages (informative)
 
 - Rust: a `dns` feature of `nightside-carriers`, with no I/O: frame names from an envelope and a zone (N3), the assembly state machine of N4 (a frame name in, an answer text out, the joined envelope handed to the H6 checks the crate already has), and the answers of N5. It takes the DNS message codec of `nightside-discovery`, extended to TXT answers and the `SOA` and `NS` records an authoritative server needs. The DNS listener (UDP and TCP on port 53) is in `nightside-drop`, behind a `dns` feature, because it is I/O and belongs with the store it commits to. The CLI's `send --via dns` sends frames through the system resolver, or to a DNS server given with `--dns-server`, with a small UDP client of its own over the same codec (TCP after a truncated answer), or as DNS over HTTPS with the HTTP client it already has, one frame at a time (N3 allows up to 4 in flight). No new crate.
-- npm: `@starside-io/nightside-carrier-dns` (`packages/carrier-dns`, private until it is released), ESM only, `"sideEffects": false`: frame names and the sender loop, with up to 4 frames in flight, with `node:dns` in Node (its `Resolver` asks the system resolver for TXT records, no dependency) and DNS over HTTPS with `fetch` elsewhere, over a small DNS message codec of its own (queries, TXT answers, and the `SOA` and `NS` records the server needs); and a `/server` entry point with the assembler and a `node:dgram` and `node:net` listener, which hands complete envelopes to the commit function of `@starside-io/nightside-drop` (`Drop.commit`). It has no runtime dependency.
+- npm: `@starside-io/nightside-carrier-dns` (`packages/carrier-dns`, published from 0.5.0), ESM only, `"sideEffects": false`: frame names and the sender loop, with up to 4 frames in flight, with `node:dns` in Node (its `Resolver` asks the system resolver for TXT records, no dependency) and DNS over HTTPS with `fetch` elsewhere, over a small DNS message codec of its own (queries, TXT answers, and the `SOA` and `NS` records the server needs); and a `/server` entry point with the assembler and a `node:dgram` and `node:net` listener, which hands complete envelopes to the commit function of `@starside-io/nightside-drop` (`Drop.commit`). It has no runtime dependency.
 
 ## Test vectors
 

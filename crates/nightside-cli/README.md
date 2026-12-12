@@ -2,7 +2,7 @@
 
 The `nightside` binary. Every cryptographic step and all CBOR encoding and decoding happen in `nightside-core`, and every HTTP carrier request and response check in `nightside-carriers`; this crate adds file I/O, OS entropy (`getrandom`), argument parsing, the key file, the `inspect` printer, the armor text form through `nightside-armor`, key and name addresses through `nightside-discovery` and, for the commands that reach a drop (`send`, `inbox`, `receipt`, `reply`), an HTTP client that moves bytes, directly or through a Tor the user runs. Every other command works on local files only.
 
-The released packages are 0.4.0, which carry the 0.3 work and the 0.4 work together (there was no 0.3.0 release). Large messages, resume and streaming (0.3), and key and name addresses, receipts and replies (0.4) ship from 0.4.0 on, and so does anything in sections marked "from 0.3" or "from 0.4". The file, QR, DNS and folder carriers are built on the 0.5 branch, not yet released: sections marked "0.5, not yet released" describe them.
+The released packages are 0.5.0. The 0.3 work and the 0.4 work were released together in 0.4.0 (there was no 0.3.0 release). Large messages, resume and streaming (0.3), and key and name addresses, receipts and replies (0.4) ship from 0.4.0 on, and so does anything in sections marked "from 0.3" or "from 0.4". The file, QR, DNS and folder carriers are built on the 0.5 branch, not yet released: sections marked "0.5, not yet released" describe them.
 
 ## Commands
 
@@ -207,7 +207,7 @@ nightside send --to http://exampleabcxyz.onion/v1 --fingerprint FP \
 - `--insecure-plain-http-loopback` and `--tor-proxy` exclude each other.
 - The proxy is never taken from environment variables such as `ALL_PROXY`.
 
-### The file carrier (0.5, not yet released)
+### The file carrier (0.5)
 
 `seal --out DIR`, given an existing directory, writes `DIR/<id>.nightside`, `<id>` the envelope id (spec/carriers/file.md, E2), under a hidden temporary name that is renamed once every byte is written and synced, with its modification time set to the start of the hour (E4). An existing `<id>.nightside` is never overwritten. With `--armor` the file holds the armor block. A file's kind is read from its first byte (E3): `open` refuses a descriptor, and `seal --to` and a descriptor file given to `send`, `inbox`, `receipt` or `reply` refuse a message, with an error that names what was found. A message sealed with a receipt to a file gets a note that the receipt works only once the file reaches a drop.
 
@@ -215,7 +215,7 @@ nightside send --to http://exampleabcxyz.onion/v1 --fingerprint FP \
 nightside seal --to descriptor.cbor --out outbox/ --message note.txt
 ```
 
-### qr (0.5, not yet released)
+### qr (0.5)
 
 `nightside qr FILE [--svg DIR | --text] [--frame-bytes N] [--level L|M|Q|H]` shows FILE, a sealed message (binary or armor) or a signed descriptor, as numbered QR codes (spec/carriers/qr.md), drawn on the terminal for a dark background. `--svg DIR` writes one SVG file per code instead, `--text` prints the frame texts, one per line. `--frame-bytes` (16 to 2667, default 1000) and `--level` (default M; Q for print) set the payload per code and the error correction. A message that carries a receipt gets a note that the receipt cannot be checked over QR codes.
 
@@ -226,7 +226,7 @@ nightside qr message.nightside --text > frames.txt
 nightside qr --read --out message.nightside < frames.txt
 ```
 
-### DNS (0.5, not yet released)
+### DNS (0.5)
 
 `nightside send --to WHERE --via dns [--dns-server ADDR:PORT] [--doh URL]` seals as usual and sends the envelope as DNS queries for names under the zone of the descriptor's first `dns` carrier (spec/carriers/dns.md, N3), which the drop answers as the zone's name server. The queries go through the system resolver (the `nameserver` lines of `/etc/resolv.conf`; there is none on Windows), to the server `--dns-server` names over UDP (TCP after a truncated answer), or with `--doh` as DNS over HTTPS. One frame at a time, each resent after 10 seconds without an answer, up to 5 times; after `busy` or `full` the same frame waits at least 60 seconds, up to 5 times. Only when asked, never as a fallback, and never with `--tor-proxy`: every resolver on the way sees the whole sealed message. An envelope over the zone's cap (at most 4,096 bytes) is refused before anything is sealed. A message with a receipt gets a note that the receipt is checked over the web or Tor, and makes more queries.
 
@@ -236,7 +236,7 @@ nightside send --to https://drop.example.com/v1 --via dns --message note.txt --n
 
 `nightside descriptor` refuses to sign a `dns` carrier without an `http` or `onion` carrier (N2): the owner reads messages sent by DNS over HTTP.
 
-### Folders (0.5, not yet released)
+### Folders (0.5)
 
 `nightside send --folder DIR [--to DESCRIPTOR] [--fingerprint FP] ...` seals to the descriptor file `--to` gives, or else to `DIR/nightside-descriptor.cbor` (verified, and pinned with `--fingerprint` or shown as unpinned, spec/carriers/folder.md F6), checks the envelope as a drop would (F5), and writes it as `DIR/<id>.nightside` (F3): a hidden temporary name, then a hard link that fails when the name exists, or a plain rename where links are not supported. A message already there is not written again. It carries no receipt. Nothing goes over the network.
 

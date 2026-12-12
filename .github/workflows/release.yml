@@ -2,7 +2,7 @@
 #
 # One release of nightside, driven by a version tag: builds every CLI
 # target, writes SHA256SUMS, attests the files, checks them, then publishes
-# the GitHub release, npm (the CLI packages and the four JavaScript
+# the GitHub release, npm (the CLI packages and the eight JavaScript
 # libraries), crates.io, the Homebrew tap and the drop's container image on
 # GitHub Container Registry. See packaging/README.md for the maintainer
 # steps.
@@ -67,7 +67,7 @@ jobs:
       # and match the version of nightside-cli, so a tag on an unbumped
       # tree stops here.
       # The tag's version must be the version of nightside-cli and of each
-      # of the four JavaScript libraries npm-libs publishes.
+      # of the eight JavaScript libraries npm-libs publishes.
       - name: Check the tag against the crate and package versions
         id: version
         env:
@@ -89,7 +89,7 @@ jobs:
           # The crates job's publish order lists every publishable crate,
           # each after the nightside-* crates it depends on.
           sh packaging/crates.sh check
-          for package in js carrier-http drop form; do
+          for package in js carrier-http drop form carrier-file carrier-qr carrier-dns carrier-folder; do
             name=$(jq -r .name "packages/$package/package.json")
             found=$(jq -r .version "packages/$package/package.json")
             [ "$found" = "$version" ] || {
@@ -486,14 +486,19 @@ jobs:
       - name: Test the libraries
         run: |
           pnpm --filter @starside-io/nightside --filter @starside-io/nightside-carrier-http \
-            --filter @starside-io/nightside-drop --filter @starside-io/nightside-form test
+            --filter @starside-io/nightside-drop --filter @starside-io/nightside-form \
+            --filter @starside-io/nightside-carrier-file --filter @starside-io/nightside-carrier-qr \
+            --filter @starside-io/nightside-carrier-dns --filter @starside-io/nightside-carrier-folder test
 
       # Fails when a non-null budget in size/budgets.json is exceeded.
       - name: Measure sizes
         run: node size/measure.mjs
 
-      # In dependency order: the other three depend on @starside-io/nightside,
-      # and pnpm rewrites each `workspace:*` to the exact version being
+      # In dependency order: carrier-http, form, carrier-file and
+      # carrier-folder depend on @starside-io/nightside; drop, form and
+      # carrier-dns have development dependencies only on packages published
+      # before them; carrier-qr depends on nothing.
+      # pnpm rewrites each `workspace:*` to the exact version being
       # published. A package already published at this version (a re-run)
       # is skipped. Provenance comes from each package's publishConfig;
       # pnpm hands the packed tarball to npm, which signs it.
@@ -525,7 +530,9 @@ jobs:
             dist_tag=next
           fi
           for name in @starside-io/nightside @starside-io/nightside-carrier-http \
-            @starside-io/nightside-drop @starside-io/nightside-form; do
+            @starside-io/nightside-drop @starside-io/nightside-form \
+            @starside-io/nightside-carrier-file @starside-io/nightside-carrier-qr \
+            @starside-io/nightside-carrier-dns @starside-io/nightside-carrier-folder; do
             if npm view "$name@$VERSION" version > /dev/null 2>&1; then
               echo "$name@$VERSION is already published"
               continue
