@@ -6,9 +6,10 @@
 // the owner build. A separate entry point so that a page that only sends
 // small messages (`/seal`, `/carrier`) does not load the upload client.
 
-export type { SendResult } from "./carrier/sender.js";
+export type { EnvelopeId, SendResult } from "./carrier/sender.js";
 export {
   createUpload,
+  createUploads,
   type RetryOptions,
   type SendAnyOptions,
   type SendAnyResult,
@@ -19,6 +20,13 @@ export {
   type UploadProgress,
 } from "./carrier/upload.js";
 export type { Drop, DropCarrier, DropLimits } from "./internal/drop.js";
+export {
+  type AddressOptions,
+  type AddressOutcome,
+  dropAddresses,
+  type Outcomes,
+  SendError,
+} from "./internal/drop.js";
 export { NightsideError } from "./internal/errors.js";
 export { type CallOptions, CarrierError } from "./internal/http.js";
 export {

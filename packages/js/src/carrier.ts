@@ -17,6 +17,7 @@ export {
   inbox,
   type OwnerCallOptions,
   type OwnerSigningKey,
+  type PostReplyOptions,
   postReply,
   type ReplyToPost,
 } from "./carrier/owner.js";
@@ -28,12 +29,20 @@ export {
 } from "./carrier/receipt.js";
 export {
   type DescriptorOptions,
+  type EnvelopeId,
   getDescriptor,
   type SendOptions,
   type SendResult,
   send,
 } from "./carrier/sender.js";
 export type { Drop, DropCarrier, DropLimits } from "./internal/drop.js";
+export {
+  type AddressOptions,
+  type AddressOutcome,
+  dropAddresses,
+  type Outcomes,
+  SendError,
+} from "./internal/drop.js";
 export { NightsideError } from "./internal/errors.js";
 export { type CallOptions, CarrierError } from "./internal/http.js";
 export type { OpenedPart } from "./internal/opened.js";

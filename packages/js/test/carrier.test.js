@@ -142,7 +142,7 @@ test("send refuses before sending: over the cap, an unlisted address, a tampered
   );
   await assert.rejects(
     send(minimal, xwing, { fetch: f, address: "http://drop.example.com/v1" }),
-    (e) => e.code === "address-refused" && /does not list/.test(e.message),
+    (e) => e.code === "address-refused" && /lists no such address/.test(e.message),
   );
   const tampered = new Uint8Array(minimal);
   tampered[tampered.length - 1] ^= 1;

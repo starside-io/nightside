@@ -132,7 +132,7 @@ function counted() {
     loadUpload: async () => {
       count.loads++;
       return {
-        createUpload: uploadClient.createUpload,
+        createUploads: uploadClient.createUploads,
         sealStream: (...args) => {
           count.streams++;
           return uploadClient.sealStream(...args);
@@ -638,7 +638,7 @@ test("an upload's phrase is handed out once it completes, and wiped when it is a
   const streams = [];
   const calls = {
     loadUpload: async () => ({
-      createUpload: uploadClient.createUpload,
+      createUploads: uploadClient.createUploads,
       sealStream: async (...args) => {
         const stream = await uploadClient.sealStream(...args);
         streams.push(stream);

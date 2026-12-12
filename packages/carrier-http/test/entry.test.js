@@ -8,8 +8,10 @@ test("@starside-io/nightside-carrier-http is @starside-io/nightside/carrier", as
   assert.deepEqual(Object.keys(carrier).sort(), [
     "CarrierError",
     "NightsideError",
+    "SendError",
     "ack",
     "checkReceipt",
+    "dropAddresses",
     "fetchChunk",
     "fetchHead",
     "fetchMessage",
@@ -33,8 +35,11 @@ test("@starside-io/nightside-carrier-http/upload is @starside-io/nightside/uploa
     "CarrierError",
     "NightsideError",
     "SealStream",
+    "SendError",
     "Upload",
     "createUpload",
+    "createUploads",
+    "dropAddresses",
     "sealStream",
     "sendMessage",
   ]);

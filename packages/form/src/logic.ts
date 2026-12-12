@@ -11,18 +11,20 @@ import {
   CarrierError,
   type DescriptorOptions,
   type Drop,
+  dropAddresses,
   getDescriptor,
   NightsideError,
   type ReceiptPhrase,
   type Sealed,
   type SealOptions,
+  SendError,
   type SendOptions,
   type SendResult,
   seal,
   send,
 } from "@starside-io/nightside/seal";
 import type {
-  createUpload,
+  createUploads,
   RetryOptions,
   SealStream,
   sealStream,
@@ -292,6 +294,15 @@ export function isOnion(to: string): boolean {
 }
 
 /**
+ * How long one request of the form may take before that address counts as
+ * failed, in ms: 300,000 through an onion address (spec/carriers/onion.md,
+ * O5), 120,000 otherwise, so a hung address never holds the form.
+ */
+export function requestTimeout(to: string): number {
+  return isOnion(to) ? 300_000 : 120_000;
+}
+
+/**
  * The kind of carrier `send` posts to for this form (spec/carriers/onion.md,
  * O4, "In a browser"): `send` is given the form's `to` and picks the
  * descriptor's first `onion` address for an onion `to`, else its first
@@ -337,7 +348,7 @@ export interface DiscoveryClient {
 /** The two calls of @starside-io/nightside/upload the form uses. */
 export interface UploadClient {
   sealStream: typeof sealStream;
-  createUpload: typeof createUpload;
+  createUploads: typeof createUploads;
 }
 
 /**
@@ -401,32 +412,35 @@ export function utf8Length(text: string): number {
   return length;
 }
 
+/** For each address of `kind` the form sends to (H37): the smaller of `limit` and its carrier's `max`. */
+function caps(drop: Drop, kind: "http" | "onion", limit: number): number[] {
+  return drop.carriers
+    .filter((c) => c.kind === kind)
+    .map((c) => (c.max === undefined ? limit : Math.min(limit, c.max)));
+}
+
 /**
- * The largest envelope the address `send` posts to takes, by
- * spec/schema.md, "Compact cap": the smaller of `limits.compact` and that
- * carrier's `max`, when it has one. That address is the descriptor's first
- * address of `kind` (`carrierKind`): its first `http` address unless the
- * form's `to` is an onion address.
+ * The largest envelope every address the form sends to takes, by
+ * spec/schema.md, "Compact cap": the smallest, over the descriptor's
+ * addresses of `kind` (`carrierKind`), of `limits.compact` and that
+ * carrier's `max`.
  */
 export function compactCap(drop: Drop, kind: "http" | "onion" = "http"): number {
-  const carrier = drop.carriers.find((c) => c.kind === kind);
-  const max = carrier?.max;
-  return max === undefined ? drop.limits.compact : Math.min(drop.limits.compact, max);
+  return Math.min(...caps(drop, kind, drop.limits.compact));
 }
 
 /**
- * The largest message the same address takes in any way (spec/carriers/http.md
- * H23, `M`): the smaller of `limits.message` and that carrier's `max`.
+ * The largest message any of those addresses takes in any way
+ * (spec/carriers/http.md H23, `M`): the largest, over them, of the
+ * smaller of `limits.message` and the carrier's `max`.
  */
 export function messageCap(drop: Drop, kind: "http" | "onion" = "http"): number {
-  const carrier = drop.carriers.find((c) => c.kind === kind);
-  const max = carrier?.max;
-  return max === undefined ? drop.limits.message : Math.min(drop.limits.message, max);
+  return Math.max(...caps(drop, kind, drop.limits.message));
 }
 
 /**
- * Whether the drop takes uploads at that address: its message cap is above
- * its compact cap. A drop that takes none sets `limits.message` equal to
+ * Whether the drop takes uploads: some address's message cap is above the
+ * compact cap. A drop that takes none sets `limits.message` equal to
  * `limits.compact` (H23, decision 51).
  */
 export function takesUploads(drop: Drop, kind: "http" | "onion" = "http"): boolean {
@@ -498,6 +512,11 @@ export function guardedFetch(base: () => typeof fetch, allowed: ReadonlySet<stri
   return { fetch: guarded as typeof fetch, track };
 }
 
+/** For a send that no address took (a SendError), the first address's error. */
+export function firstError(e: unknown): unknown {
+  return e instanceof SendError ? (e.result.addresses.find((o) => o.error)?.error ?? e) : e;
+}
+
 /** The stable code of an error @starside-io/nightside threw from WebAssembly, if it is one. */
 export function codeOf(e: unknown): string | undefined {
   return e instanceof NightsideError ? e.code : undefined;
@@ -528,10 +547,11 @@ function pairOf(e: unknown): FingerprintPair | undefined {
  * `over-message-cap` (a message `createUpload` refused before sending).
  */
 export function classify(
-  e: unknown,
+  error: unknown,
   stage: "descriptor" | "seal" | "send",
   networkFailed: boolean,
 ): FormFailure {
+  const e = firstError(error);
   if (e instanceof FormFailure) {
     return e;
   }
@@ -658,14 +678,23 @@ export interface SubmitOptions {
   onProgress?: (progress: Progress) => void;
 }
 
-/** An upload that failed and may be resumed while the page is open. */
+/** Uploads, one per address, that may be resumed while the page is open. */
 interface Pending {
-  readonly upload: Upload;
+  /** The uploads that have not committed. */
+  uploads: Upload[];
+  /** How many addresses the form sends to. */
+  readonly tried: number;
   readonly track: { threw: boolean };
   /** The message's receipt phrase, handed out once the upload completes. */
   receipt: ReceiptPhrase | undefined;
   /** Frees the sealer, drops every held chunk, wipes a whole envelope and the phrase. */
   release(): void;
+}
+
+/** How many addresses took the message, out of how many the form sends to (H38). */
+export interface Count {
+  committed: number;
+  tried: number;
 }
 
 /** A verified drop, and the drop URL its descriptor came from. */
@@ -810,21 +839,24 @@ export class Sender {
   readonly config: Config;
   readonly #calls: Calls;
   readonly #fetch: () => typeof fetch;
-  readonly #retry: RetryOptions;
+  readonly #retry: RetryOptions & { timeout?: number };
   #target: Promise<Resolved> | undefined;
   #pending: Pending | undefined;
   #running: AbortController | undefined;
+  #count: Count | undefined;
 
   /**
    * `retry` tunes how often an upload request is sent again before the
    * upload counts as interrupted (`RetryOptions` of
-   * @starside-io/nightside/upload); the defaults are the library's.
+   * @starside-io/nightside/upload); the defaults are the library's. Its
+   * `timeout` is how long one request may take, in ms (default
+   * `requestTimeout`).
    */
   constructor(
     config: Config,
     calls: Partial<Calls> = realCalls,
     fetchImpl?: typeof fetch,
-    retry: RetryOptions = {},
+    retry: RetryOptions & { timeout?: number } = {},
   ) {
     this.config = config;
     this.#calls = { ...realCalls, ...calls };
@@ -835,6 +867,11 @@ export class Sender {
   /** Whether an interrupted upload is held, so that `resume()` can go on with it. */
   get resumable(): boolean {
     return this.#pending !== undefined;
+  }
+
+  /** After a send: how many addresses took it, out of how many (H38). */
+  get count(): Count | undefined {
+    return this.#count;
   }
 
   /**
@@ -901,6 +938,7 @@ export class Sender {
       throw new FormFailure("messageMissing");
     }
     this.release();
+    this.#count = undefined;
     try {
       return await this.#submit(input, options);
     } catch (e) {
@@ -977,17 +1015,24 @@ export class Sender {
       throw classify(e, "seal", false);
     }
     const { fetch, track } = guardedFetch(this.#fetch, allowedOrigins(resolved));
-    // `send` picks the address from `to`: the onion address only for an
-    // onion `to` (O4), else the first `http` address, as in 0.1.
-    const sendOptions: SendOptions = { fetch, to: resolved.to };
+    // `send` picks the addresses from `to`: every onion address for an
+    // onion `to` (O4, H37), else every `http` address.
+    const sendOptions: SendOptions = {
+      fetch,
+      to: resolved.to,
+      timeout: this.#retry.timeout ?? requestTimeout(resolved.to),
+    };
     let handedOver = false;
     let sent = false;
     try {
-      await this.#calls.send(drop, sealed, sendOptions);
+      const result = await this.#calls.send(drop, sealed, sendOptions);
       sent = true;
+      if (typeof result.committed === "number") {
+        this.#count = { committed: result.committed, tried: result.tried };
+      }
       return sealed.receipt;
     } catch (e) {
-      if (codeOf(e) === "over-compact-cap" && takesUploads(drop, kind)) {
+      if (codeOf(firstError(e)) === "over-compact-cap" && takesUploads(drop, kind)) {
         // The plaintext fits but the envelope is just over C: upload this
         // very envelope, with nothing sealed again. It is wiped on release,
         // and its phrase handed out once the upload completes.
@@ -1010,10 +1055,11 @@ export class Sender {
   }
 
   /**
-   * Prepares the upload of a message: sealed by streaming from `stream`'s
-   * options, or a compact envelope already sealed. `createUpload` checks the
-   * exact length against the message cap and picks the address as `send`
-   * does, the onion rule included (O4). Then runs it.
+   * Prepares the uploads of a message, one per address: sealed by streaming
+   * from `stream`'s options (once for every address), or a compact
+   * envelope already sealed. `createUploads` picks the addresses as `send`
+   * does, the onion rule included (O4, H37), and leaves out those whose
+   * message cap the exact length is over. Then runs them.
    */
   async #upload(
     resolved: Resolved,
@@ -1044,9 +1090,10 @@ export class Sender {
       throw classify(e, "seal", false);
     }
     const { fetch, track } = guardedFetch(this.#fetch, allowedOrigins(resolved));
-    let upload: Upload;
+    let uploads: Upload[];
     try {
-      upload = await client.createUpload(drop, message, {
+      uploads = await client.createUploads(drop, message, {
+        timeout: requestTimeout(resolved.to),
         ...this.#retry,
         fetch,
         to: resolved.to,
@@ -1059,11 +1106,14 @@ export class Sender {
       throw classify(e, "send", track.threw);
     }
     const pending: Pending = {
-      upload,
+      uploads,
+      tried: dropAddresses(drop, { to: resolved.to }).length,
       track,
       receipt,
       release: () => {
-        upload.close();
+        for (const upload of pending.uploads) {
+          upload.close();
+        }
         if ("envelope" in source) {
           source.envelope.fill(0);
         }
@@ -1077,8 +1127,9 @@ export class Sender {
   }
 
   /**
-   * Runs the held upload once; keeps it only when it can be resumed. Once
-   * it completes, resolves to its phrase, if any.
+   * Runs the held uploads at once, each to its address. Once any commits,
+   * the message is sent: resolves to its phrase, if any, and releases the
+   * rest. While none has, keeps those that can be resumed, if any.
    */
   async #run(options: SubmitOptions): Promise<ReceiptPhrase | undefined> {
     const pending = this.#pending;
@@ -1096,23 +1147,55 @@ export class Sender {
     }
     pending.track.threw = false;
     const onProgress = options.onProgress;
-    try {
-      await pending.upload.send({
-        signal: controller.signal,
-        onProgress: (p: UploadProgress) => onProgress?.({ sent: p.sentBytes, total: p.totalBytes }),
-      });
-    } catch (e) {
-      const { failure, resumable } = classifyUpload(
-        e,
-        pending.track.threw,
-        controller.signal.aborted,
-      );
-      // Released already when it is no longer the one held (release(), a new submit).
-      if (!resumable && this.#pending === pending) {
-        this.#pending = undefined;
-        pending.release();
+    // Progress is summed over the uploads, so it reads as one.
+    const each = new Map<Upload, UploadProgress>(pending.uploads.map((u) => [u, u.progress]));
+    const report = () => {
+      let sent = 0;
+      let total = 0;
+      for (const p of each.values()) {
+        sent += p.sentBytes;
+        total += p.totalBytes;
       }
-      throw failure;
+      onProgress?.({ sent, total });
+    };
+    try {
+      const results = await Promise.allSettled(
+        pending.uploads.map((upload) =>
+          upload.send({
+            signal: controller.signal,
+            onProgress: (p: UploadProgress) => {
+              each.set(upload, p);
+              report();
+            },
+          }),
+        ),
+      );
+      const committed = results.filter((r) => r.status === "fulfilled").length;
+      if (committed === 0) {
+        const failures = results.map((r) =>
+          classifyUpload(
+            (r as PromiseRejectedResult).reason,
+            pending.track.threw,
+            controller.signal.aborted,
+          ),
+        );
+        // Keep the uploads that can go on; close the others.
+        pending.uploads = pending.uploads.filter((upload, i) => {
+          const keep = failures[i]?.resumable === true;
+          if (!keep) {
+            upload.close();
+          }
+          return keep;
+        });
+        const failure = failures.find((f) => f.resumable) ?? failures[0];
+        // Released already when it is no longer the one held (release(), a new submit).
+        if (pending.uploads.length === 0 && this.#pending === pending) {
+          this.#pending = undefined;
+          pending.release();
+        }
+        throw failure?.failure ?? new FormFailure("failed");
+      }
+      this.#count = { committed, tried: pending.tried };
     } finally {
       outer?.removeEventListener("abort", onAbort);
       if (this.#running === controller) {

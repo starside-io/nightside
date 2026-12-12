@@ -6,6 +6,7 @@
 // loaded only when the drop holds one.
 
 import type { Drop } from "../internal/drop.js";
+import { type AddressOptions, addressesOf } from "../internal/drop.js";
 import { type CallOptions, checkResult, exchange, readRequest } from "../internal/http.js";
 import { LayoutReader } from "../internal/layout.js";
 import { type Opened, readOpened, wipeParts } from "../internal/opened.js";
@@ -13,17 +14,9 @@ import { phraseBytes, ReceiptPhrase } from "../internal/phrase.js";
 import { parsePhrase } from "../internal/receipt.js";
 import { replyWasm } from "../internal/reply-wasm.js";
 import { senderWasm } from "../internal/sender-wasm.js";
-import { sendAddress } from "./sender.js";
 
-export interface CheckReceiptOptions extends CallOptions {
-  /**
-   * The carrier address to ask; it must be one the descriptor lists. Ask
-   * through the address the message went to. Default: as `send` picks it.
-   */
-  address?: string;
-  /** The `to` the message was sent with: an onion `to` asks through an onion address only (O4). */
-  to?: string | URL;
-}
+/** Which addresses to ask: as `send` picks them, with the `to` the message was sent with. */
+export interface CheckReceiptOptions extends CallOptions, AddressOptions {}
 
 /** The owner's reply, verified and opened. */
 export interface OpenedReply extends Opened {
@@ -46,7 +39,8 @@ export interface ReceiptCheck {
    * The owner's reply, when there is one: its signature verified against
    * the owner keys of the verified descriptor and the phrase's receipt id
    * (S19), then opened with the phrase's reply key (S18). A reply that does
-   * not verify rejects the whole call with `reply-invalid`, unopened.
+   * not verify is discarded unopened; with one address, it rejects the call
+   * with `reply-invalid`.
    */
   reply?: OpenedReply;
 }
@@ -54,12 +48,9 @@ export interface ReceiptCheck {
 const STATUS = ["unknown", "held", "acknowledged"] as const;
 
 /**
- * Checks a receipt (`GET {addr}/receipts/{token}`, H32, H35) with the
- * phrase `seal` returned, or the words as the person typed them (read as
- * `parsePhrase` reads them: `phrase-invalid` if they are not ten listed
- * words). The descriptor's signatures are verified again first. The token
- * the phrase gives is in the request path; the phrase itself never leaves
- * the page. Another status than 200 or 404 rejects with a CarrierError.
+ * Checks a receipt at every address (H32, H35, H41; README), with the
+ * phrase `seal` returned or the words as typed. The phrase never leaves
+ * the page; the token is in the path.
  */
 export async function checkReceipt(
   drop: Drop | Uint8Array,
@@ -71,23 +62,49 @@ export async function checkReceipt(
   const own = phrase instanceof ReceiptPhrase ? undefined : await parsePhrase(phrase);
   const words = own ?? (phrase as ReceiptPhrase);
   try {
-    const address = sendAddress(glue.describe, descriptor, options);
-    const r = new LayoutReader(glue.receipt_request(descriptor, phraseBytes(words), address));
-    const id = r.raw(32).slice();
-    const request = readRequest(r);
-    r.finish();
-    const response = await exchange(request, options);
-    const out = checkResult(glue.read_receipt(response.status, response.body), response, "receipt");
-    const status = STATUS[out.u32()];
-    const reply = out.optBytes()?.slice();
-    out.finish();
+    const addresses = addressesOf(glue.describe, descriptor, options);
+    const answers = await Promise.allSettled(
+      addresses.map(async (address) => {
+        const r = new LayoutReader(glue.receipt_request(descriptor, phraseBytes(words), address));
+        const id = r.raw(32).slice();
+        const request = readRequest(r);
+        r.finish();
+        const response = await exchange(request, options);
+        const out = checkResult(
+          glue.read_receipt(response.status, response.body),
+          response,
+          "receipt",
+        );
+        const status = out.u32();
+        const reply = out.optBytes()?.slice();
+        out.finish();
+        return { id, status, reply };
+      }),
+    );
+    let best = -1;
+    let reply: OpenedReply | undefined;
+    for (const a of answers) {
+      if (a.status === "fulfilled") {
+        best = Math.max(best, a.value.status);
+        if (reply === undefined && a.value.reply !== undefined) {
+          try {
+            reply = await openReply(descriptor, a.value.id, a.value.reply, words);
+          } catch (e) {
+            if (addresses.length === 1) {
+              throw e;
+            }
+          }
+        }
+      }
+    }
+    if (best < 0) {
+      throw (answers[0] as PromiseRejectedResult).reason;
+    }
+    const status = STATUS[best];
     if (status === undefined) {
       throw new Error("malformed result from the WebAssembly module");
     }
-    if (reply === undefined) {
-      return { status };
-    }
-    return { status, reply: await openReply(descriptor, id, reply, words) };
+    return reply === undefined ? { status } : { status, reply };
   } finally {
     own?.wipe();
   }

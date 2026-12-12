@@ -1,0 +1,18 @@
+{
+  "note": "Test keys only. Made with `nightside init`, then `nightside descriptor` with suites xwing and mlkem1024-p384, compact limit 8,192, message limit 4,194,304, types contact/v1 and tip/v1, profiles contact and tip (ttl 86,400). three.cbor: one http carrier with https://a.drop.test/v1, https://b.drop.test/v1 and https://c.drop.test/v1, and one onion carrier with two onion addresses (56 a's and 56 b's). small.cbor: the same with max 3,000 on both carriers. skip.cbor: three http carriers, one address each (a, b, c), b with max 3,000. Seeds and private keys below were read from the key file.",
+  "fingerprint": "oo73ezgdubhdosrautwv6bedfhetuttewbxiv4cczexd2b7upi3a",
+  "owner_ed25519_seed": "c22b02b4009431a25539ce861896adf87f18905fd1d9511562242218e0c352b5",
+  "owner_ml_dsa_87_seed": "6a9b4b8b8f9c5c2d2cf73afab2c084ade87706a3df90d357a84c2573b9dc2344",
+  "keys": [
+    {
+      "kid": "2f84a529f3181f56",
+      "suite": "mlkem1024-p384",
+      "private_key": "82cb67222830dfd7a89ddabca75dc3f00846c53c311901b4f9c3082876445d2e"
+    },
+    {
+      "kid": "2f84a529f3181f56",
+      "suite": "xwing",
+      "private_key": "71f63044d144479ff0435ef87957dd5e6defb50a95dc947b02b0931a1fedb073"
+    }
+  ]
+}

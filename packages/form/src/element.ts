@@ -575,7 +575,13 @@ export class NightsideForm extends Base {
     if (working) {
       status = this.#uploading ? progressText(this.#progress, s) : s.working;
     } else if (this.#state === "sent") {
-      status = s.sent;
+      const count = this.#sender?.count;
+      status =
+        count === undefined || count.committed >= count.tried
+          ? s.sent
+          : s.sentSome
+              .replace("{committed}", String(count.committed))
+              .replace("{tried}", String(count.tried));
     } else if (this.#state === "failed" && this.#failure !== undefined) {
       status = messageFor(this.#failure, s);
     }

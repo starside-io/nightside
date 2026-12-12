@@ -11,6 +11,8 @@ export interface CallOptions {
   fetch?: typeof fetch;
   /** Aborts the request. */
   signal?: AbortSignal;
+  /** Gives up on each request after this many ms, as a network failure. Default: none. */
+  timeout?: number;
 }
 
 /**
@@ -115,8 +117,12 @@ export async function exchange(
   if (request.body !== undefined) {
     init.body = request.body as Uint8Array<ArrayBuffer>;
   }
-  if (options.signal !== undefined) {
-    init.signal = options.signal;
+  const { signal, timeout } = options;
+  if (timeout !== undefined) {
+    const late = AbortSignal.timeout(timeout);
+    init.signal = signal === undefined ? late : AbortSignal.any([signal, late]);
+  } else if (signal !== undefined) {
+    init.signal = signal;
   }
   let response: Response;
   try {

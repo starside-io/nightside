@@ -74,15 +74,15 @@ test("an address given with an onion to must be an onion address of the descript
   const f = accept();
   await assert.rejects(
     send(drop, xwing, { fetch: f, to: ONION_TO, address: ADDR }),
-    refused(/must be an onion address the descriptor lists/),
+    refused(/lists no such onion address/),
   );
   await assert.rejects(
     send(drop, xwing, { fetch: f, to: ONION_TO, address: "http://otheronionxyz.onion/v1" }),
-    refused(/must be an onion address/),
+    refused(/no such onion address/),
   );
   await assert.rejects(
     send(minimal, xwing, { fetch: f, to: ONION_TO, address: ADDR }),
-    refused(/must be an onion address/),
+    refused(/no such onion address/),
   );
   assert.equal(f.urls.length, 0);
   await send(drop, xwing, { fetch: f, to: ONION_TO, address: ONION });

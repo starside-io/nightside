@@ -12,6 +12,7 @@ import {
   codeOf,
   FormFailure,
   guardedFetch,
+  requestTimeout,
   resolveTarget,
   type Target,
 } from "./logic.js";
@@ -57,7 +58,8 @@ export function classifyCheck(e: unknown, networkFailed: boolean): FormFailure {
 }
 
 /**
- * Checks receipts at one drop address. Keeps nothing between checks: the
+ * Checks receipts at every address of one drop address's descriptor (H41).
+ * Keeps nothing between checks: the
  * descriptor is fetched and verified for every check, and the phrase is
  * wiped as soon as the check is done, whatever its outcome.
  */
@@ -74,12 +76,12 @@ export class Checker {
 
   /**
    * Reads `words` as a person typed them (any case, any whitespace), then
-   * asks the drop (`GET {addr}/receipts/{token}`): words that are not ten
-   * listed words are refused before anything is fetched. A reply in the
-   * answer was verified against the owner keys of the verified descriptor,
-   * then opened, by the library; one that does not verify rejects with
-   * `replyInvalid`, and nothing of it is returned. Rejects with a
-   * FormFailure.
+   * asks every address (`GET {addr}/receipts/{token}`, H41): words that
+   * are not ten listed words are refused before anything is fetched. A
+   * reply in the answers was verified against the owner keys of the
+   * verified descriptor, then opened, by the library; one that does not
+   * verify is discarded (with one address, it rejects with `replyInvalid`),
+   * and nothing of it is returned. Rejects with a FormFailure.
    */
   async check(words: string, signal?: AbortSignal): Promise<ReceiptCheck> {
     if (words.trim() === "") {
@@ -105,6 +107,7 @@ export class Checker {
       const options: NonNullable<Parameters<typeof checkReceipt>[2]> = {
         fetch,
         to: resolved.to,
+        timeout: requestTimeout(resolved.to),
       };
       if (signal !== undefined) {
         options.signal = signal;
