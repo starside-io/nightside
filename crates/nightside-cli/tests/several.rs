@@ -1015,3 +1015,77 @@ fn route_rules_hold_for_every_address() {
         "no http address contacted"
     );
 }
+
+/// A key file with the owner keys of `owner` and the device keys of
+/// `devices`: it signs as that owner, and holds no key any recipient of
+/// that owner's descriptor names. Both files are
+/// `{1: 1, 2: {owner seeds}, 3: [devices]}`, the owner map 72 bytes.
+fn mixed_key_file(owner: &Path, devices: &Path, out: &Path) {
+    let (a, b) = (fs::read(owner).unwrap(), fs::read(devices).unwrap());
+    assert_eq!(&a[..4], [0xa3, 0x01, 0x01, 0x02]);
+    assert_eq!((a[76], b[76]), (0x03, 0x03));
+    let mut mixed = a[..76].to_vec();
+    mixed.extend_from_slice(&b[76..]);
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(out).unwrap().write_all(&mixed).unwrap();
+}
+
+#[test]
+fn a_key_file_for_no_recipient_never_acknowledges() {
+    let net = Net::new("wrong-key", 2);
+    let id = net.send(&["--no-receipt"]).ok().stdout.trim().to_owned();
+    run(&net.dir, &["init", "--dir", &net.dir.s("other")]).ok();
+    let mixed = net.dir.0.join("mixed.cbor");
+    mixed_key_file(
+        Path::new(&net.key),
+        &net.dir.0.join("other/key.cbor"),
+        &mixed,
+    );
+
+    // The owner's keys, a device that is not a recipient: reported as not
+    // for this key file, tried at one address only, and acknowledged
+    // nowhere, not even with --ack-failed.
+    let out = run(
+        &net.dir,
+        &[
+            "inbox",
+            "--at",
+            "d.cbor",
+            "--key",
+            mixed.to_str().unwrap(),
+            "--out-dir",
+            &net.dir.s("got"),
+            "--ack-failed",
+            SWITCH,
+        ],
+    )
+    .failed();
+    assert!(
+        out.stderr.contains(&format!(
+            "nightside: message {id} at {} is not for this key file: the key file matches no recipient of this message (no wrap for any of the owner's kids); not written, and not acknowledged",
+            net.addrs[0]
+        )),
+        "{}",
+        out.stderr
+    );
+    assert!(!out.stderr.contains("acknowledged 1"), "{}", out.stderr);
+    assert!(!out.stderr.contains("did not open"), "{}", out.stderr);
+    assert_eq!(net.requests(1, "GET", &format!("/v1/messages/{id}")), 0);
+    assert!(!net.dir.0.join("got").join(&id).exists());
+
+    // The right key file still finds it on both drops, and reads it.
+    assert_eq!(net.listed(0).len(), 1);
+    assert_eq!(net.listed(1).len(), 1);
+    let out = net.inbox("got", &[]).ok();
+    assert_eq!(out.stdout.matches("part n is written").count(), 1);
+    assert_eq!(
+        out.stderr.matches("acknowledged 1 message(s) at").count(),
+        2
+    );
+}

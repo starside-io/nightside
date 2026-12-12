@@ -99,10 +99,14 @@ twice the largest part while it downloads.
 A message that fails to open is reported with its id and the reason and is
 not written. By default it is not acknowledged either, so it stays on the
 drop until it expires and can be tried again, for example with another key
-file. The specification says an owner should acknowledge a message it has
-stored, even one that failed to open: --ack-failed acknowledges, and so
-deletes, messages that failed to open, only at the addresses whose own
-copy was fetched and failed, never at another address.
+file. The specification lets an owner acknowledge a message that failed
+to open, and with several drops leaving it unacknowledged is the safer
+default: --ack-failed acknowledges, and so deletes, messages that failed
+to open, only at the addresses whose own copy was fetched and failed,
+never at another address. A message the key file holds no key for (none
+for its suite, or none that a recipient of the message names) is not a
+failed copy: it is reported as not for this key file and is never
+acknowledged, not even with --ack-failed.
 
 A request refused with 401 is often a clock more than 300 seconds off; the
 error shows the drop's Date and this computer's clock.
@@ -240,7 +244,13 @@ impl Session<'_> {
                 return Ok(Err(Copy::Later(e.message().to_owned())));
             }
         }
-        Ok(open_message(&reply.body, self.keys).map_err(|e| Copy::Failed(e.to_string())))
+        Ok(open_message(&reply.body, self.keys).map_err(|e| {
+            if not_for_keys(&e) {
+                Copy::NotForKeys(e.to_string())
+            } else {
+                Copy::Failed(e.to_string())
+            }
+        }))
     }
 
     /// Acknowledges `ids` at `addr`, at most [`PAGE`] per request (H10).
@@ -413,6 +423,30 @@ enum Copy {
     /// It could not be read now (the network, the drop's answer, a file):
     /// another address's copy is tried, and a later run tries again.
     Later(String),
+    /// It did not open only because the key file holds no key for its
+    /// suite, or none whose kid a recipient entry of its header names
+    /// (H39): the caller's own mistake, not a failed copy. Never
+    /// acknowledged, not even with --ack-failed. Every copy of the id has
+    /// the same header, so no other address is tried.
+    NotForKeys(String),
+}
+
+/// Whether `e` says only that the key file holds no key for the message:
+/// none for its suite, or none whose kid a recipient entry names. A wrong
+/// private key under a matching kid cannot be told from a changed copy,
+/// and stays a failed copy.
+fn not_for_keys(e: &nightside_core::Error) -> bool {
+    matches!(
+        e,
+        nightside_core::Error::NoMatchingWrap | nightside_core::Error::SuiteNotHeld
+    )
+}
+
+/// The line for a copy the key file holds no key for.
+fn not_for_keys_line(text: &str, at: &str, e: &str) -> String {
+    format!(
+        "message {text}{at} is not for this key file: the key file matches no recipient of this message ({e}); not written, and not acknowledged"
+    )
 }
 
 /// Fetches, checks and opens the copy of `message` at `addr` (H9, or H28
@@ -442,6 +476,7 @@ fn try_copy(
                     Copy::Stored(out)
                 }
                 Large::Rejected(e) => Copy::Failed(e),
+                Large::NotForKeys(e) => Copy::NotForKeys(e),
                 Large::Later(e) => Copy::Later(format!(
                     "{}; what was received and verified is kept, and the next run continues from there",
                     e.message()
@@ -472,6 +507,8 @@ fn try_copy(
 ///   address that listed it;
 /// - while none has opened, with --ack-failed, only the addresses whose
 ///   own copy was fetched and failed are acknowledged, never another;
+/// - a message the key file holds no key for is reported and never
+///   acknowledged anywhere, and is not a failed copy;
 /// - an ack that fails at one address is reported, not retried: the next
 ///   run that reaches it finds the id in the record and acknowledges it.
 #[allow(clippy::too_many_arguments)]
@@ -530,6 +567,10 @@ fn receive(
                     failed_at.push(i);
                 }
                 Copy::Later(e) => note(io, &format!("message {text}{at}: {e}"))?,
+                Copy::NotForKeys(e) => {
+                    note(io, &not_for_keys_line(&text, &at, &e))?;
+                    break;
+                }
             }
         }
         if stored {
@@ -601,6 +642,8 @@ enum Large {
     /// A network or file problem: what was verified is kept for the next
     /// run.
     Later(CliError),
+    /// The key file holds no key for this message (H39): nothing kept.
+    NotForKeys(String),
 }
 
 impl Session<'_> {
@@ -712,6 +755,7 @@ fn receive_large(
     };
     let opened = match open_head(&head, &session.keys.recipient_keys()) {
         Ok(opened) => opened,
+        Err(e) if not_for_keys(&e) => return Ok(Large::NotForKeys(e.to_string())),
         Err(e) => return Ok(Large::Rejected(e.to_string())),
     };
     let header = opened.header().clone();
