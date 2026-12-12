@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-//! `nightside receipt`: the sender comes back with its ten words, asks the
-//! drop about its message, and reads the owner's reply
-//! (spec/carriers/http.md H32 and H35; spec/sealing.md S17 to S19).
+//! `nightside receipt`: the sender comes back with its ten words, asks
+//! every drop address about its message, and reads the owner's reply
+//! (spec/carriers/http.md H32, H35 and H41; spec/sealing.md S17 to S19).
 //!
 //! Also the one place that shows a new phrase to the sender, for `send`
 //! and `seal` ([`show_phrase`]). The phrase is a secret of the sender: it
@@ -13,13 +13,15 @@ use std::path::PathBuf;
 
 use nightside_carriers::http::{ClientError, compact_cap, read_receipt, receipt_request};
 use nightside_core::{
-    Fingerprint, PartKind, ReceiptPhrase, ReceiptSecret, ReceiptStatus, open_reply, verify_reply,
+    Fingerprint, PartKind, ReceiptPhrase, ReceiptSecret, ReceiptState, ReceiptStatus, ReceiptToken,
+    open_reply, verify_reply,
 };
 use zeroize::Zeroizing;
 
 use crate::args::{self, Opt, usage};
 use crate::cmd_open::write_parts;
 use crate::error::CliError;
+use crate::net::Client;
 use crate::remote::{self, DOH, PLAIN_LOOPBACK, Pinned, Source, TOR_PROXY, VIA};
 use crate::{Io, diag, note, write_out};
 
@@ -45,21 +47,29 @@ kept in your shell's history: prefer standard input. Case and extra spaces
 do not matter. The words are never written anywhere.
 
 From the words, nightside derives the receipt token (it alone lets the
-drop find the receipt) and asks the drop. It prints on standard output:
+drop find the receipt) and asks every drop address of the descriptor the
+route allows (as for 'send'), and reads the answers together. It prints
+on standard output:
 
-  status: nothing known   The drop has no receipt for these words: it keeps
-                          no receipts (a drop may not, and a 0.3 drop does
-                          not), the receipt expired with the message, or
-                          the words or the address are not the ones used
-  status: held            The drop holds the message; the owner has not
-                          acknowledged it yet
-  status: acknowledged    The owner has the message
+  status: nothing known   No address has a receipt for these words: they
+                          keep no receipts (a drop may not, and a 0.3 drop
+                          does not), the receipt expired with the message,
+                          or the words or the address are not the ones
+                          used. An address that does not answer is
+                          reported and counts as knowing nothing
+  status: held            A drop holds the message; the owner has not
+                          acknowledged it yet (at any address)
+  status: acknowledged    The owner has the message (at least one address
+                          says so)
 
 and then 'reply: none', or the owner's reply. A reply is checked first:
 its signature must verify with both owner keys of the verified descriptor
 (the owner, and nobody else, wrote it), and only then is it opened with
-the reply key the words give. A reply whose signature does not verify is
-an error, and nothing of it is opened or written. A reply's text body is
+the reply key the words give. The first reply that verifies, from any
+address, is the reply; one that does not verify is discarded unopened
+and the other addresses' answers are still read. When replies were found
+and none verifies, that is an error, and nothing of them is opened or
+written. A reply's text body is
 printed (control characters shown as '?'); with --out-dir DIR, part n is
 written to DIR/part-n (mode 0600) as 'open' writes it, and the reply's
 manifest is printed.
@@ -213,6 +223,26 @@ fn bad_phrase() -> CliError {
     )
 }
 
+/// `GET {addr}/receipts/{token}` (H32): the receipt state, or `None` for
+/// a 404.
+fn ask(
+    client: &Client,
+    addr: &str,
+    token: &ReceiptToken,
+    cap: u64,
+    io: &mut Io<'_>,
+) -> Result<Option<ReceiptState>, CliError> {
+    let reply = client.send(&receipt_request(addr, token), cap, io)?;
+    read_receipt(reply.status, &reply.body).map_err(|e| match e {
+        ClientError::Malformed(e) => {
+            CliError::failure(format!("the drop's answer is not a receipt state: {e}"))
+        }
+        other => CliError::failure(format!(
+            "the drop did not answer the receipt request: {other}"
+        )),
+    })
+}
+
 pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
     let parsed = args::parse(CMD, args, OPTS)?;
     if parsed.help {
@@ -283,28 +313,47 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
             ),
         )?,
     }
-    let addr = remote::choose_addr(&descriptor, &choice, "asking", io)?;
-    let carrier = descriptor.carriers.iter().find(|c| c.addrs.contains(&addr));
-    // A receipt state holds at most a reply: a compact envelope and two
-    // signatures (H33, decision 74).
-    let cap = compact_cap(&descriptor, carrier).saturating_add(16 * 1024);
-    let reply = client.send(&receipt_request(&addr, &token), cap, io)?;
-    let state = read_receipt(reply.status, &reply.body).map_err(|e| match e {
-        ClientError::Malformed(e) => {
-            CliError::failure(format!("the drop's answer is not a receipt state: {e}"))
+    // H41: every address of H37 is asked, and the answers read together.
+    let addrs = remote::addrs(&descriptor, &choice, "asking", io)?;
+    let several = addrs.len() > 1;
+    let mut status = None;
+    let mut replies = Vec::new();
+    for addr in &addrs {
+        let carrier = descriptor.carriers.iter().find(|c| c.addrs.contains(addr));
+        // A receipt state holds at most a reply: a compact envelope and
+        // two signatures (H33, decision 74).
+        let cap = compact_cap(&descriptor, carrier).saturating_add(16 * 1024);
+        match ask(&client, addr, &token, cap, io) {
+            // 404: no receipt there, which is expected at some addresses.
+            Ok(None) => {}
+            Ok(Some(state)) => {
+                // `acknowledged` at any address, else `held`.
+                if status != Some(ReceiptStatus::Acknowledged) {
+                    status = Some(state.status);
+                }
+                if let Some(reply) = state.reply {
+                    replies.push((addr, reply));
+                }
+            }
+            Err(e) if several => note(io, &format!("{addr}: {}", e.message()))?,
+            Err(e) => return Err(e),
         }
-        other => CliError::failure(format!(
-            "the drop did not answer the receipt request: {other}"
-        )),
-    })?;
-    let Some(state) = state else {
+    }
+    let Some(status) = status else {
         write_out(io, b"status: nothing known\n")?;
+        let at = if several {
+            "no receipt at any of these addresses"
+        } else {
+            "no receipt at this drop"
+        };
         return note(
             io,
-            "no receipt at this drop: it may not keep receipts, or the receipt expired with the message; or the words or the address are not the ones the message was sent with",
+            &format!(
+                "{at}: it may not keep receipts, or the receipt expired with the message; or the words or the address are not the ones the message was sent with"
+            ),
         );
     };
-    let (line, meaning) = match state.status {
+    let (line, meaning) = match status {
         ReceiptStatus::Held => (
             "status: held\n",
             "the drop holds the message; the owner has not acknowledged it yet",
@@ -313,17 +362,41 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
     };
     write_out(io, line.as_bytes())?;
     note(io, meaning)?;
-    let Some(signed) = state.reply else {
-        return write_out(io, b"reply: none\n");
-    };
 
     // S19 first: the owner's signature, with the verified descriptor's
-    // owner keys, over this receipt id and every byte of the reply.
-    verify_reply(&descriptor.owner, &receipt_id, &signed).map_err(|e| {
-        CliError::failure(format!(
-            "the drop holds a reply, but its signature does not verify with the owner keys of the verified descriptor ({e}); it was discarded unopened, and nothing was written"
-        ))
-    })?;
+    // owner keys, over this receipt id and every byte of the reply. The
+    // first reply that verifies, from any address, is the reply; one that
+    // does not is discarded unopened, and the others are still read.
+    let mut refused = None;
+    let mut verified = None;
+    for (addr, signed) in replies {
+        match verify_reply(&descriptor.owner, &receipt_id, &signed) {
+            Ok(()) => {
+                verified = Some(signed);
+                break;
+            }
+            Err(e) => {
+                if several {
+                    note(
+                        io,
+                        &format!(
+                            "{addr}: its reply does not verify with the owner keys of the verified descriptor ({e}); discarded unopened"
+                        ),
+                    )?;
+                }
+                refused = Some(e);
+            }
+        }
+    }
+    let signed = match (verified, refused) {
+        (Some(signed), _) => signed,
+        (None, Some(e)) => {
+            return Err(CliError::failure(format!(
+                "the drop holds a reply, but its signature does not verify with the owner keys of the verified descriptor ({e}); it was discarded unopened, and nothing was written"
+            )));
+        }
+        (None, None) => return write_out(io, b"reply: none\n"),
+    };
     let opened = open_reply(&signed.envelope, &secret).map_err(|e| {
         CliError::failure(format!(
             "the owner's reply does not open: {e}; nothing was written"
