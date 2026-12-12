@@ -8,6 +8,8 @@ The `nightside-drop` image holds the drop binary and nothing else: no Tor, no sh
 | `compose.yaml` | An example: the drop and a Tor onion service, two containers on a private network, nothing published on a host port |
 | `tor/Dockerfile`, `tor/torrc` | The Tor container of the example: Debian stable, `tor` from Debian's archive, one v3 onion service. Built locally, never published |
 
+Several drops for one owner (0.6) are this image run more than once, each with its own store and the same descriptor. [examples/several-drops](../../examples/several-drops/README.md) runs three on one computer, on loopback, as a local demo.
+
 ## The image
 
 | | |

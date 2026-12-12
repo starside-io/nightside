@@ -36,6 +36,7 @@ Rust crates on crates.io: `nightside-protocol` (the public crate), `nightside-co
 - [`@starside-io/nightside`](packages/js/): seal, send, list, fetch, open and acknowledge from a browser or Node, through WebAssembly.
 - [`@starside-io/nightside-form`](packages/form/): a web component that seals in the sender's browser and posts to a drop, onion addresses included.
 - A contact form demo: `node examples/contact-form/run.mjs` ([examples/contact-form](examples/contact-form/)).
+- Several drops, one inbox (built for 0.6, not released yet): the CLI and the libraries send one sealed message to every drop a descriptor lists and read it back from whichever drops answer ([spec/carriers/http.md, H36 to H43](spec/carriers/http.md#several-drops-h36)). A local example with three drops: `node examples/several-drops/run.mjs` ([examples/several-drops](examples/several-drops/)).
 - Test vectors ([test-vectors/](test-vectors/)) and a cross-implementation conformance suite: `node conformance/run.mjs` ([conformance/](conformance/)).
 
 ## New in 0.5.0
@@ -55,7 +56,7 @@ Multi-part messages (the 0.3 work):
 
 - `nightside-core`: a streaming sealer and opener.
 - Both drops: the upload API (`POST {addr}/uploads`, `PUT {addr}/uploads/{id}/{part}/{n}`, `POST {addr}/uploads/{id}/commit`) with resume, expiry and sweep, and reading by pieces (`GET {addr}/messages/{id}/head`, `GET {addr}/messages/{id}/{part}/{n}`). The Rust drop gives a request 60 seconds in total, so a 1 MiB chunk needs about 18 KB/s.
-- CLI: large `send` with `--resume`, `--pending`, `--discard` and `--state-dir`, and streaming `inbox`, `open` and `inspect`. A pending upload leaves the sealed file, the drop address and the owner fingerprint in the sender's state directory until it completes. `inbox` reads chunks one at a time, so reading a large message over a bad link is slower than sending it.
+- CLI: large `send` with `--resume`, `--pending`, `--discard` and `--state-dir`, and streaming `inbox`, `open` and `inspect`. A pending upload leaves the sealed file, the drop address (from 0.6, each drop address still pending) and the owner fingerprint in the sender's state directory until it completes. `inbox` reads chunks one at a time, so reading a large message over a bad link is slower than sending it.
 - `@starside-io/nightside/upload` (`sealStream`, `sendMessage`, `createUpload`) and chunked reading in `/open`; the form uploads files above the compact cap, with progress, cancel and continue.
 
 Receipts, replies and discovery (the 0.4 work):
@@ -65,7 +66,7 @@ Receipts, replies and discovery (the 0.4 work):
 - CLI: receipts by default on `tip` and `contact` (`--no-receipt`), the `receipt` and `reply` commands, and `descriptor --print-dns`. The ten words are shown on screen when typed into `nightside receipt`.
 - `@starside-io/nightside`: `seal`'s `receipt` option, `ReceiptPhrase`, `checkReceipt`, `sealReply` and `postReply`. The form shows the ten words once, offers a `<nightside-receipt>` element, and takes key and name addresses in `to`, with a `doh` attribute.
 
-Not built yet: an embedded Tor (it would be its own package), the service sealed form, proof of work, several drops for one message (planned for 0.6), multi-part on the no-script paths, rate limiting on the drops (neither drop has a limiter on any path), and IDN conversion (name addresses take A-labels only). See [docs/design/roadmap.md](docs/design/roadmap.md).
+Not built yet: an embedded Tor (it would be its own package), the service sealed form, proof of work, multi-part on the no-script paths, rate limiting on the drops (neither drop has a limiter on any path), and IDN conversion (name addresses take A-labels only). See [docs/design/roadmap.md](docs/design/roadmap.md).
 
 ## Proofs
 
@@ -87,7 +88,7 @@ Proofs live in their own repository, [starside-io/nightside-proofs](https://gith
 | [spec/carriers/qr.md](spec/carriers/qr.md) | The QR carrier: a sealed message or a descriptor as numbered QR codes (from 0.5) |
 | [spec/carriers/dns.md](spec/carriers/dns.md) | The DNS carrier: a small sealed message sent as DNS queries to a drop's name server (from 0.5) |
 | [spec/carriers/folder.md](spec/carriers/folder.md) | The folder carrier: a drop that is a shared or synced directory (from 0.5) |
-| [spec/archive.md](spec/archive.md) | Archive on the `tip` profile, and several drops for one message (planned for 0.6) |
+| [spec/archive.md](spec/archive.md) | Archive on the `tip` profile, and several drops for one message (0.6, specified in spec/carriers/http.md) |
 | [THREAT_MODEL.md](THREAT_MODEL.md) | Privacy, sealing modes, threats |
 | [RELEASING.md](RELEASING.md) | Build targets, versions, release steps, signing |
 | [docs/install.md](docs/install.md) | CLI install channels at launch and later |

@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# Example: three drops on one computer, for the walkthrough in README.md.
+# Nothing else runs: no proxy, no database, no service of the project.
+# From this directory, once .demo/descriptor.cbor exists (README.md, step 1):
+#
+#   docker compose up -d --build
+#   docker compose stop drop-b drop-c
+#   docker compose start drop-b drop-c
+#   docker compose down -v          # removes the containers and the stores
+#
+# Each drop has its own store volume and its own port, bound to 127.0.0.1
+# only, and serves plain HTTP. That is for a local demo: a real deployment
+# puts TLS or an onion service in front of each drop, and runs the drops on
+# separate hosts under separate operators (README.md).
+
+name: nightside-several-drops
+
+x-drop: &drop
+  # Built from this checkout, with the Dockerfile of deploy/docker. To run
+  # the released image instead, replace `build` and `image` with:
+  # image: ghcr.io/starside-io/nightside-drop:<version>
+  build:
+    context: ../..
+    dockerfile: deploy/docker/Dockerfile
+  image: nightside-drop:local
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: "no"
+
+services:
+  drop-a:
+    <<: *drop
+    ports: ["127.0.0.1:18781:8787"]
+    volumes:
+      - drop-a-store:/var/lib/nightside
+      - ./.demo/descriptor.cbor:/etc/nightside/descriptor.cbor:ro
+  drop-b:
+    <<: *drop
+    ports: ["127.0.0.1:18782:8787"]
+    volumes:
+      - drop-b-store:/var/lib/nightside
+      - ./.demo/descriptor.cbor:/etc/nightside/descriptor.cbor:ro
+  drop-c:
+    <<: *drop
+    ports: ["127.0.0.1:18783:8787"]
+    volumes:
+      - drop-c-store:/var/lib/nightside
+      - ./.demo/descriptor.cbor:/etc/nightside/descriptor.cbor:ro
+
+volumes:
+  drop-a-store:
+  drop-b-store:
+  drop-c-store:

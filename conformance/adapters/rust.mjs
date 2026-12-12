@@ -466,6 +466,8 @@ export function create(root) {
       return {
         descriptor: new Uint8Array(readFileSync(descriptorPath)),
         descriptorPath,
+        // Check 16 signs more descriptors with these keys.
+        keyPath,
         fingerprint,
         signing: { ed25519Seed: ownerSeeds.get(-19), mlDsa87Seed: ownerSeeds.get(-50) },
         keys,

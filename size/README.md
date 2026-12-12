@@ -174,3 +174,31 @@ On 2026-12-10, for the 0.5 carrier packages (then built on the 0.5 branch, not y
 | `@starside-io/nightside-carrier-dns` | 11621 (33611) | 14336 |
 | `@starside-io/nightside-carrier-dns/server` | 11725 (35062) | 14336 |
 | `@starside-io/nightside-carrier-folder` | 21137 (122653) | 23552 |
+
+On 2026-12-12, for 0.6 (several drops, one inbox; built, not released yet), with Rust 1.94 and no budget changed: every entry is within its budget. The libraries gained sending to every address with a report per address, `collect`, receipts asked and replies posted at every address, and the form's partial success; no Rust crate behind the WebAssembly builds changed for 0.6. Two entries are within 100 bytes of their budgets. Measured that day, bytes gzip (raw in parentheses), budget and what is left:
+
+| id | gzip | budget | left |
+|---|---:|---:|---:|
+| `@starside-io/nightside` | 55203 (234942) | 55296 | 93 |
+| `@starside-io/nightside/seal` | 16718 (68550) | 18432 | 1714 |
+| `@starside-io/nightside/open` | 22493 (104258) | 22528 | 35 |
+| `@starside-io/nightside/carrier` | 29582 (149643) | 31744 | 2162 |
+| `@starside-io/nightside/upload` | 26139 (100515) | 27648 | 1509 |
+| `@starside-io/nightside/armor` | 15640 (108444) | 16384 | 744 |
+| `@starside-io/nightside/discovery` | 18821 (81673) | 20480 | 1659 |
+| `@starside-io/nightside-carrier-http` | 29896 (150200) | 31744 | 1848 |
+| `@starside-io/nightside-carrier-http/upload` | 26384 (100875) | 27648 | 1264 |
+| `@starside-io/nightside-drop` | 12301 (49290) | 15360 | 3059 |
+| `@starside-io/nightside-drop/file-store` | 5490 (18798) | 6144 | 654 |
+| `@starside-io/nightside-form` | 74578 (302535) | 74752 | 174 |
+| `@starside-io/nightside-form/nightside-form` | 24163 (87093) | 25600 | 1437 |
+| `nightside-wasm/sender` | 257404 (804423) | 260096 | 2692 |
+| `nightside-wasm/owner` | 301106 (979928) | 304128 | 3022 |
+| `nightside-wasm/reply` | 204467 (690215) | 206848 | 2381 |
+| `nightside-wasm/discovery` | 28270 (60666) | 30720 | 2450 |
+| `nightside-wasm/drop` | 138053 (414454) | 139264 | 1211 |
+| `nightside-wasm/form` | 257404 (804423) | 260096 | 2692 |
+| `nightside-wasm/form-reply` | 204467 (690215) | 206848 | 2381 |
+| `nightside-wasm/form-discovery` | 28270 (60666) | 30720 | 2450 |
+
+The four carrier packages measure as on 2026-12-10, within their budgets.

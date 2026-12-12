@@ -2,9 +2,9 @@
 
 ## 0.6.0
 
-Not released. This is a draft for 0.6.0, written with the specification; nothing below is built yet, and the build phase will complete it.
+Not released yet. Built on the 0.6 branch; nothing below is published.
 
-Several drops, one inbox: one sealed message is held by several independent drops, so it survives the loss of all but one (spec/carriers/http.md, H36 to H43, decisions 79 to 93). Wire version 1 is unchanged: no field is added, no endpoint, no error code and no carrier kind.
+Several drops, one inbox: one sealed message is held by several independent drops, so it survives the loss of all but one (spec/carriers/http.md, H36 to H43, decisions 79 to 93). Wire version 1 is unchanged: no field is added, no endpoint, no error code and no carrier kind. The drops do not change and do not talk to each other; the clients do the work. With one drop address, everything behaves as in 0.5.
 
 ### Specification
 
@@ -12,10 +12,45 @@ Several drops, one inbox: one sealed message is held by several independent drop
 - A send succeeds when at least one address commits the envelope; the sender may require more as a local setting, and is told which addresses failed and why (H38).
 - A large message is uploaded to each address on its own (H38).
 - The owner reads from every reachable drop, keeps one copy per envelope id, fetches another drop's copy when one fails to open, and keeps a record of the ids it has taken (H39).
-- The owner acknowledges a message it has opened and stored at every drop that listed it, and a copy that failed to open only at the drop that served it; a copy on a drop it never reaches again goes when that drop's retention ends (H40).
+- The owner acknowledges a message it has opened and stored at every drop that listed it, and a copy that failed to open, if at all, only at the drop that served it; a copy on a drop it never reaches again goes when that drop's retention ends (H40).
 - Receipts are asked, and a reply posted, at every address (H41).
 - Adding or removing a drop is an ordinary descriptor update (H42).
-- Drops do not change, and do not talk to each other.
+
+### Rust
+
+- `nightside-cli`:
+  - `send` seals once and sends to every drop address the route allows, at once for whole envelopes and in turn for uploads. Each address that did not commit is printed on standard error with its reason, then `N of M addresses committed`; the envelope id goes to standard output once at least one address committed. With one address the output is as in 0.5.
+  - New flag `send --min-drops N` (1 by default): with fewer committed addresses the command exits with 1 and its last line names the addresses that hold the copy.
+  - The receipt words are shown once, after the last outcome when at least one address committed, even when the send fails for want of `--min-drops`; with an upload to any address, before the uploads start.
+  - `send --resume` goes only to the addresses still pending; `send --pending` lists one line per pending address; the state file keeps one `addr` line per pending address and still reads a file 0.5 wrote.
+  - `inbox` lists every address, reports and skips the ones that do not answer, keeps one copy per envelope id, tries the next address's copy when one fails its id check or does not open, and acknowledges at every address that listed a stored message (`acknowledged N message(s) at ADDRESS`). `DIR/<id>` is the record of ids taken: a copy found later is acknowledged, not delivered again. `--ack-failed` acknowledges a failed copy only where it failed. The run exits with 0 when at least one address was listed and every message was written.
+  - `receipt` asks every address and reads the answers together; `reply` posts the same reply bytes to every address.
+- `nightside-drop`: no change.
+
+### JavaScript
+
+- `@starside-io/nightside`:
+  - `send` and `sendMessage` send to every `http` address (every `onion` address for an onion `to`), at once, and resolve with `committed`, `tried` and `addresses` (one `{ address, outcome, error?, mode? }` per address). New options `minDrops` (default 1) and `timeout`. New `SendError` (code `min-drops`) with the same report, new `dropAddresses`, and new `createUploads` (one upload per address, the message sealed once).
+  - New `collect(drop, owner, keys, store, options)`: lists every address, keeps one copy per envelope id, tries another address's copy when one fails, and acknowledges at every address that listed a stored message. The record of ids taken is the caller's (`taken`, with `has` and `add(id, hour)`); `ack: false` and `ackFailed` (off by default). Wrong keys, and transport or status errors, are reported and never acknowledged.
+  - `checkReceipt` asks every address and reads the answers together; `postReply` posts to every address and resolves with the report.
+  - `inbox`, `fetchMessage`, `fetchHead`, `fetchChunk` and `ack` stay one address per call.
+- Upgrading from 0.5, a caller must change:
+  - `send` and `sendMessage` now go to every `http` address where 0.5 used the first: pass `address` to keep one. A failure at one of several addresses no longer rejects: check `committed`, or set `minDrops`. When none commits, the rejection is a `SendError` (with one address, its own error, as before). `id` and `idText` are unchanged.
+  - `postReply` resolves to the report in place of `undefined`, and a 404 or 409 at one of several addresses no longer rejects. `checkReceipt` asks at every address.
+  - `createUpload` still uses the first address; use `createUploads` or `sendMessage` for every address.
+  - `SendOptions.address`, `CheckReceiptOptions.address` and `UploadOptions.address` also take a list. `Upload.send()` resolves to `{ id, idText }` (the new type `EnvelopeId`).
+- `@starside-io/nightside-carrier-http`: re-exports the same, `createUploads` from `/upload`.
+- `@starside-io/nightside-form`: seals once and sends to every `http` address, or every onion address for an onion `to`. When some addresses did not take the message, it says so with the new string `sentSome` ("Your message was sent to {committed} of {tried} drop addresses.") in place of `sent`; when none did, it fails with the first address's cause. A large message goes as one upload per address. One request may take 120 seconds by default, 300 seconds through an onion address, so a hung address never holds the form. `<nightside-receipt>` asks every address.
+- `@starside-io/nightside-drop`: no change.
+
+### Example and conformance
+
+- `examples/several-drops/`: a compose file running three drops on loopback and nothing else, and a walkthrough (send, stop two drops, read from the one left, start them again, a send with `--min-drops 2`), with `run.mjs` running the same walkthrough without Docker. A local demo over plain HTTP, not a deployment.
+- Conformance check 16: the H43 checks, for each client binding against three drops of each drop binding, over loopback, with a test double in front of each drop that can be down, hang, cut uploads or serve changed chunks under the true header.
+
+### Sizes
+
+- Every JavaScript entry point and WebAssembly build is within its budget, with no budget changed. `@starside-io/nightside` (55,203 of 55,296 bytes gzip) and `@starside-io/nightside/open` (22,493 of 22,528) are within 100 bytes of theirs (size/README.md).
 
 ## 0.5.0
 

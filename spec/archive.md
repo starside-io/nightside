@@ -2,7 +2,7 @@
 
 Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design/nightside-protocol.html`), rewritten after the owner's decision of 10 December 2026 on the scope of 0.6.
 
-This document specifies nothing new. It gathers what is built about keeping a message, with links to the normative rules, and says what is planned for 0.6 and what is not planned.
+This document specifies nothing new. It gathers what is built about keeping a message, with links to the normative rules, and says what 0.6 adds and what is not planned.
 
 ## What is built
 
@@ -16,7 +16,7 @@ This document specifies nothing new. It gathers what is built about keeping a me
 
 ## Several drops, one inbox (0.6)
 
-Specified for 0.6, not built yet: [spec/carriers/http.md, H36 to H43](carriers/http.md#several-drops-h36). In the terms of [docs/design/roadmap.md](../docs/design/roadmap.md): a sealed message is held by several independent drops, so it survives losing all but one, and a single drop stays the one to one case. The sender posts the same sealed message to every drop the descriptor lists, and the owner collects from whichever drops are reachable and discards duplicates by envelope id. Drops copying messages to each other is a possible later option, not part of 0.6.
+Specified and built for 0.6, not released yet: [spec/carriers/http.md, H36 to H43](carriers/http.md#several-drops-h36), with a reference example in [examples/several-drops](../examples/several-drops/README.md). In the terms of [docs/design/roadmap.md](../docs/design/roadmap.md): a sealed message is held by several independent drops, so it survives losing all but one, and a single drop stays the one to one case. The sender posts the same sealed message to every drop the descriptor lists, and the owner collects from whichever drops are reachable and discards duplicates by envelope id. Drops copying messages to each other is a possible later option, not part of 0.6.
 
 How many drops must take a message before it counts as sent is answered by H38 (decision 83), and how an owner acknowledges a message that several drops hold, and what happens to the copies on drops it cannot reach, by H39 and H40 (decisions 88 and 89). The project does not deploy or operate a relay network, and does not bridge to one.
 
