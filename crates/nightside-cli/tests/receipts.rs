@@ -670,6 +670,8 @@ fn name_address_through_tor_shares_one_circuit() {
     ));
     let tor = FakeTor::start(Mode::Forward(front.port));
     let message = s.dir.write("m.txt", b"through Tor\n");
+    // --via onion: the descriptor's onion address only (H37, 1); its
+    // https one would also be tried through Tor without it (H37, 2).
     let sent = run(
         &s.dir,
         &[
@@ -680,6 +682,8 @@ fn name_address_through_tor_shares_one_circuit() {
             "http://dohexampleabc.onion/dns-query",
             "--tor-proxy",
             &tor.arg(),
+            "--via",
+            "onion",
             "--message",
             &message,
         ],

@@ -45,8 +45,26 @@ const STATE_MAX: u64 = 1 << 20;
 pub(crate) enum UploadError {
     /// A 409 `conflict`: the message can never be completed.
     Conflict(CliError),
+    /// The drop refused the open or the commit with a 4xx other than 429
+    /// (H24, H26): sending again changes nothing.
+    Refused(CliError),
     /// Anything else: it can be resumed.
     Other(CliError),
+}
+
+impl UploadError {
+    /// The error, whatever the kind.
+    pub(crate) fn into_error(self) -> CliError {
+        match self {
+            Self::Conflict(e) | Self::Refused(e) | Self::Other(e) => e,
+        }
+    }
+}
+
+/// Whether a status error is a refusal that sending again would not
+/// change: a 4xx other than 429.
+fn refusal(e: &ClientError) -> bool {
+    matches!(e, ClientError::Status { status, .. } if (400..500).contains(status) && *status != 429)
 }
 
 impl From<CliError> for UploadError {
@@ -91,13 +109,19 @@ pub(crate) fn open(
     addr: &str,
     header_bytes: &[u8],
     header: &Header,
-) -> Result<UploadState, CliError> {
+) -> Result<UploadState, UploadError> {
     let reply = client.send_retrying(&|| Ok(upload_open_request(addr, header_bytes)), STATE_MAX)?;
     read_upload_state(reply.status, &reply.body, header).map_err(|e| {
-        CliError::failure(format!(
+        let refused = refusal(&e);
+        let error = CliError::failure(format!(
             "the drop refused to open the upload ({})",
             status_text(e)
-        ))
+        ));
+        if refused {
+            UploadError::Refused(error)
+        } else {
+            UploadError::Other(error)
+        }
     })
 }
 
@@ -213,11 +237,14 @@ pub(crate) fn upload(
                 )?;
             }
             Err(e) => {
-                return Err(CliError::failure(format!(
-                    "the drop refused the commit ({})",
-                    status_text(e)
-                ))
-                .into());
+                let refused = refusal(&e);
+                let error =
+                    CliError::failure(format!("the drop refused the commit ({})", status_text(e)));
+                return Err(if refused {
+                    UploadError::Refused(error)
+                } else {
+                    UploadError::Other(error)
+                });
             }
         }
     }

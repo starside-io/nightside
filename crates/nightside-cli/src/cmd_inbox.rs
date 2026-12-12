@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 //! `nightside inbox`: lists, fetches, opens and acknowledges the owner's
-//! messages at a drop (spec/carriers/http.md, H7 to H10). `--folder` hands
-//! over to `carrier_folder` before anything else.
+//! messages at every drop address (spec/carriers/http.md, H7 to H10, H39
+//! and H40). `--folder` hands over to `carrier_folder` before anything
+//! else.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -10,14 +11,14 @@ use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
 
 use nightside_carriers::http::{
-    InboxEntry, PAGE, ack_request, chunk_request, compact_cap, fetch_request, head_request,
-    inbox_request, read_ack, read_chunk, read_fetch, read_head, read_inbox,
+    ClientError, InboxEntry, PAGE, ack_request, chunk_request, compact_cap, fetch_request,
+    head_request, inbox_request, read_ack, read_chunk, read_fetch, read_head, read_inbox,
 };
 use nightside_core::{Descriptor, EnvelopeId, FULL, Header, open_head, sealed_chunk_len};
 
 use crate::args::{self, Opt, usage};
 use crate::carrier_folder;
-use crate::cmd_open::{PartFail, open_message, open_part, place, write_parts};
+use crate::cmd_open::{OpenedMessage, PartFail, open_message, open_part, place, write_parts};
 use crate::cmd_seal::SHOW_PROGRESS;
 use crate::entropy::entropy;
 use crate::envfile::read_at;
@@ -49,12 +50,18 @@ Fetch and verify the drop's descriptor, check that its owner key is the key
 file's, and call the drop's owner endpoints, each request signed with both
 owner keys. WHERE is as for 'send': a drop URL (https, or http with an
 onion host), a key address, a name address (with --doh), or a local
-descriptor file. The address is chosen
-as for 'send': with an onion WHERE or --via onion, the descriptor's first
-onion address through Tor; with --tor-proxy alone, its first onion address,
-else its first http address, through Tor; otherwise its first http address.
+descriptor file. The drop addresses used are those 'send' uses: with an
+onion WHERE or --via onion, every onion address of the descriptor,
+through Tor; with --tor-proxy alone, every onion and every http address,
+through Tor; otherwise every http address.
 
-With --list, print one line per message the drop holds: the envelope id,
+Several drops. Every address is listed. One that does not answer, or
+answers with an error, is reported and skipped for this run. A message
+listed at several addresses is one message (one envelope id): it is
+fetched from one of them, and if that copy fails its id check or does
+not open, from the next. It fails only when every copy reached failed.
+
+With --list, print one line per message the drops hold: the envelope id,
 its size in bytes and the hour it was committed. Nothing is fetched or
 acknowledged.
 
@@ -65,10 +72,16 @@ manifest. A message that can be answered (it carries a receipt) also gets
 DIR/<id>/reply-to: its receipt id, profile, suite and reply public key,
 public facts of its header and manifest and no key, which 'nightside
 reply --to-message DIR/<id>' reads. Then acknowledge the messages
-written, which deletes them from
-the drop (an archiving profile keeps them until they expire). A message
+written at every address that listed them, which deletes them from those
+drops (an archiving profile keeps them until they expire). A message
 whose directory DIR/<id> already holds files was stored by an earlier run:
-it is not fetched again, and is acknowledged.
+it is not fetched again, at any address, and is acknowledged. DIR/<id> is
+the record of the messages taken: keep it at least until the message
+would have expired on every drop (its profile's time to live after the
+hour it was committed, plus about a day), or a copy from a drop that
+was unreachable until then is delivered again. An acknowledgement that
+fails at one address is reported; the next run that reaches that
+address acknowledges the message there.
 
 A message larger than the drop's compact cap is read in pieces (H28):
 its head first (the header and the sealed manifest), then every part
@@ -79,16 +92,17 @@ only then is the message acknowledged. Every part is fetched (there is no
 choice of parts yet). An interrupted run leaves DIR/<id>.partial: the
 sealed chunks received so far (ciphertext, never a key) and the parts
 already accepted. The next run checks those chunks again and fetches only
-the rest. A chunk that does not verify rejects the message: DIR/<id>.partial
-is deleted and nothing is acknowledged. DIR needs room for about twice the
-largest part while it downloads.
+the rest. A chunk that does not verify rejects that copy: DIR/<id>.partial
+is deleted and the next address's copy is tried. DIR needs room for about
+twice the largest part while it downloads.
 
 A message that fails to open is reported with its id and the reason and is
 not written. By default it is not acknowledged either, so it stays on the
 drop until it expires and can be tried again, for example with another key
 file. The specification says an owner should acknowledge a message it has
 stored, even one that failed to open: --ack-failed acknowledges, and so
-deletes, messages that failed to open.
+deletes, messages that failed to open, only at the addresses whose own
+copy was fetched and failed, never at another address.
 
 A request refused with 401 is often a clock more than 300 seconds off; the
 error shows the drop's Date and this computer's clock.
@@ -119,7 +133,8 @@ Options:
   --list          Only list the messages
   --no-ack        Do not acknowledge anything (with --folder: remove
                   nothing)
-  --ack-failed    Also acknowledge messages that failed to open
+  --ack-failed    Also acknowledge messages that failed to open, where
+                  their copy failed
 
 Tor:
   --tor-proxy socks5h://HOST:PORT
@@ -132,9 +147,9 @@ Tor:
                   uses a fresh random SOCKS username and password, so
                   Tor gives it a circuit of its own
   --via onion|http
-                  Use the descriptor's first onion address (needs
-                  --tor-proxy; fails rather than use http), or its first
-                  http address (through Tor when --tor-proxy is given)
+                  Use only the descriptor's onion addresses (needs
+                  --tor-proxy; fails rather than use http), or only its
+                  http addresses (through Tor when --tor-proxy is given)
 
 Test only:
   --insecure-plain-http-loopback
@@ -159,24 +174,23 @@ const OPTS: &[Opt] = &[
     Opt::value("folder"),
 ];
 
-/// The drop to call and the key to sign with.
+/// The key to sign with, and the run's client for every address.
 struct Session<'a> {
     client: Client,
     keys: &'a KeyFile,
-    addr: String,
 }
 
 impl Session<'_> {
-    /// Every entry the drop lists, following `more`, each id once, in
-    /// listing order.
-    fn list(&self, io: &mut Io<'_>) -> Result<Vec<InboxEntry>, CliError> {
+    /// Every entry the drop at `addr` lists, following `more`, each id
+    /// once, in listing order.
+    fn list(&self, addr: &str, io: &mut Io<'_>) -> Result<Vec<InboxEntry>, CliError> {
         let mut entries = Vec::new();
         let mut seen = BTreeSet::new();
         let mut cursor: Option<Vec<u8>> = None;
         for _ in 0..MAX_PAGES {
             let request = inbox_request(
                 self.keys.owner(),
-                &self.addr,
+                addr,
                 cursor.as_deref(),
                 remote::now()?,
                 entropy()?,
@@ -200,39 +214,78 @@ impl Session<'_> {
         )))
     }
 
-    /// Fetches one envelope and checks its id (H9).
-    fn fetch(&self, id: &EnvelopeId, cap: u64, io: &mut Io<'_>) -> Result<Vec<u8>, CliError> {
-        let request = fetch_request(
-            self.keys.owner(),
-            &self.addr,
-            id,
-            remote::now()?,
-            entropy()?,
-        )
-        .map_err(|e| CliError::failure(format!("cannot sign the fetch request: {e}")))?;
-        let reply = self.client.send(&request, cap, io)?;
-        read_fetch(reply.status, &reply.body, id)
-            .map_err(|e| remote::owner_refused("cannot fetch it", e, &reply))?;
-        Ok(reply.body)
+    /// Fetches the copy of `id` at `addr` whole (H9), checks its id and
+    /// opens it.
+    fn fetch(
+        &self,
+        addr: &str,
+        id: &EnvelopeId,
+        cap: u64,
+        io: &mut Io<'_>,
+    ) -> Result<Result<OpenedMessage, Copy>, CliError> {
+        let request = fetch_request(self.keys.owner(), addr, id, remote::now()?, entropy()?)
+            .map_err(|e| CliError::failure(format!("cannot sign the fetch request: {e}")))?;
+        let reply = match self.client.send(&request, cap, io) {
+            Ok(reply) => reply,
+            Err(e) => return Ok(Err(Copy::Later(e.message().to_owned()))),
+        };
+        match read_fetch(reply.status, &reply.body, id) {
+            Ok(()) => {}
+            // H39: a copy whose id check fails is a failed copy.
+            Err(e @ (ClientError::IdMismatch | ClientError::Malformed(_))) => {
+                return Ok(Err(Copy::Failed(e.to_string())));
+            }
+            Err(e) => {
+                let e = remote::owner_refused("cannot fetch it", e, &reply);
+                return Ok(Err(Copy::Later(e.message().to_owned())));
+            }
+        }
+        Ok(open_message(&reply.body, self.keys).map_err(|e| Copy::Failed(e.to_string())))
     }
 
-    /// Acknowledges `ids`, at most [`PAGE`] per request (H10).
-    fn ack(&self, ids: &[EnvelopeId], io: &mut Io<'_>) -> Result<(), CliError> {
+    /// Acknowledges `ids` at `addr`, at most [`PAGE`] per request (H10).
+    fn ack(&self, addr: &str, ids: &[EnvelopeId], io: &mut Io<'_>) -> Result<(), CliError> {
         for chunk in ids.chunks(PAGE) {
-            let request = ack_request(
-                self.keys.owner(),
-                &self.addr,
-                chunk,
-                remote::now()?,
-                entropy()?,
-            )
-            .map_err(|e| CliError::failure(format!("cannot sign the ack request: {e}")))?;
+            let request =
+                ack_request(self.keys.owner(), addr, chunk, remote::now()?, entropy()?)
+                    .map_err(|e| CliError::failure(format!("cannot sign the ack request: {e}")))?;
             let reply = self.client.send(&request, net::EMPTY_MAX, io)?;
             read_ack(reply.status, &reply.body)
                 .map_err(|e| remote::owner_refused("cannot acknowledge", e, &reply))?;
         }
         Ok(())
     }
+}
+
+/// One envelope id across every listing (H39): the addresses that listed
+/// it, by their place in the run's address list, with the size each gave.
+struct Listed {
+    id: EnvelopeId,
+    copies: Vec<(usize, u64)>,
+    /// The size and the hour of the first listing, for `--list`.
+    size: u64,
+    time: u64,
+}
+
+/// One entry per envelope id, with the addresses that listed it, in the
+/// order first seen.
+fn merge(listings: &[(usize, Vec<InboxEntry>)]) -> Vec<Listed> {
+    let mut merged: Vec<Listed> = Vec::new();
+    for (i, entries) in listings {
+        for entry in entries {
+            let id = EnvelopeId(entry.id);
+            match merged.iter_mut().find(|m| m.id == id) {
+                Some(m) => m.copies.push((*i, entry.size)),
+                None => merged.push(Listed {
+                    id,
+                    copies: vec![(*i, entry.size)],
+                    size: entry.size,
+                    time: entry.time,
+                }),
+            }
+        }
+    }
+    merged
 }
 
 pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
@@ -272,18 +325,32 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
             "the descriptor's owner key is not this key file's owner key; this key file cannot authenticate at that drop",
         ));
     }
-    let addr = remote::choose_addr(&descriptor, &choice, "using", io)?;
+    // H37, H39: every address the route allows; one that cannot be listed
+    // is reported and skipped for this run.
+    let addrs = remote::addrs(&descriptor, &choice, "using", io)?;
+    let several = addrs.len() > 1;
     let session = Session {
         client,
         keys: &keys,
-        addr,
     };
-    let entries = session.list(io)?;
+    let mut listings = Vec::new();
+    for (i, addr) in addrs.iter().enumerate() {
+        match session.list(addr, io) {
+            Ok(entries) => listings.push((i, entries)),
+            Err(e) if several => note(io, &format!("{addr}: {}", e.message()))?,
+            Err(e) => return Err(e),
+        }
+    }
+    if listings.is_empty() {
+        return Err(CliError::failure("no address could be listed (see above)"));
+    }
+    let listed = merge(&listings);
     match out_dir {
         Some(dir) if !list => receive(
             &session,
             &descriptor,
-            &entries,
+            &addrs,
+            &listed,
             &dir,
             no_ack,
             ack_failed,
@@ -291,12 +358,12 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
         ),
         _ => {
             let mut text = String::new();
-            for entry in &entries {
+            for message in &listed {
                 text.push_str(&format!(
                     "{} {} {}\n",
-                    EnvelopeId(entry.id).to_base32(),
-                    entry.size,
-                    remote::rfc3339(entry.time)
+                    message.id.to_base32(),
+                    message.size,
+                    remote::rfc3339(message.time)
                 ));
             }
             write_out(io, text.as_bytes())
@@ -319,6 +386,12 @@ pub(crate) fn message_comment(text: &str, reply: bool) -> String {
 
 /// Whether `dir` exists and holds at least one entry: a message an
 /// earlier run wrote. An empty directory is what a failed write leaves.
+///
+/// These directories are the record of ids taken (H39, decision 88): a
+/// message gets its DIR/<id> only once it has opened, so a listed id
+/// whose DIR/<id> holds files is never fetched, opened or shown again,
+/// at any address; it is acknowledged there. The record lasts as long as
+/// the owner keeps DIR/<id>.
 pub(crate) fn already_stored(dir: &Path) -> Result<bool, CliError> {
     match fs::read_dir(dir) {
         Ok(mut entries) => Ok(entries.next().is_some()),
@@ -330,29 +403,103 @@ pub(crate) fn already_stored(dir: &Path) -> Result<bool, CliError> {
     }
 }
 
-/// Fetches, opens and writes every entry, then acknowledges.
+/// What became of one copy of a message.
+enum Copy {
+    /// It opened and is in DIR/<id>: what to print.
+    Stored(String),
+    /// Its id check failed, or it did not open (H39, "A copy that
+    /// fails"): discarded, and another address's copy is tried.
+    Failed(String),
+    /// It could not be read now (the network, the drop's answer, a file):
+    /// another address's copy is tried, and a later run tries again.
+    Later(String),
+}
+
+/// Fetches, checks and opens the copy of `message` at `addr` (H9, or H28
+/// above the address's compact cap), and writes it to DIR/<id>.
+fn try_copy(
+    session: &Session<'_>,
+    descriptor: &Descriptor,
+    addr: &str,
+    id: &EnvelopeId,
+    size: u64,
+    out_dir: &Path,
+    io: &mut Io<'_>,
+) -> Result<Copy, CliError> {
+    let text = id.to_base32();
+    let carrier = descriptor
+        .carriers
+        .iter()
+        .find(|c| c.addrs.iter().any(|a| a == addr));
+    let cap = compact_cap(descriptor, carrier);
+    if size > cap {
+        return Ok(
+            match receive_large(session, addr, id, out_dir, cap, size, io)? {
+                Large::Stored(manifest, reply) => {
+                    let mut out = diag::comment(&message_comment(&text, reply));
+                    out.push('\n');
+                    out.push_str(&manifest);
+                    Copy::Stored(out)
+                }
+                Large::Rejected(e) => Copy::Failed(e),
+                Large::Later(e) => Copy::Later(format!(
+                    "{}; what was received and verified is kept, and the next run continues from there",
+                    e.message()
+                )),
+            },
+        );
+    }
+    let opened = match session.fetch(addr, id, cap, io)? {
+        Ok(opened) => opened,
+        Err(copy) => return Ok(copy),
+    };
+    let dir = out_dir.join(&text);
+    write_parts(&dir, &opened.parts)?;
+    replyfile::write(&dir, opened.reply.as_ref())?;
+    let mut out = diag::comment(&message_comment(&text, opened.reply.is_some()));
+    out.push('\n');
+    out.push_str(&opened.manifest);
+    Ok(Copy::Stored(out))
+}
+
+/// Fetches, opens and writes one copy of every listed id, then
+/// acknowledges (H39, H40):
+///
+/// - an id already in the record (DIR/<id>) is not fetched again, and is
+///   acknowledged at every address that listed it;
+/// - otherwise the copies are tried in address order until one opens;
+///   once one has opened and is stored, the id is acknowledged at every
+///   address that listed it;
+/// - while none has opened, with --ack-failed, only the addresses whose
+///   own copy was fetched and failed are acknowledged, never another;
+/// - an ack that fails at one address is reported, not retried: the next
+///   run that reaches it finds the id in the record and acknowledges it.
+#[allow(clippy::too_many_arguments)]
 fn receive(
     session: &Session<'_>,
     descriptor: &Descriptor,
-    entries: &[InboxEntry],
+    addrs: &[String],
+    listed: &[Listed],
     out_dir: &Path,
     no_ack: bool,
     ack_failed: bool,
     io: &mut Io<'_>,
 ) -> Result<(), CliError> {
     create_private_dir(out_dir)?;
-    let carrier = descriptor
-        .carriers
-        .iter()
-        .find(|c| c.addrs.contains(&session.addr));
-    let cap = compact_cap(descriptor, carrier);
-    let mut stored = Vec::new();
-    let mut failed = Vec::new();
+    let several = addrs.len() > 1;
+    let mut acks: Vec<Vec<EnvelopeId>> = vec![Vec::new(); addrs.len()];
     let mut problems = 0usize;
-    for entry in entries {
-        let id = EnvelopeId(entry.id);
+    for message in listed {
+        let id = message.id;
         let text = id.to_base32();
         let dir = out_dir.join(&text);
+        let everywhere = |acks: &mut Vec<Vec<EnvelopeId>>| {
+            for &(i, _) in &message.copies {
+                if let Some(list) = acks.get_mut(i) {
+                    list.push(id);
+                }
+            }
+        };
         if already_stored(&dir)? {
             note(
                 io,
@@ -361,80 +508,84 @@ fn receive(
                     dir.display()
                 ),
             )?;
-            stored.push(id);
+            everywhere(&mut acks);
             continue;
         }
-        if entry.size > cap {
-            match receive_large(session, &id, out_dir, cap, entry.size, io)? {
-                Large::Stored(manifest, reply) => {
-                    let mut out = diag::comment(&message_comment(&text, reply));
-                    out.push('\n');
-                    out.push_str(&manifest);
+        let mut failed_at = Vec::new();
+        let mut stored = false;
+        for &(i, size) in &message.copies {
+            let Some(addr) = addrs.get(i) else { continue };
+            let at = remote::at(addr, several);
+            match try_copy(session, descriptor, addr, &id, size, out_dir, io)? {
+                Copy::Stored(out) => {
                     write_out(io, out.as_bytes())?;
-                    stored.push(id);
+                    stored = true;
+                    break;
                 }
-                Large::Rejected(e) => {
+                Copy::Failed(e) => {
                     note(
                         io,
-                        &format!("message {text} did not open: {e}; not written"),
+                        &format!("message {text}{at} did not open: {e}; not written"),
                     )?;
-                    failed.push(id);
-                    problems += 1;
+                    failed_at.push(i);
                 }
-                Large::Later(e) => {
-                    note(
-                        io,
-                        &format!(
-                            "message {text}: {}; what was received and verified is kept, and the next run continues from there",
-                            e.message()
-                        ),
-                    )?;
-                    problems += 1;
-                }
+                Copy::Later(e) => note(io, &format!("message {text}{at}: {e}"))?,
             }
+        }
+        if stored {
+            everywhere(&mut acks);
             continue;
         }
-        let envelope = match session.fetch(&id, cap, io) {
-            Ok(envelope) => envelope,
-            Err(e) => {
-                note(io, &format!("message {text}: {}", e.message()))?;
-                problems += 1;
-                continue;
+        problems += 1;
+        if ack_failed {
+            for i in failed_at {
+                if let Some(list) = acks.get_mut(i) {
+                    list.push(id);
+                }
             }
-        };
-        let opened = match open_message(&envelope, session.keys) {
-            Ok(opened) => opened,
-            Err(e) => {
-                note(
-                    io,
-                    &format!("message {text} did not open: {e}; not written"),
-                )?;
-                failed.push(id);
-                problems += 1;
-                continue;
-            }
-        };
-        write_parts(&dir, &opened.parts)?;
-        replyfile::write(&dir, opened.reply.as_ref())?;
-        let mut out = diag::comment(&message_comment(&text, opened.reply.is_some()));
-        out.push('\n');
-        out.push_str(&opened.manifest);
-        write_out(io, out.as_bytes())?;
-        stored.push(id);
+        }
     }
 
-    let mut acks = stored;
-    if ack_failed {
-        acks.extend(failed);
-    }
-    if !no_ack && !acks.is_empty() {
-        session.ack(&acks, io)?;
-        note(io, &format!("acknowledged {} message(s)", acks.len()))?;
+    if !no_ack {
+        let (mut tried, mut failed) = (0usize, None);
+        let mut refused = 0usize;
+        for (addr, ids) in addrs.iter().zip(&acks) {
+            if ids.is_empty() {
+                continue;
+            }
+            tried += 1;
+            match session.ack(addr, ids, io) {
+                Ok(()) => note(
+                    io,
+                    &format!(
+                        "acknowledged {} message(s){}",
+                        ids.len(),
+                        remote::at(addr, several)
+                    ),
+                )?,
+                Err(e) => {
+                    if several {
+                        note(io, &format!("{addr}: {}", e.message()))?;
+                    }
+                    refused += 1;
+                    failed = Some(e);
+                }
+            }
+        }
+        if let Some(e) = failed
+            && refused == tried
+        {
+            return Err(if several {
+                CliError::failure("no address took the acknowledgement (see above)")
+            } else {
+                e
+            });
+        }
     }
     if problems > 0 {
         return Err(CliError::failure(format!(
             "{problems} of {} message(s) were not written (see above)",
-            entries.len()
+            listed.len()
         )));
     }
     Ok(())
@@ -453,30 +604,36 @@ enum Large {
 }
 
 impl Session<'_> {
-    /// The envelope head of `id` (H28), checked against the id.
-    fn head(&self, id: &EnvelopeId, cap: u64) -> Result<Vec<u8>, CliError> {
+    /// The envelope head of `id` at `addr` (H28), checked against the id:
+    /// `Err` with the reason for a copy whose id check fails.
+    fn head(
+        &self,
+        addr: &str,
+        id: &EnvelopeId,
+        cap: u64,
+    ) -> Result<Result<Vec<u8>, String>, CliError> {
         let reply = self.client.send_retrying(
             &|| {
-                head_request(
-                    self.keys.owner(),
-                    &self.addr,
-                    id,
-                    remote::now()?,
-                    entropy()?,
-                )
-                .map_err(|e| CliError::failure(format!("cannot sign the head request: {e}")))
+                head_request(self.keys.owner(), addr, id, remote::now()?, entropy()?)
+                    .map_err(|e| CliError::failure(format!("cannot sign the head request: {e}")))
             },
             cap,
         )?;
-        read_head(reply.status, &reply.body, id)
-            .map_err(|e| remote::owner_refused("cannot fetch its head", e, &reply))?;
-        Ok(reply.body)
+        match read_head(reply.status, &reply.body, id) {
+            Ok(_) => Ok(Ok(reply.body)),
+            Err(e @ (ClientError::IdMismatch | ClientError::Malformed(_))) => {
+                Ok(Err(format!("its head: {e}")))
+            }
+            Err(e) => Err(remote::owner_refused("cannot fetch its head", e, &reply)),
+        }
     }
 
     /// Chunk `index` of part `part` of `id` into `buf`, its length checked
     /// against the header before it is opened (H28).
+    #[allow(clippy::too_many_arguments)]
     fn chunk(
         &self,
+        addr: &str,
         id: &EnvelopeId,
         header: &Header,
         part: u64,
@@ -487,7 +644,7 @@ impl Session<'_> {
             &|| {
                 chunk_request(
                     self.keys.owner(),
-                    &self.addr,
+                    addr,
                     id,
                     part,
                     index,
@@ -536,6 +693,7 @@ fn cached_chunks(padded: u64, count: u64, len: u64) -> (u64, u64) {
 /// provisional plaintext `part-n.tmp` is rewritten each run.
 fn receive_large(
     session: &Session<'_>,
+    addr: &str,
     id: &EnvelopeId,
     out_dir: &Path,
     cap: u64,
@@ -543,13 +701,14 @@ fn receive_large(
     io: &mut Io<'_>,
 ) -> Result<Large, CliError> {
     let text = id.to_base32();
-    let body = match session.head(id, cap.saturating_mul(2).saturating_add(64)) {
-        Ok(body) => body,
+    let body = match session.head(addr, id, cap.saturating_mul(2).saturating_add(64)) {
+        Ok(Ok(body)) => body,
+        Ok(Err(e)) => return Ok(Large::Rejected(e)),
         Err(e) => return Ok(Large::Later(e)),
     };
     let head = match nightside_core::EnvelopeHead::decode(&body) {
         Ok(head) => head,
-        Err(e) => return Ok(Large::Later(CliError::failure(format!("its head: {e}")))),
+        Err(e) => return Ok(Large::Rejected(format!("its head: {e}"))),
     };
     let opened = match open_head(&head, &session.keys.recipient_keys()) {
         Ok(opened) => opened,
@@ -608,7 +767,7 @@ fn receive_large(
             if index < cached {
                 read_at(&mut cache, offset, chunk_len, buf)?;
             } else {
-                session.chunk(id, &header, n, index, buf)?;
+                session.chunk(addr, id, &header, n, index, buf)?;
                 cache
                     .seek(std::io::SeekFrom::End(0))
                     .and_then(|_| cache.write_all(buf))
@@ -668,5 +827,44 @@ impl PrivateMode for std::fs::OpenOptions {
             self.mode(0o600);
         }
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: u8, size: u64, time: u64) -> InboxEntry {
+        InboxEntry {
+            id: [id; 32],
+            size,
+            time,
+        }
+    }
+
+    #[test]
+    fn one_entry_per_id_with_every_address_that_listed_it() {
+        // Address 1 was not reachable: it has no listing.
+        let listings = [
+            (0, vec![entry(1, 100, 3_600), entry(2, 200, 7_200)]),
+            (2, vec![entry(3, 300, 0), entry(1, 101, 10_800)]),
+            (3, vec![entry(1, 100, 3_600)]),
+        ];
+        let merged = merge(&listings);
+        let ids: Vec<EnvelopeId> = merged.iter().map(|m| m.id).collect();
+        assert_eq!(
+            ids,
+            [
+                EnvelopeId([1; 32]),
+                EnvelopeId([2; 32]),
+                EnvelopeId([3; 32])
+            ]
+        );
+        // Every listing address in order, with the size it gave; the
+        // first listing's size and hour for --list.
+        assert_eq!(merged[0].copies, [(0, 100), (2, 101), (3, 100)]);
+        assert_eq!((merged[0].size, merged[0].time), (100, 3_600));
+        assert_eq!(merged[1].copies, [(0, 200)]);
+        assert_eq!(merged[2].copies, [(2, 300)]);
     }
 }

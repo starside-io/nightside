@@ -371,9 +371,7 @@ fn send_list_receive_ack() {
         out.stderr
             .contains("skipping onion address http://exampleabcxyz.onion/v1: no --tor-proxy given")
     );
-    assert!(out.stderr.contains(&format!(
-        "sending to {base}, the descriptor's first http carrier address"
-    )));
+    assert!(out.stderr.contains(&format!("sending to {base}\n")));
     assert!(!out.stderr.contains("not checked"));
 
     // The same envelope posted again: the same answer.
@@ -1021,9 +1019,11 @@ fn send_and_inbox_through_tor() {
         "nightside: every request of this run goes through the Tor proxy at 127.0.0.1:{}\n",
         tor.port
     )));
-    assert!(out.stderr.contains(
-        "nightside: sending to http://exampleabcxyz.onion/v1, the descriptor's first onion address, through the Tor proxy\n"
-    ));
+    assert!(
+        out.stderr.contains(
+            "nightside: sending to http://exampleabcxyz.onion/v1, through the Tor proxy\n"
+        )
+    );
     assert!(!out.stderr.contains("warning"), "{}", out.stderr);
     let first = tor.seen();
     assert_eq!(first.len(), 2, "{first:?}");
@@ -1042,8 +1042,8 @@ fn send_and_inbox_through_tor() {
     assert_eq!(first[0].pass, first[1].pass);
     assert_ne!(first[0].user, first[0].pass);
 
-    // A second message: a new pair. The descriptor from a file, with a
-    // proxy and no --via: onion first (O4, 2), so one post only.
+    // A second message: a new pair. The descriptor from a file, with
+    // --via onion: its onion address only, so one post.
     run(
         &dir,
         &mut log,
@@ -1053,6 +1053,8 @@ fn send_and_inbox_through_tor() {
             &dir.s("d.cbor"),
             "--tor-proxy",
             &proxy,
+            "--via",
+            "onion",
             "--message",
             "m.txt",
         ],
@@ -1227,9 +1229,13 @@ fn via_chooses_the_address_and_never_falls_back() {
         ],
     )
     .failed();
-    assert!(out.stderr.contains(&format!(
-        "sending to https://127.0.0.1:{port}/v1, the descriptor's first http carrier address, through the Tor proxy"
-    )), "{}", out.stderr);
+    assert!(
+        out.stderr.contains(&format!(
+            "sending to https://127.0.0.1:{port}/v1, through the Tor proxy"
+        )),
+        "{}",
+        out.stderr
+    );
     let seen = tls_tor.seen();
     assert_eq!(seen.len(), 1);
     assert_eq!(
@@ -1262,8 +1268,8 @@ fn via_chooses_the_address_and_never_falls_back() {
     );
     assert_eq!(out.code, 2, "{}", out.stderr);
 
-    // A proxy that cannot connect: a clear error, and the http address
-    // of the same descriptor is not tried.
+    // A proxy that cannot connect: a clear error for each address, and
+    // both addresses tried through the proxy only (H37, 2).
     let refusing = FakeTor::start(Mode::Reply(0x05));
     let out = run(
         &dir,
@@ -1279,15 +1285,16 @@ fn via_chooses_the_address_and_never_falls_back() {
         ],
     )
     .failed();
-    assert!(
-        out.last_error().ends_with(&format!(
-            "through the Tor proxy at 127.0.0.1:{}: the Tor proxy could not connect: connection refused (SOCKS reply X'05')",
-            refusing.port
-        )),
-        "{}",
-        out.stderr
+    let refused = format!(
+        "through the Tor proxy at 127.0.0.1:{}: the Tor proxy could not connect: connection refused (SOCKS reply X'05')",
+        refusing.port
     );
-    assert_eq!(refusing.seen().len(), 1);
+    assert_eq!(out.stderr.matches(&refused).count(), 2, "{}", out.stderr);
+    assert_eq!(
+        out.last_error(),
+        "nightside: no address committed the envelope (see above)"
+    );
+    assert_eq!(refusing.seen().len(), 2);
 
     // No proxy listening: a clear error, nothing sent around it.
     let gone = bind();
@@ -1308,7 +1315,7 @@ fn via_chooses_the_address_and_never_falls_back() {
     )
     .failed();
     assert!(
-        out.last_error().contains(&format!(
+        out.stderr.contains(&format!(
             "cannot connect to the Tor proxy at 127.0.0.1:{gone_port}"
         )),
         "{}",

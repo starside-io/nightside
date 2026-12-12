@@ -2,15 +2,15 @@
 //! What `send`, `inbox`, `receipt` and `reply` share: where the
 //! descriptor comes from (a drop URL, a key address, a name address or a
 //! file, spec/discovery.md D1), its verification and pinning, the route
-//! of the run's requests (direct or through a Tor proxy), the choice of a
-//! carrier address (spec/carriers/onion.md, O4), and the messages for a
-//! refused request.
+//! of the run's requests (direct or through a Tor proxy), the drop
+//! addresses the route allows (spec/carriers/http.md, H37;
+//! spec/carriers/onion.md, O4), and the messages for a refused request.
 
 use std::ffi::OsStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use nightside_carriers::http::{ClientError, check_addr, descriptor_request, read_descriptor};
-use nightside_core::{CarrierKind, Descriptor, Fingerprint};
+use nightside_core::{Carrier, CarrierKind, Descriptor, Fingerprint};
 use nightside_discovery::{KeyAddress, NameAddress, Route as RecordRoute};
 
 use crate::args::{self, usage};
@@ -133,7 +133,7 @@ enum Want {
     Any,
 }
 
-/// How the run picks its carrier address, and where it looks up a name
+/// Which drop addresses the run uses, and where it looks up a name
 /// address.
 #[derive(Debug)]
 pub(crate) struct Choice {
@@ -145,7 +145,7 @@ pub(crate) struct Choice {
 }
 
 impl Choice {
-    /// The route of D3 step 2, from the same rule as the carrier address
+    /// The route of D3 step 2, from the same rule as the drop addresses
     /// (O4).
     fn route(&self) -> RecordRoute {
         match self.want {
@@ -501,131 +501,113 @@ fn no_record_address(record_name: &str, choice: &Choice) -> CliError {
     })
 }
 
-/// The first well-formed address of the descriptor's first `onion`
-/// carrier, if it has one.
-fn first_onion(
-    descriptor: &Descriptor,
-    verb: &str,
-    io: &mut Io<'_>,
-) -> Result<Option<String>, CliError> {
-    let Some(carrier) = descriptor
-        .carriers
-        .iter()
-        .find(|c| c.kind == CarrierKind::Onion)
-    else {
-        return Ok(None);
-    };
-    for addr in &carrier.addrs {
-        if check_addr(CarrierKind::Onion, addr).is_ok() {
-            note(
-                io,
-                &format!(
-                    "{verb} {addr}, the descriptor's first onion address, through the Tor proxy"
-                ),
-            )?;
-            return Ok(Some(addr.clone()));
-        }
-        note(
-            io,
-            &format!("skipping {addr}: not a well-formed onion address"),
-        )?;
-    }
-    Ok(None)
-}
-
-/// The first well-formed address of the first `http` carrier, in
-/// descriptor order, if it has one.
-fn first_http(
-    descriptor: &Descriptor,
-    verb: &str,
-    tor: bool,
-    io: &mut Io<'_>,
-) -> Result<Option<String>, CliError> {
-    let through = if tor { ", through the Tor proxy" } else { "" };
-    for carrier in descriptor
-        .carriers
-        .iter()
-        .filter(|c| c.kind == CarrierKind::Http)
-    {
-        for addr in &carrier.addrs {
-            if check_addr(CarrierKind::Http, addr).is_ok() {
-                note(
-                    io,
-                    &format!("{verb} {addr}, the descriptor's first http carrier address{through}"),
-                )?;
-                return Ok(Some(addr.clone()));
-            }
-            note(
-                io,
-                &format!("skipping {addr}: not a well-formed https address"),
-            )?;
-        }
-    }
-    Ok(None)
-}
-
-/// The carrier address to use (spec/carriers/onion.md, O4). Says on
-/// standard error which address it chose and why.
+/// The drop addresses of the run (spec/carriers/http.md, H36 and H37):
+/// every well-formed address of the descriptor's `http` and `onion`
+/// carriers that the route allows (spec/carriers/onion.md, O4), in
+/// descriptor order, each once. Says on standard error which addresses it
+/// takes, and which it skips and why.
 ///
-/// 1. Onion asked for (an onion WHERE or `--via onion`): the first onion
+/// 1. Onion asked for (an onion WHERE or `--via onion`): every onion
 ///    address, or failure. Never an http address instead.
-/// 2. A Tor proxy and nothing asked: the first onion address, else the
-///    first http address, both through the proxy.
-/// 3. No proxy and nothing asked: the first http address; onion addresses
-///    are skipped with a note, and failure if there are only those.
-/// 4. `--via http`: the first http address, through the proxy if set.
-pub(crate) fn choose_addr(
+/// 2. A Tor proxy and nothing asked: every onion and every http address,
+///    all through the proxy.
+/// 3. No proxy and nothing asked: every http address; onion addresses are
+///    skipped with a note, and failure if there are only those.
+/// 4. `--via http`: every http address, through the proxy if set.
+pub(crate) fn addrs(
     descriptor: &Descriptor,
     choice: &Choice,
     verb: &str,
     io: &mut Io<'_>,
-) -> Result<String, CliError> {
-    let has_onion = descriptor
-        .carriers
-        .iter()
-        .any(|c| c.kind == CarrierKind::Onion && !c.addrs.is_empty());
-    let found = match choice.want {
-        Want::Onion => {
-            return first_onion(descriptor, verb, io)?.ok_or_else(|| {
-                CliError::failure(
-                    "the descriptor lists no onion address, and onion was asked for (an onion address or --via onion); nothing was sent, and an http address is never used instead",
-                )
-            });
-        }
-        Want::Http => first_http(descriptor, verb, choice.tor, io)?,
-        Want::Any if choice.tor => match first_onion(descriptor, verb, io)? {
-            Some(addr) => Some(addr),
-            None => first_http(descriptor, verb, true, io)?,
-        },
-        Want::Any => {
-            for carrier in descriptor
-                .carriers
-                .iter()
-                .filter(|c| c.kind == CarrierKind::Onion)
-            {
-                for addr in &carrier.addrs {
-                    note(
-                        io,
-                        &format!("skipping onion address {addr}: no --{TOR_PROXY} given"),
-                    )?;
-                }
+) -> Result<Vec<String>, CliError> {
+    let picked = pick(&descriptor.carriers, choice.want, choice.tor);
+    for line in &picked.skipped {
+        note(io, line)?;
+    }
+    if picked.addrs.is_empty() {
+        return Err(CliError::failure(match choice.want {
+            Want::Onion => {
+                "the descriptor lists no onion address, and onion was asked for (an onion address or --via onion); nothing was sent, and an http address is never used instead".to_owned()
             }
-            let found = first_http(descriptor, verb, false, io)?;
-            if found.is_none() && has_onion {
-                return Err(CliError::failure(format!(
-                    "the descriptor lists only onion addresses, reachable only through Tor: pass --{TOR_PROXY} socks5h://HOST:PORT with the SOCKS port of a Tor you run; nothing was sent"
-                )));
+            Want::Any if !choice.tor && picked.onion_listed => format!(
+                "the descriptor lists only onion addresses, reachable only through Tor: pass --{TOR_PROXY} socks5h://HOST:PORT with the SOCKS port of a Tor you run; nothing was sent"
+            ),
+            Want::Any if choice.tor => {
+                "the descriptor lists no onion address and no https address of an http carrier".to_owned()
             }
-            found
-        }
+            _ => "the descriptor has no https address of an http carrier".to_owned(),
+        }));
+    }
+    let through = if choice.tor {
+        ", through the Tor proxy"
+    } else {
+        ""
     };
-    found.ok_or_else(|| {
-        CliError::failure(if choice.tor && choice.want == Want::Any {
-            "the descriptor lists no onion address and no https address of an http carrier"
-        } else {
-            "the descriptor has no https address of an http carrier"
-        })
-    })
+    for addr in &picked.addrs {
+        note(io, &format!("{verb} {addr}{through}"))?;
+    }
+    Ok(picked.addrs)
+}
+
+/// What [`pick`] found.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Picked {
+    /// The addresses to use, in descriptor order, each once.
+    addrs: Vec<String>,
+    /// One line for each address skipped, and why.
+    skipped: Vec<String>,
+    /// Whether the descriptor lists an onion address at all.
+    onion_listed: bool,
+}
+
+/// The addresses of `carriers` that the route allows (H37, O4).
+fn pick(carriers: &[Carrier], want: Want, tor: bool) -> Picked {
+    let mut picked = Picked::default();
+    for carrier in carriers {
+        let take = match carrier.kind {
+            CarrierKind::Onion => {
+                picked.onion_listed |= !carrier.addrs.is_empty();
+                want == Want::Onion || (want == Want::Any && tor)
+            }
+            CarrierKind::Http => want != Want::Onion,
+            _ => continue,
+        };
+        for addr in &carrier.addrs {
+            if !take {
+                if carrier.kind == CarrierKind::Onion && want == Want::Any {
+                    picked.skipped.push(format!(
+                        "skipping onion address {addr}: no --{TOR_PROXY} given"
+                    ));
+                }
+                continue;
+            }
+            if check_addr(carrier.kind, addr).is_err() {
+                let what = if carrier.kind == CarrierKind::Onion {
+                    "onion"
+                } else {
+                    "https"
+                };
+                picked
+                    .skipped
+                    .push(format!("skipping {addr}: not a well-formed {what} address"));
+                continue;
+            }
+            if !picked.addrs.contains(addr) {
+                picked.addrs.push(addr.clone());
+            }
+        }
+    }
+    picked
+}
+
+/// `addr` for a line about one address, when the run has several; empty
+/// when it has one, so that one drop reads as it always did.
+pub(crate) fn at(addr: &str, several: bool) -> String {
+    if several {
+        format!(" at {addr}")
+    } else {
+        String::new()
+    }
 }
 
 /// Unix time from the system clock, for signing owner requests.
@@ -676,6 +658,63 @@ pub(crate) fn rfc3339(t: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn carrier(kind: CarrierKind, addrs: &[&str]) -> Carrier {
+        Carrier {
+            kind,
+            addrs: addrs.iter().map(|a| (*a).to_owned()).collect(),
+            max: None,
+        }
+    }
+
+    #[test]
+    fn every_address_the_route_allows() {
+        let (a, b, c) = (
+            "https://a.example/v1",
+            "https://b.example/v1",
+            "https://c.example/v1",
+        );
+        let (o1, o2) = (
+            "http://exampleabcxyz.onion/v1",
+            "http://otherabcxyz.onion/v1",
+        );
+        let carriers = [
+            carrier(CarrierKind::Http, &[a, "http://a.example/v1", b]),
+            carrier(CarrierKind::Onion, &[o1]),
+            carrier(CarrierKind::Dns, &["drop.example.com"]),
+            carrier(CarrierKind::Http, &[c, a]),
+            carrier(CarrierKind::Onion, &[o2]),
+        ];
+        let addrs = |want, tor| pick(&carriers, want, tor).addrs;
+        // 1. Onion asked for: every onion address, never an http one.
+        assert_eq!(addrs(Want::Onion, true), [o1, o2]);
+        // 2. A proxy and nothing asked: every address, in descriptor
+        //    order, each once.
+        assert_eq!(addrs(Want::Any, true), [a, b, o1, c, o2]);
+        // 3. No proxy: every http address; onion ones skipped with a note.
+        let picked = pick(&carriers, Want::Any, false);
+        assert_eq!(picked.addrs, [a, b, c]);
+        assert!(picked.onion_listed);
+        assert_eq!(
+            picked.skipped,
+            [
+                "skipping http://a.example/v1: not a well-formed https address".to_owned(),
+                format!("skipping onion address {o1}: no --tor-proxy given"),
+                format!("skipping onion address {o2}: no --tor-proxy given"),
+            ]
+        );
+        // 4. http asked for: every http address, through Tor or not.
+        assert_eq!(addrs(Want::Http, true), [a, b, c]);
+        assert_eq!(addrs(Want::Http, false), [a, b, c]);
+        // Only onion addresses and no proxy: nothing, and the run fails.
+        let only = [carrier(CarrierKind::Onion, &[o1])];
+        let picked = pick(&only, Want::Any, false);
+        assert!(picked.addrs.is_empty() && picked.onion_listed);
+        assert!(pick(&only, Want::Http, true).addrs.is_empty());
+        // One address: the one drop case of every earlier version.
+        let one = [carrier(CarrierKind::Http, &[a])];
+        assert_eq!(pick(&one, Want::Any, false).addrs, [a]);
+    }
 
     #[test]
     fn times() {
