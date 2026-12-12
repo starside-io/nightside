@@ -11,6 +11,7 @@ import {
   CarrierError,
   checkReceipt,
   collect,
+  createUpload,
   createUploads,
   dropAddresses,
   inbox,
@@ -324,6 +325,75 @@ test("uploads: a large message goes to each address, and an interrupted upload r
   assert.deepEqual(out.stored.sort(), [all.idText, s2.idText].sort());
   assert.deepEqual(hashes, [sha(file), sha(file)]);
   assert.deepEqual(await listed(fetch), [[], [], []]);
+});
+
+test("a resumed upload sends each missing chunk once, from an envelope or a stream, to one address or several", async () => {
+  const file = new Uint8Array(3 * 1024 * 1024).map((_, i) => i % 249);
+  const sources = {
+    envelope: async () =>
+      (await seal(three, { message: "m", files: [{ bytes: file }], ...kind })).envelope,
+    stream: () => sealStream(three, { message: "m", files: [{ bytes: file }], ...kind }),
+  };
+  for (const [name, make] of Object.entries(sources)) {
+    for (const several of [false, true]) {
+      const [a, b, c] = await drops();
+      let down = false;
+      let ok = 0;
+      const puts = [];
+      const fetch = net({
+        [host(A)]: a,
+        [host(B)]: b,
+        [host(C)]: c,
+      });
+      const gate = async (url, init = {}) => {
+        if (init.method === "PUT") {
+          const u = new URL(String(url));
+          const at = `${u.host} ${u.pathname.split("/").slice(-2).join("/")}`;
+          // Before the interruption each address takes one chunk, then fails.
+          if (down && puts.filter((p) => p.at.startsWith(u.host) && p.ok).length >= 1) {
+            puts.push({ at, ok: false, down });
+            throw new TypeError("fetch failed");
+          }
+          puts.push({ at, ok: true, down });
+          ok++;
+        }
+        return fetch(url, init);
+      };
+      const message = await make();
+      const options = { fetch: gate, retries: 0, concurrency: 4 };
+      const uploads = several
+        ? await createUploads(three, message, options)
+        : [await createUpload(three, message, options)];
+      down = true;
+      const first = await Promise.allSettled(uploads.map((u) => u.send()));
+      assert.ok(
+        first.every((r) => r.status === "rejected"),
+        `${name}: interrupted`,
+      );
+      down = false;
+      const before = puts.length;
+      await Promise.all(uploads.map((u) => u.send()));
+      const resumed = puts.slice(before).map((p) => p.at);
+      assert.equal(
+        new Set(resumed).size,
+        resumed.length,
+        `${name}, several ${several}: ${resumed}`,
+      );
+      // Each address got every chunk exactly once that it did not already hold.
+      for (const u of uploads) {
+        const h = new URL(u.address).host;
+        const held = puts
+          .slice(0, before)
+          .filter((p) => p.ok && p.at.startsWith(h))
+          .map((p) => p.at);
+        const now = resumed.filter((p) => p.startsWith(h));
+        assert.equal(held.length + now.length, 4, `${name}: ${h} ${held} + ${now}`);
+        assert.ok(!now.some((p) => held.includes(p)), `${name}: ${h} resent a held chunk`);
+        u.close();
+      }
+      assert.ok(ok > 0);
+    }
+  }
 });
 
 test("two addresses of one drop: it stores one copy, and two addresses are reported", async () => {

@@ -434,7 +434,7 @@ export class Upload {
         if (failure !== undefined || signal.aborted) {
           break;
         }
-        if (missing.has(key(chunk.part, chunk.index))) {
+        if (missing.delete(key(chunk.part, chunk.index))) {
           await room();
           start(chunk);
         }
