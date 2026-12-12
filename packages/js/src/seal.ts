@@ -13,11 +13,19 @@ import { senderWasm as wasm } from "./internal/sender-wasm.js";
 
 export {
   type DescriptorOptions,
+  type EnvelopeId,
   getDescriptor,
   type SendOptions,
   type SendResult,
   send,
 } from "./carrier/sender.js";
+export {
+  type AddressOptions,
+  type AddressOutcome,
+  dropAddresses,
+  type Outcomes,
+  SendError,
+} from "./internal/drop.js";
 export { NightsideError } from "./internal/errors.js";
 export { type CallOptions, CarrierError } from "./internal/http.js";
 export type { WasmSource } from "./internal/load.js";

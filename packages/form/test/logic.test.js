@@ -547,7 +547,7 @@ test("isOnion is true only for a host that ends in .onion", () => {
   assert.equal(isOnion("not a url"), false);
 });
 
-test("an onion to needs an onion carrier, and is checked against the first one's cap", () => {
+test("an onion to needs an onion carrier, and is checked against the smallest onion cap", () => {
   const onionConfig = readConfig(attrs({ to: ONION }));
   assert.equal(carrierKind(onionConfig), "onion");
   assert.equal(carrierKind(readConfig(attrs())), "http");
@@ -560,9 +560,9 @@ test("an onion to needs an onion carrier, and is checked against the first one's
     ],
   });
   assert.equal(checkDrop(two, onionConfig), undefined);
-  // The cap of the address send uses: the first onion address, not ONION.
-  assert.equal(compactCap(two, "onion"), 20);
-  assert.equal(compactCap(two, carrierKind(onionConfig)), 20);
+  // Every onion address is sent to (H37): the smallest of their caps.
+  assert.equal(compactCap(two, "onion"), 10);
+  assert.equal(compactCap(two, carrierKind(onionConfig)), 10);
   const none = fakeDrop({ addresses: [TO], carriers: [{ address: TO, kind: "http" }] });
   assert.equal(checkDrop(none, onionConfig).reason, "onionMissing");
   // Not an onion to: the first http address, as in 0.1.
@@ -677,24 +677,27 @@ function fakeUploads(steps = {}) {
         },
       };
     },
-    async createUpload(drop, message, options) {
+    async createUploads(drop, message, options) {
       log.creates.push({ drop, message, options });
       if (steps.create) {
-        return steps.create(drop, message, options);
+        return [await steps.create(drop, message, options)];
       }
-      return {
-        async send(callOptions) {
-          log.sends.push(callOptions);
-          if (steps.send) {
-            return steps.send(callOptions, options, log.sends.length);
-          }
-          callOptions.onProgress({ sentBytes: 400_000, totalBytes: 400_000 });
-          return { id: new Uint8Array(32), idText: "x".repeat(52) };
+      return [
+        {
+          progress: { sentBytes: 0, totalBytes: 400_000 },
+          async send(callOptions) {
+            log.sends.push(callOptions);
+            if (steps.send) {
+              return steps.send(callOptions, options, log.sends.length);
+            }
+            callOptions.onProgress({ sentBytes: 400_000, totalBytes: 400_000 });
+            return { id: new Uint8Array(32), idText: "x".repeat(52) };
+          },
+          close() {
+            log.closes++;
+          },
         },
-        close() {
-          log.closes++;
-        },
-      };
+      ];
     },
   };
   return {
@@ -890,7 +893,7 @@ test("a fatal upload error releases at once; release() stops and releases a runn
   assert.equal(paused.log.closes, 1, "the old upload is released by a new submit");
 });
 
-test("createUpload refusing the exact length is over the message cap, and closes the stream", async () => {
+test("createUploads refusing the exact length is over the message cap, and closes the stream", async () => {
   const uploads = fakeUploads({
     create: () => {
       throw new NightsideError("x", "over-message-cap");

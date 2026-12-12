@@ -10,6 +10,8 @@ export const defaultStrings = {
   submit: "Seal and send",
   working: "Sealing and sending...",
   sent: "Your message was sent.",
+  // Several drops (from 0.6): shown in place of sent when some addresses did not take it.
+  sentSome: "Your message was sent to {committed} of {tried} drop addresses.",
   // Large messages, sent as an upload (from 0.3).
   largeNotice:
     "Large files are sent in pieces. Keep this page open until the upload finishes: if you close or reload it, the upload is lost and you have to send again.",

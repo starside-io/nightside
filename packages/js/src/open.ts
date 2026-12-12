@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-// @starside-io/nightside/open: list, fetch and acknowledge messages on a drop, and
-// open an envelope with the owner's keys, through the owner WebAssembly
-// build. The module is fetched and instantiated on the first call, never at
-// import. All checks and all cryptography run in WebAssembly.
+// @starside-io/nightside/open: the owner's calls and opening, in the owner
+// WebAssembly build, loaded on the first call, never at import.
 
-import type { OwnerSigningKey } from "./carrier/owner.js";
-import type { Drop } from "./internal/drop.js";
+import {
+  ack,
+  fetchMessage,
+  inbox,
+  type OwnerSigningKey,
+  type PostReplyOptions,
+} from "./carrier/owner.js";
+import { type Drop, dropAddresses, readDrop } from "./internal/drop.js";
 import { NightsideError } from "./internal/errors.js";
 import { LayoutReader, LayoutWriter } from "./internal/layout.js";
 import { entropy } from "./internal/load.js";
-import type { OwnerKey } from "./internal/open-stream.js";
+import { type OpenedHead, type OwnerKey, readMessage } from "./internal/open-stream.js";
 import {
   type Opened as OpenedMessage,
   type OpenedPart,
@@ -31,9 +35,17 @@ export {
   inbox,
   type OwnerCallOptions,
   type OwnerSigningKey,
+  type PostReplyOptions,
   postReply,
 } from "./carrier/owner.js";
 export type { Drop, DropCarrier, DropLimits } from "./internal/drop.js";
+export {
+  type AddressOptions,
+  type AddressOutcome,
+  dropAddresses,
+  type Outcomes,
+  SendError,
+} from "./internal/drop.js";
 export { type CallOptions, CarrierError } from "./internal/http.js";
 export {
   type AcceptedPart,
@@ -124,13 +136,9 @@ export interface SealedReply {
 const replyEncoder = new TextEncoder();
 
 /**
- * Seals a reply to a message's reply target (spec/sealing.md S18: one
- * wrap, kid `reply`, the message's profile, type `reply/v1`) and signs it
- * with both owner keys (S19). The descriptor is verified first, and the
- * seeds must be its owner key. Only the sender, with its receipt phrase,
- * can open the reply; post it with `postReply` before the message
- * expires. A reply is compact only: `postReply` refuses one over the
- * drop's compact cap.
+ * Seals a reply to a message's reply target (S18) and signs it with both
+ * owner keys (S19), which must be the descriptor's. Only the sender's
+ * phrase opens it. See the README.
  */
 export async function sealReply(
   drop: Drop | Uint8Array,
@@ -204,4 +212,130 @@ export async function sealReply(
     request?.fill(0);
     random?.fill(0);
   }
+}
+
+/**
+ * The ids taken (H39). Keep an id at least until `hour + 3,600 + ttl +
+ * 90,000`, `hour` the latest listed, `ttl` its profile's.
+ */
+export interface TakenIds {
+  has(id: string): boolean | Promise<boolean>;
+  add(id: string, hour: number): unknown;
+}
+
+const takenHere = new Set<string>();
+
+export interface CollectOptions extends PostReplyOptions {
+  /**
+   * The record of ids taken. Default: one in memory, shared by every
+   * `collect` of this page or process and lost with it. Give one that
+   * lasts for the record to survive a restart.
+   */
+  taken?: TakenIds;
+  /** `false`: acknowledge nothing (the CLI's `--no-ack`). Default true. */
+  ack?: boolean;
+  /** Acknowledge a copy that failed where it failed, when no copy opened (H40). Default false. */
+  ackFailed?: boolean;
+}
+
+/** Its bytes fail the id check or do not open, keys aside. */
+const badCopy = (e: unknown) =>
+  e instanceof NightsideError &&
+  (e.code === "response-invalid" || e.code === "open-failed") &&
+  e.reason !== "NoMatchingWrap" &&
+  e.reason !== "SuiteNotHeld";
+
+export interface CollectResult {
+  /** The ids stored: a copy opened and `store` resolved. */
+  stored: string[];
+  /** The ids whose every copy fetched failed its id check or did not open. */
+  failed: string[];
+  /** Each address whose inbox, a fetch or an ack could not be done, with the error. */
+  errors: { address: string; error: unknown }[];
+}
+
+/** Collects from every address, one message per envelope id (H39, H40; README). */
+export async function collect(
+  drop: Drop | Uint8Array,
+  owner: OwnerSigningKey,
+  keys: ReadonlyArray<OwnerKey>,
+  store: (message: Opened | OpenedHead, id: string) => unknown,
+  options: CollectOptions = {},
+): Promise<CollectResult> {
+  const descriptor = drop instanceof Uint8Array ? drop : drop.bytes;
+  const d = readDrop(new LayoutReader((await wasm()).describe(descriptor)), descriptor);
+  const taken: TakenIds = options.taken ?? takenHere;
+  const list = dropAddresses(d, options);
+  const out: CollectResult = { stored: [], failed: [], errors: [] };
+  const fail = (address: string) => (error: unknown) => {
+    out.errors.push({ address, error });
+  };
+  const ids = new Map<string, { size: number; hour: number; at: string[] }>();
+  const acks = new Map<string, string[]>(list.map((a) => [a, []]));
+  const pages = await Promise.all(
+    list.map((address) =>
+      inbox(descriptor, owner, { ...options, address, all: true }).catch(fail(address)),
+    ),
+  );
+  pages.forEach((page, i) => {
+    for (const e of page?.entries ?? []) {
+      const x = ids.get(e.idText) ?? { size: e.size, hour: 0, at: [] };
+      x.hour = Math.max(x.hour, e.time);
+      x.at.push(list[i] as string);
+      ids.set(e.idText, x);
+    }
+  });
+  for (const [id, x] of ids) {
+    let done = await taken.has(id);
+    let stop = false;
+    const bad: string[] = [];
+    for (const address of done ? [] : x.at) {
+      const call = { ...options, address };
+      const max = d.carriers.find((c) => c.address === address)?.max ?? Infinity;
+      let message: Opened | OpenedHead | undefined;
+      try {
+        message =
+          x.size > Math.min(max, d.limits.compact)
+            ? await readMessage(descriptor, owner, id, keys, call)
+            : await open(await fetchMessage(descriptor, owner, id, call), keys);
+        await store(message, id);
+      } catch (error) {
+        if (badCopy(error)) {
+          bad.push(address);
+          continue;
+        }
+        fail(address)(error);
+        // The caller's own error in `store` ends this id.
+        if (message !== undefined) {
+          stop = true;
+          break;
+        }
+        continue;
+      }
+      await taken.add(id, x.hour);
+      out.stored.push(id);
+      done = true;
+      break;
+    }
+    if (!done && !stop && bad.length > 0) {
+      out.failed.push(id);
+    }
+    if (options.ack !== false && !stop) {
+      for (const a of done ? x.at : options.ackFailed ? bad : []) {
+        acks.get(a)?.push(id);
+      }
+    }
+  }
+  await Promise.all(
+    [...acks].map(async ([address, all]) => {
+      try {
+        for (let i = 0; i < all.length; i += 256) {
+          await ack(descriptor, owner, all.slice(i, i + 256), { ...options, address });
+        }
+      } catch (error) {
+        fail(address)(error);
+      }
+    }),
+  );
+  return out;
 }
