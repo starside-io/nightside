@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.8.0
+
+Hardening for 1.0: no new feature, close what is open (docs/design/hardening-0.8.md). Wire version 1 is unchanged: no field is added, no endpoint, no error code and no answer text. The only behaviour changes are the DNS drop's abuse limits (spec/carriers/dns.md, N12, decisions 17 to 22) and how two writers share one messages folder (spec/plugins.md, P10, decisions 30 to 32).
+
+### Fixes
+
+- A message could be lost. Up to 0.7 `nightside inbox` wrote a message that fits the compact cap straight into `DIR/<id>`, part by part, so a CLI killed between two part writes left a half-written `DIR/<id>`, which the next run took as a message taken (H39) and acknowledged at every drop. Every stored message now reaches `DIR/<id>` by one rename of a whole working directory, in `nightside inbox --at`, `nightside inbox --folder` (which writes into `.<id>.opening`) and `nightside_collect` (which writes into `<id>.collect-<r>`). The first rename wins and the other writer counts the id as taken (P10, rules 1 to 3).
+- `nightside_collect` no longer removes the CLI's `<id>.partial`, the resume cache of a large message, and removes its own `<id>.collect-<r>` directories after 24 hours (P10, rule 4).
+- The drop's Docker image now has a store directory the drop accepts, owned by the drop's user with mode 0700. Before, the directory came out with mode 0755, so every published image failed to start on a new named volume. A volume first created from an image up to 0.7.0-rc.1 must be removed and created again (deploy/docker/README.md).
+- `serveDns` with port 0 picks again, up to 16 times, when TCP holds the port the system gave UDP, as the Rust drop does. A named port still fails at once.
+
+### DNS drop limits
+
+- Both DNS drops build N12 of spec/carriers/dns.md, with the owner's numbers of 13 December 2026 (decisions 21 and 22). A source key is the query's address cut to an IPv4 /24 or an IPv6 /56, kept in memory only for at most 600 seconds, at most 4,096 of them, never logged or stored.
+- Over UDP, each source key gets at most 50 answers a second, in bursts of up to 200. A query over that is not processed: in turn, one gets the question back with TC set and no records, the next gets nothing. TCP queries are not counted.
+- Each source key holds at most 8 unfinished messages per zone, over UDP and TCP together; a first frame beyond that gets `busy`.
+- Over UDP no answer is more than 4 times its query; a longer one is sent as the question with TC set.
+- `nightside-drop`: `--dns-rate PER_SECOND`, `--dns-burst COUNT` and `--dns-open-per-source COUNT` (50, 200 and 8; `0` turns that limit off).
+- `@starside-io/nightside-carrier-dns/server`: `rate`, `burst` and `maxOpenPerSource` in `serveDns` and `NameServer` (the same defaults), the new `Limits` type, and `sourceKey`, which cuts an address to its key for a caller of `NameServer.answer`.
+
+### Changed
+
+- `@starside-io/nightside-carrier-dns` is simplified and lighter: each entry point loads only its side, with no change to any frame, query or answer.
+- `@starside-io/nightside-carrier-dns/server` no longer exports `LIFETIME`, `DEFAULT_MAX_OPEN`, `DEFAULT_MAX_DONE`, `MAX_CONNECTIONS`, `MAX_QUERIES`, `QUERY_MAX`, `IO_TIMEOUT_MS` and `CONNECTION_DEADLINE_MS`, and its `Assembler` no longer has the `openCount` and `doneCount` accessors. The values stay the same (64 open and 4,096 done assemblies per zone, each living 600 seconds; 16 TCP connections, 64 queries each, queries of at most 4,096 bytes, a 10 second idle timeout and a 30 second life). `Assembler` takes a fourth argument, the opening limit per source key.
+- `@starside-io/nightside-mcp` is simplified and lighter, with no change to any tool, schema, result, error code or sentence.
+- `nightside-cli`: no change in commands or output besides the folder rules above. `nightside-drop`: the DNS limits above, nothing else.
+
+### Tests and CI
+
+- The test harnesses of both languages bind port 0 and read the bound port back, retry DNS probes within a deadline, wait for a log line or a condition with a deadline in place of a sleep, take a closed pipe to a child as its answer, and give wall clock checks more slack. The leak check of `@starside-io/nightside-form` finds hyphenated receipt words.
+- `NIGHTSIDE_REQUIRE_BINARIES=1`, set in CI, makes a test that needs the built `nightside` and `nightside-drop` fail when they are missing, where it used to skip.
+- The MCP protocol test and the CLI end-to-end test read the release version from `package.json` instead of a written constant.
+- The `ci`, `conformance` and `size` workflows also run on pushes to `phase-*` branches and on demand.
+- New `examples` workflow: `examples/several-drops/run.mjs --docker` builds the drop image and runs the several-drops walkthrough under Docker Compose on `ubuntu-24.04`.
+- New tests for P10: the CLI interrupted in the middle of a large message, then `nightside_collect`, then the CLI resuming only the chunks it lacked; both writers at once; the CLI killed between two part writes.
+
+### Conformance
+
+- `--adapter PATH`, repeatable, loads an adapter from a file outside the repository; an example adapter is in `conformance/examples/`.
+- Every case that does not apply carries a reason and who declared it, and the summary counts them per binding. A case with no declared reason, or one an adapter says it supports, fails; a binding that is not built fails every check.
+- Check 2 now runs its second part: both bindings seal one message with a receipt from given entropy and must agree byte for byte. Reproducing the sealed vectors stays not applicable.
+- `test-vectors/README.md` maps every case the armor, file, folder, QR and DNS specs say the vectors must cover to the vectors that cover it, and names the cases with no vector. The sources of spec/carriers/file.md, folder.md and qr.md were fetched again and recorded.
+
+### Sizes
+
+- Four budgets reset by the documented rule (the measured gzip size rounded up to the next 1,024 bytes, plus 2,048), on the owner's word of 13 December 2026: `@starside-io/nightside` 58,368 bytes gzip, `@starside-io/nightside/open` 25,600, `nightside-wasm/owner` 312,320 and `@starside-io/nightside-carrier-qr` 11,264 (size/README.md). The budgets of `@starside-io/nightside-mcp` and `@starside-io/nightside-carrier-dns/server` are unchanged: the owner declined raising them on 14 December 2026, and the two packages were simplified instead.
+
+### Release
+
+- npm publishes by trusted publishing (OIDC) only: no npm token is read. Both npm jobs stop unless the runner has npm 11.5.1 or later and Node 22.14.0 or later, and the libraries are packed by pnpm and published by npm, with provenance (RELEASING.md, step 7; packaging/README.md). crates.io is unchanged.
+
 ## 0.7.0
 
 The owner's operations as tools for an agent, on the owner's own machine: a new package, `@starside-io/nightside-mcp`, with a stdio MCP server of nine tools, processors the owner's own program passes in, and the same tools for a plugin-seed app (spec/plugins.md, P1 to P17, decisions 1 to 29). Everything runs after a message is opened, where the owner's key is. Wire version 1 is unchanged: no field is added, no endpoint, no error code, and no drop changes.
@@ -164,3 +215,62 @@ Everything built since 0.2.0. The 0.3 work (multi-part messages) and the 0.4 wor
 - The release checks every publishable crate's version against the tag, and the crates publish order against the dependency graph (`packaging/crates.sh`).
 - Removed the private, unused `carrier-relay` and `owner-web` package stubs. They were never published.
 - Toolchain unchanged: Rust 1.94.0.
+
+## 0.2.0
+
+The first release for senders whose browser runs no script, and for onion addresses. Wire version 1 is unchanged. No package embeds Tor.
+
+### Specification
+
+- The armor text block (spec/armor.md, A1 to A6), the no-script paths `POST {addr}/paste` and `POST {addr}/file`, the no-script page, a drop serving the form bundle itself, and the client rules for onion addresses (spec/carriers/onion.md), each normative and built in this release.
+
+### Rust
+
+- New crate `nightside-armor`, published for the first time: the armor text block with a strict standard base64 codec, and its test vectors.
+- `nightside-cli`: `seal --armor` writes the text block, and `open` and `inspect` read either form. `send` and `inbox` reach onion addresses through the SOCKS port of a Tor the user runs, with `--tor-proxy` and `--via`: SOCKS5 with remote name resolution, no DNS for onion names, fail closed without a proxy, a fresh circuit label per operation, never a clearnet fallback. No Tor library and no new third-party dependency.
+- `nightside-drop`: the no-script paste and file paths, the no-script page and the optional form bundle, off by default, from one multipart parser and one set of HTML pages shared with the JavaScript drop. It stops cleanly on SIGTERM and SIGINT.
+
+### JavaScript
+
+- `@starside-io/nightside`: the `/armor` entry point, and the onion address rule in the sender: an onion `to` posts only to the descriptor's onion address and is refused when none is listed.
+- `@starside-io/nightside-drop`: the same no-script paths, page and form bundle as the Rust drop.
+- `@starside-io/nightside-form`: sends to the onion address for an onion `to`, and links the no-script page as the fallback when scripts are off.
+
+### Tests
+
+- HTTP vectors for the no-script paths and a conformance check that both drops answer them byte for byte the same; a conformance check that the Rust and JavaScript armor agree.
+
+### Packaging
+
+- The drop's Docker image, holding the drop binary only, with Tor run as its own container, a compose example with Tor beside it, and its release job.
+- The drop WebAssembly size budget reset for the new code.
+
+## 0.1.0
+
+The first release, built on specification draft 2: the wire version 1 schema, sealing and the HTTP carrier, one compact envelope per message. Nothing has been audited.
+
+### Rust
+
+- `nightside-core`: deterministic CBOR and the wire objects, seal and open on libcrux and hpke-rs, signed descriptors and the owner fingerprint, and signed owner requests, with no I/O. Text parts must be valid UTF-8, and `archive` is refused on profiles other than `tip`.
+- `nightside-carriers`: the HTTP drop handler and client, with no I/O.
+- `nightside-drop`: the drop server, with a folder store.
+- `nightside-cli`: `init`, `descriptor`, `seal`, `open`, `send`, `inbox`, `inspect` and `fingerprint`, with `--from` for sender details; `--profile-archive` only on the `tip` profile.
+- `nightside-protocol`: the public crate.
+- `nightside-wasm`: the sender, owner and drop WebAssembly builds behind the npm packages.
+
+### JavaScript
+
+- `@starside-io/nightside`: `readDescriptor`, `seal` and `open` through WebAssembly, the HTTP carrier client, sender details, drop limits and `NightsideError` codes, and `setSenderWasm` to supply verified module bytes.
+- `@starside-io/nightside-carrier-http`, `@starside-io/nightside-drop` (a request handler and stores) and `@starside-io/nightside-form` (a web component and a one-file build, with a contact details field and an early size check).
+- `@starside-io/nightside-cli`: an npm launcher that runs the platform binary, with no install script.
+
+### Tests
+
+- Test vectors for encoding, sealing, signed descriptors and the HTTP carrier, and a cross-implementation conformance suite.
+- CI: feature set checks, a lockfile diff, the `forbid(unsafe_code)` check, `cargo deny`, and size budgets for the WebAssembly builds and the form.
+
+### Packaging
+
+- One release workflow started by the tag: the CLI archives built with dist, `SHA256SUMS` and GitHub build attestations, npm with provenance, crates.io, and a Homebrew formula. Signing with minisign was dropped before the release.
+- Rust 1.94.0, pinned.
+- A contact form demo in `examples/contact-form`.
