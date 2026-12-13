@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.7.0
+
+The owner's operations as tools for an agent, on the owner's own machine: a new package, `@starside-io/nightside-mcp`, with a stdio MCP server of nine tools, processors the owner's own program passes in, and the same tools for a plugin-seed app (spec/plugins.md, P1 to P17, decisions 1 to 29). Everything runs after a message is opened, where the owner's key is. Wire version 1 is unchanged: no field is added, no endpoint, no error code, and no drop changes.
+
+### Specification
+
+- New spec/plugins.md. The six plugin points, and which of them exist as interfaces (P1). The processor, the one point 0.7 defines: a function the owner's own program passes in, given the checked facts and the sender data of a stored message, with a closed result of labels, a note and `keep` or `discard` advice; it runs after the message is stored and never causes it to be lost, deleted or acknowledged (P2 to P5).
+- The MCP server: MCP revision `2026-07-28` and the `initialize` handshake of `2025-11-25`, over stdio only (P6); settings given at start, never by a tool (P7); the key file read per call and wiped after (P8); nine tools (P9); a messages folder shared with `nightside inbox --out-dir` (P10); results and errors (P11, P12).
+- The same tools for a plugin-seed app (P13); message references, labels and events for other modules such as Fellowship and Reverie (P14); the security rules (P15); and what reading tips with a hosted model discloses (P16).
+
+### Rust
+
+- `nightside-core`: the key file codec (`key_file`, feature `open`) and the text form of the `reply-to` file (`reply_file`) move here from the CLI, with no I/O, so the owner WebAssembly build uses the same code.
+- `nightside-cli`: no change in behaviour or output; it reads and writes the key file and `reply-to` through `nightside-core`.
+- `nightside-drop`: no change.
+
+### JavaScript
+
+- New package, published for the first time: `@starside-io/nightside-mcp`, released at the same version as the other libraries, with `@starside-io/nightside` pinned to it exactly as its only runtime dependency. Node only, ESM only.
+  - The `nightside-mcp` binary: a stdio MCP server with no MCP SDK and no listening socket. Settings `--key`, `--at`, `--doh`, `--dir`, `--allow-profile`, `--enable` (and `NIGHTSIDE_KEY`, `NIGHTSIDE_AT`, `NIGHTSIDE_DOH`, `NIGHTSIDE_DIR`, `NIGHTSIDE_ALLOW_PROFILE`, `NIGHTSIDE_ENABLE`).
+  - Nine tools: `nightside_status`, `nightside_descriptor`, `nightside_inbox`, `nightside_collect`, `nightside_messages`, `nightside_read`, `nightside_label`, `nightside_ack` and `nightside_reply`. Collecting stores messages in the folder and acknowledges nothing. `nightside_ack` and `nightside_reply` are listed only with `--enable ack` or `--enable reply`, and change nothing without `confirmedByUser: true`. Sender data comes back only inside a member named `untrusted`. Tools show sender data for every profile but `tip`, unless the server is started with `--allow-profile tip`.
+  - The server reaches the `http` addresses of the descriptor only: onion addresses are skipped and reported. `nightside inbox --out-dir` with the same folder covers onion drops and folders.
+  - `serve(config)` starts the same server from the owner's own program, with processors (`processors`, `processorTimeout`, 30 seconds each by default).
+  - The `/tools` entry point: `nightsideTools`, `NightsideToolError`, `resolveRef` and `moduleFragment`, for a plugin-seed app, which loads none of the stdio server.
+- `@starside-io/nightside` (`/open`):
+  - New `readKeyFile(bytes)`: decodes the key file `nightside init` writes, with the CLI's own decoder, into the fingerprint, the owner seeds, the device keys and `wipe()`. It reads no file.
+  - New `readReplyTo(bytes)` and `replyToText(target)`: read and write the `reply-to` file byte for byte as the CLI does.
+  - New `describeDrop(drop)`: verifies a descriptor and returns every carrier, profile and recipient, the suites and the limits.
+  - `open`, `openHead` and `readMessage` also give `profile`, the header's profile by name.
+  - `collect` passes `store` the address the opened copy came from and the latest commit hour any address listed for it, and an entry of `errors` for a fetch, an open or a `store` names the envelope `id`. Existing callers keep working.
+- `@starside-io/nightside-carrier-http`, `-drop`, `-form`, `-carrier-file`, `-carrier-qr`, `-carrier-dns` and `-carrier-folder`: no change besides the version.
+
+### Tests
+
+- `packages/mcp` covers the build checks of P17 (1 to 12) against drops of both bindings, JavaScript and Rust, over loopback.
+
+### Packaging
+
+- The release publishes nine JavaScript libraries, `@starside-io/nightside-mcp` last, and checks each one's version against the tag.
+
+### Sizes
+
+- Three budgets were raised to exactly their measured size for the new owner calls: `@starside-io/nightside` (56,221 bytes gzip), `@starside-io/nightside/open` (23,502) and `nightside-wasm/owner` (309,556). The two entry points of `@starside-io/nightside-mcp` got budgets of 71,680 and 67,584 bytes gzip (size/README.md).
+
 ## 0.6.0
 
 Several drops, one inbox: one sealed message is held by several independent drops, so it survives the loss of all but one (spec/carriers/http.md, H36 to H43, decisions 79 to 93). Wire version 1 is unchanged: no field is added, no endpoint, no error code and no carrier kind. The drops do not change and do not talk to each other; the clients do the work. With one drop address, everything behaves as in 0.5.

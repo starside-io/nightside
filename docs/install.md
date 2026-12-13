@@ -61,6 +61,29 @@ Homebrew on a Mac or Linux machine.
 
 The static download from the onion mirror, checked against the release's `SHA256SUMS` and its GitHub build attestation (`gh attestation verify`), run from Tails or a USB stick. Package managers log installs and tie them to a machine. Not built yet: the onion mirror, so this download path does not exist yet.
 
+### The MCP server (from 0.7)
+
+For an owner who reads messages with an agent, on the owner's own machine. It ships on npm only, as `@starside-io/nightside-mcp`, and needs Node. It reads the key file `nightside init` writes, so install the CLI first.
+
+```
+npm install -g @starside-io/nightside-mcp
+```
+
+This installs the `nightside-mcp` command. The MCP client starts it as a child process over stdin and stdout; it has no listening socket. In the client's configuration:
+
+```json
+{
+  "mcpServers": {
+    "nightside": {
+      "command": "nightside-mcp",
+      "args": ["--at", "https://drop.example.com/v1"]
+    }
+  }
+}
+```
+
+`--at` is the owner's drop, as for `nightside inbox --at`. The key file defaults to the one `nightside init` writes (`--key`), and the messages folder to `$HOME/.local/state/nightside/messages` (`--dir`), which `nightside inbox --out-dir` can share. Acknowledging and replying stay off unless added with `--enable ack` or `--enable reply`, and tips are not shown to the agent unless added with `--allow-profile tip`: a tip read by a hosted model is disclosed to that model's provider. Every setting and tool: [packages/mcp/README.md](../packages/mcp/README.md).
+
 ### Later
 
 Not at launch. Each needs a repository to host, a format to maintain or its own signing, so they wait until people ask for them.

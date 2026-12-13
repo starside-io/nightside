@@ -24,6 +24,7 @@ Libraries on npm, version 0.6.0:
 - `@starside-io/nightside-carrier-qr`: a sealed message or a descriptor as numbered QR codes, with its own QR encoder (from 0.5).
 - `@starside-io/nightside-carrier-dns`: a small sealed message sent as DNS queries, and the name server for a drop at `/server` (from 0.5).
 - `@starside-io/nightside-carrier-folder`: a shared or synced folder as a drop, in Node (from 0.5).
+- `@starside-io/nightside-mcp`: the owner's operations as tools for an agent, a stdio MCP server on the owner's machine, and the same tools for a plugin-seed app at `/tools` (from 0.7).
 
 Rust crates on crates.io: `nightside-protocol` (the public crate), `nightside-core`, `nightside-armor`, `nightside-discovery`, `nightside-carriers`, `nightside-drop` and `nightside-cli`. The drop also ships as a Docker image, `ghcr.io/starside-io/nightside-drop` ([deploy/docker](deploy/docker/README.md)), holding the drop only, built with its DNS name server (off unless `--dns-listen` is given).
 
@@ -37,7 +38,20 @@ Rust crates on crates.io: `nightside-protocol` (the public crate), `nightside-co
 - [`@starside-io/nightside-form`](packages/form/): a web component that seals in the sender's browser and posts to a drop, onion addresses included.
 - A contact form demo: `node examples/contact-form/run.mjs` ([examples/contact-form](examples/contact-form/)).
 - Several drops, one inbox (from 0.6): the CLI and the libraries send one sealed message to every drop a descriptor lists and read it back from whichever drops answer ([spec/carriers/http.md, H36 to H43](spec/carriers/http.md#several-drops-h36)). A local example with three drops: `node examples/several-drops/run.mjs` ([examples/several-drops](examples/several-drops/)).
+- Tools for an agent (from 0.7): [`@starside-io/nightside-mcp`](packages/mcp/), a stdio MCP server that lists, collects, reads and labels messages on the owner's machine, and acknowledges and answers them only when the owner turns that on ([spec/plugins.md](spec/plugins.md)).
 - Test vectors ([test-vectors/](test-vectors/)) and a cross-implementation conformance suite: `node conformance/run.mjs` ([conformance/](conformance/)).
+
+## New in 0.7.0
+
+The owner's operations as tools for an agent, all on the owner's own machine, after a message is opened, with no change to wire version 1 or to any drop ([spec/plugins.md](spec/plugins.md)):
+
+- `@starside-io/nightside-mcp`, a new package: the `nightside-mcp` binary, a stdio MCP server (revision `2026-07-28`, and the `initialize` handshake of `2025-11-25`) with nine tools: `nightside_status`, `nightside_descriptor`, `nightside_inbox`, `nightside_collect`, `nightside_messages`, `nightside_read`, `nightside_label`, `nightside_ack` and `nightside_reply`. Where the key file, the drop and the messages folder are is set when it starts, never by a tool. See [its README](packages/mcp/README.md).
+- Collecting stores messages in a folder shared with `nightside inbox --out-dir` and acknowledges nothing. Acknowledging and replying are listed only when the owner starts the server with `--enable ack` or `--enable reply`, and each call needs `confirmedByUser: true`.
+- Sender data comes back only inside a member named `untrusted`. Tips are not shown to tools unless the owner starts the server with `--allow-profile tip`: a tip read by a hosted model is disclosed to that model's provider.
+- The server reaches `http` drop addresses only; for onion drops and folders, `nightside inbox` fills the same folder.
+- Processors: functions the owner's own program passes to `serve`, run after a message is stored, which label it, note it and advise keeping or discarding it, and never delete or acknowledge it.
+- `@starside-io/nightside-mcp/tools`: the same tools as plain data and handlers for a plugin-seed app such as Emissary, with message references, labels and events.
+- `@starside-io/nightside/open`: `readKeyFile`, `readReplyTo`, `replyToText` and `describeDrop`, the header's `profile` from `open`, `openHead` and `readMessage`, and `collect`'s `store` given the address and the hour.
 
 ## New in 0.5.0
 
@@ -89,6 +103,7 @@ Proofs live in their own repository, [starside-io/nightside-proofs](https://gith
 | [spec/carriers/dns.md](spec/carriers/dns.md) | The DNS carrier: a small sealed message sent as DNS queries to a drop's name server (from 0.5) |
 | [spec/carriers/folder.md](spec/carriers/folder.md) | The folder carrier: a drop that is a shared or synced directory (from 0.5) |
 | [spec/archive.md](spec/archive.md) | Archive on the `tip` profile, and several drops for one message (0.6, specified in spec/carriers/http.md) |
+| [spec/plugins.md](spec/plugins.md) | Plugin points, the processor, the MCP tools and the plugin-seed module, on the owner's machine (from 0.7) |
 | [THREAT_MODEL.md](THREAT_MODEL.md) | Privacy, sealing modes, threats |
 | [RELEASING.md](RELEASING.md) | Build targets, versions, release steps, signing |
 | [docs/install.md](docs/install.md) | CLI install channels at launch and later |
