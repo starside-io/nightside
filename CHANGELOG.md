@@ -2,7 +2,7 @@
 
 ## 0.8.0
 
-Hardening for 1.0: no new feature, close what is open (docs/design/hardening-0.8.md). Wire version 1 is unchanged: no field is added, no endpoint, no error code and no answer text. The only behaviour changes are the DNS drop's abuse limits (spec/carriers/dns.md, N12, decisions 17 to 22) and how two writers share one messages folder (spec/plugins.md, P10, decisions 30 to 32).
+Hardening for 1.0: no new feature, close what is open (docs/design/hardening-0.8.md). Wire version 1 is unchanged: no field is added, no endpoint, no error code and no answer text. The only behaviour changes are the DNS drop's abuse limits (spec/carriers/dns.md, N12, decisions 17 to 23) and how two writers share one messages folder (spec/plugins.md, P10, decisions 30 to 32).
 
 ### Fixes
 
@@ -19,6 +19,7 @@ Hardening for 1.0: no new feature, close what is open (docs/design/hardening-0.8
 - Over UDP no answer is more than 4 times its query; a longer one is sent as the question with TC set.
 - `nightside-drop`: `--dns-rate PER_SECOND`, `--dns-burst COUNT` and `--dns-open-per-source COUNT` (50, 200 and 8; `0` turns that limit off).
 - `@starside-io/nightside-carrier-dns/server`: `rate`, `burst` and `maxOpenPerSource` in `serveDns` and `NameServer` (the same defaults), the new `Limits` type, and `sourceKey`, which cuts an address to its key for a caller of `NameServer.answer`.
+- `@starside-io/nightside-carrier-dns/server` answers at most 64 UDP queries at once; a datagram beyond that is dropped unprocessed, with no answer, as one over the rate is (decision 23). A fixed bound, not a setting. `nightside-drop` answers UDP one datagram at a time and needs none.
 
 ### Changed
 

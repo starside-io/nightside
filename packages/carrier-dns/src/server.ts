@@ -633,6 +633,8 @@ export interface DnsServer {
 const MAX_CONNECTIONS = 16;
 /** The most queries one TCP connection carries. */
 const MAX_QUERIES = 64;
+/** The most UDP queries being answered at once (N12, decision 23). */
+const MAX_UDP_IN_FLIGHT = 64;
 /** The longest query read, bytes. */
 const QUERY_MAX = 4096;
 /** Idle timeout of a TCP connection, and its whole life, milliseconds. */
@@ -758,15 +760,26 @@ export async function serveDns(options: ServeDnsOptions): Promise<DnsServer> {
   }
   const port = udp.address().port;
   udp.on("error", () => {});
+  // A datagram beyond the answers in flight is dropped unprocessed, as one
+  // over the response rate is.
+  let inFlight = 0;
   udp.on("message", (msg, rinfo) => {
-    if (msg.length > QUERY_MAX) {
+    if (msg.length > QUERY_MAX || inFlight >= MAX_UDP_IN_FLIGHT) {
       return;
     }
-    void answer(msg, undefined, sourceKey(rinfo.address)).then((reply) => {
-      if (reply !== undefined) {
-        udp.send(reply, rinfo.port, rinfo.address);
+    inFlight += 1;
+    void (async () => {
+      try {
+        const reply = await answer(msg, undefined, sourceKey(rinfo.address));
+        if (reply !== undefined) {
+          udp.send(reply, rinfo.port, rinfo.address);
+        }
+      } catch {
+        // A clock that throws, or a send on a closed socket: no answer.
+      } finally {
+        inFlight -= 1;
       }
-    });
+    })();
   });
   tcp.on("error", () => {});
   // Source keys and assemblies go on time even when no query comes (N12 rule 1).

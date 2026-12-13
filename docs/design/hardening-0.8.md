@@ -33,7 +33,7 @@ What each item came to on the 0.8 branch (`phase-20-0.8`), checked against the c
 | 9. Several drops under Docker | Done | `7831b31`, `ea1db08`: `examples/several-drops/run.mjs --docker` and `.github/workflows/examples.yml`, which passed on the push of `ea1db08` to `phase-20-0.8`. It found the image's store directory fault, fixed in `f65ad08` (`deploy/docker/Dockerfile`) |
 | 10. Proofs against published packages | Left | Nothing in this repository. `starside-io/nightside-proofs` records the 0.3 (`flaky`) and 0.4 (`reply`) proofs passing against published 0.4.0 on one Mac on 12 December 2026, now in the roadmap's proofs table; the 0.5, 0.6 and 0.7 proofs are not written |
 | 11. What 1.0 needs that 0.8 can prepare | Partly done | Spec status lines (WP8); the vector coverage table and the sources of file.md, folder.md and qr.md fetched again (`8b4ddbc`); `--adapter PATH` and the not-applicable count, with check 2's second part running (`bc39cde`); the threat model rows (WP8). Left: the sources of spec/carriers/dns.md other than those of N12 are not fetched again |
-| 12. Other things of the same kind | Partly done | The HTTP rate limiter: THREAT_MODEL.md now says no reference HTTP drop has one (not built, decision 11). The CLI's compact messages, skipped tests, conformance "not applicable", the QR budget, the e2e version, the SECURITY.md supported versions line and the 0.1.0 and 0.2.0 changelog sections: done, as above. Left: the bound of 64 answers in flight in the UDP handler of `/server` (`packages/carrier-dns/src/server.ts` starts an answer per datagram, bounded per source key by N12 but not in total) |
+| 12. Other things of the same kind | Done | The HTTP rate limiter: THREAT_MODEL.md now says no reference HTTP drop has one (not built, decision 11). The CLI's compact messages, skipped tests, conformance "not applicable", the QR budget, the e2e version, the SECURITY.md supported versions line and the 0.1.0 and 0.2.0 changelog sections: done, as above. The bound of 64 answers in flight in the UDP handler of `/server`: `00634d1` (`packages/carrier-dns/src/server.ts`, its test in `packages/carrier-dns/test/server.test.js`, spec/carriers/dns.md decision 23) |
 
 ## Items
 
@@ -348,7 +348,6 @@ Left from 0.8 (see [Status](#status)):
 - The owner's npm trusted publisher steps for the 16 packages, then disallowing tokens and deleting `NPM_TOKEN` (item 8).
 - The proofs of 0.5, 0.6 and 0.7, and every proof against a release after 0.4.0, in `starside-io/nightside-proofs` (item 10).
 - The sources of spec/carriers/dns.md other than those of N12, fetched again and their section numbers checked (item 11).
-- A bound of 64 answers in flight in the UDP handler of `@starside-io/nightside-carrier-dns/server` (item 12).
 
 ## Sources
 
