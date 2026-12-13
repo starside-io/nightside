@@ -355,28 +355,9 @@ export async function serveDns(options: ServeDnsOptions): Promise<DnsServer> {
     }
   };
 
-  const udp: UdpSocket = createSocket(isIPv6(host) ? "udp6" : "udp4");
-  await new Promise<void>((resolve, reject) => {
-    udp.once("error", reject);
-    udp.once("listening", resolve);
-    udp.bind(options.port ?? 53, host);
-  });
-  udp.on("error", () => {});
-  udp.on("message", (msg, rinfo) => {
-    if (msg.length > QUERY_MAX) {
-      return;
-    }
-    void answer(msg, undefined).then((reply) => {
-      if (reply !== undefined) {
-        udp.send(reply, rinfo.port, rinfo.address);
-      }
-    });
-  });
-  const port = udp.address().port;
-
   let connections = 0;
   const sockets = new Set<Socket>();
-  const tcp: Server = createServer((socket) => {
+  const onConnection = (socket: Socket) => {
     if (connections >= MAX_CONNECTIONS) {
       socket.destroy();
       return;
@@ -423,13 +404,47 @@ export async function serveDns(options: ServeDnsOptions): Promise<DnsServer> {
         });
       }
     });
-  });
-  await new Promise<void>((resolve, reject) => {
-    tcp.once("error", reject);
-    tcp.listen(port, host, resolve);
-  }).catch((e) => {
-    udp.close();
-    throw e;
+  };
+
+  // With port 0 the system picks a free UDP port, which TCP may hold
+  // already: then close and pick again, up to 16 times. A named port
+  // fails at once.
+  let udp: UdpSocket;
+  let tcp: Server;
+  for (let tries = 1; ; tries += 1) {
+    const u = createSocket(isIPv6(host) ? "udp6" : "udp4");
+    await new Promise<void>((resolve, reject) => {
+      u.once("error", reject);
+      u.once("listening", resolve);
+      u.bind(options.port ?? 53, host);
+    });
+    const t = createServer(onConnection);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        t.once("error", reject);
+        t.listen(u.address().port, host, resolve);
+      });
+      udp = u;
+      tcp = t;
+      break;
+    } catch (e) {
+      u.close();
+      if (options.port !== 0 || tries >= 16) {
+        throw e;
+      }
+    }
+  }
+  const port = udp.address().port;
+  udp.on("error", () => {});
+  udp.on("message", (msg, rinfo) => {
+    if (msg.length > QUERY_MAX) {
+      return;
+    }
+    void answer(msg, undefined).then((reply) => {
+      if (reply !== undefined) {
+        udp.send(reply, rinfo.port, rinfo.address);
+      }
+    });
   });
   tcp.on("error", () => {});
 

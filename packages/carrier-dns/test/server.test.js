@@ -6,8 +6,8 @@
 // random, truncated and mutated packets that never stop the server.
 
 import assert from "node:assert/strict";
-import { createSocket } from "node:dgram";
-import { connect } from "node:net";
+import { createSocket, Socket } from "node:dgram";
+import { connect, createServer } from "node:net";
 import { test } from "node:test";
 import { frameNames, send } from "@starside-io/nightside-carrier-dns";
 import { serveDns } from "@starside-io/nightside-carrier-dns/server";
@@ -156,5 +156,47 @@ test("zone records, other names and hostile packets", async () => {
     assert.deepEqual(header(reply), [0, 1, 0]);
   } finally {
     await server.close();
+  }
+});
+
+test("port 0 picks again when TCP holds the port UDP got", async () => {
+  const held = createServer();
+  await new Promise((resolve) => held.listen(0, "127.0.0.1", resolve));
+  const taken = held.address().port;
+  // The first port the system gives UDP is the one TCP holds.
+  const bind = Socket.prototype.bind;
+  let first = true;
+  Socket.prototype.bind = function (port, ...rest) {
+    if (first && port === 0) {
+      first = false;
+      return bind.call(this, taken, ...rest);
+    }
+    return bind.call(this, port, ...rest);
+  };
+  try {
+    let server;
+    try {
+      ({ server } = await start());
+    } finally {
+      Socket.prototype.bind = bind;
+    }
+    try {
+      assert.equal(first, false);
+      assert.notEqual(server.port, taken);
+      assert.equal(header(await udp(server.port, rawQuery(ZONE, "SOA", 1)))[0], 0);
+    } finally {
+      await server.close();
+    }
+    // A port the caller names fails at once.
+    await assert.rejects(
+      serveDns({
+        drop: { commit: async () => ({ status: 201 }) },
+        zones: [{ zone: ZONE }],
+        port: taken,
+      }),
+      (e) => e.code === "EADDRINUSE",
+    );
+  } finally {
+    await new Promise((resolve) => held.close(resolve));
   }
 });
