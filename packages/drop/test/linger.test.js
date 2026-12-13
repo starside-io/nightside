@@ -20,8 +20,12 @@ import { serveJs, vectors } from "./helpers.js";
 /** The lingering read's bounds in serve.ts. */
 const LINGER_MS = 2_000;
 const LINGER_MAX = 1_048_576;
-/** Slack on top of LINGER_MS for a loaded machine. */
-const SLACK_MS = 1_500;
+/**
+ * Slack on top of LINGER_MS for a loaded CI runner. Still far under what
+ * the slow client would take to send LINGER_MAX (about 50 s at 1,024 bytes
+ * every 50 ms), so a close inside it is the deadline's, not the byte cap's.
+ */
+const SLACK_MS = 5_000;
 /** drop.cbor's compact limit. */
 const CAP = 262_144;
 const POSTS = 40;
