@@ -5,7 +5,9 @@
 # examples/several-drops/compose.yaml, and runs the walkthrough of its
 # README.md with run.mjs --docker, which fails when a step does not do what
 # the README says. No registry login and no image push: the image stays on
-# the runner.
+# the runner. The path filters are the example, the image's files, and the
+# crates the drop and the CLI build from (cargo tree -p nightside-drop
+# --all-features and -p nightside-cli).
 
 name: examples
 
@@ -16,6 +18,14 @@ on:
       - 'deploy/docker/**'
       - 'crates/nightside-drop/**'
       - 'crates/nightside-cli/**'
+      - 'crates/nightside-carriers/**'
+      - 'crates/nightside-core/**'
+      - 'crates/nightside-armor/**'
+      - 'crates/nightside-discovery/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.dockerignore'
       - '.github/workflows/examples.yml'
   push:
     branches: [main, 'phase-*']
@@ -24,6 +34,14 @@ on:
       - 'deploy/docker/**'
       - 'crates/nightside-drop/**'
       - 'crates/nightside-cli/**'
+      - 'crates/nightside-carriers/**'
+      - 'crates/nightside-core/**'
+      - 'crates/nightside-armor/**'
+      - 'crates/nightside-discovery/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.dockerignore'
       - '.github/workflows/examples.yml'
   workflow_dispatch:
 
