@@ -429,8 +429,12 @@ fn hostile_packets_never_stop_the_server() {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
-    // A FORMERR for a cut question.
-    let reply = udp_raw(drop.dns, &base[..20]).unwrap();
+    // A FORMERR for a cut question. UDP may drop a datagram that arrives
+    // while the server's receive buffer still holds the flood, so the
+    // probe is sent again, at most 5 times (7.5 seconds in all).
+    let reply = (0..5)
+        .find_map(|_| udp_raw(drop.dns, &base[..20]))
+        .expect("no answer to a cut question after the flood");
     assert_eq!(header(&reply).0, RCODE_FORMERR);
     // A response sent to the server is not answered.
     let mut response = base.clone();
