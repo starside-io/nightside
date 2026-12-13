@@ -14,7 +14,7 @@ import { nightsideTools } from "../dist/tools.js";
 import {
   assertNoSecrets,
   Client,
-  freePort,
+  listenLoopback,
   runCli,
   skipWithoutBinaries,
   tempHome,
@@ -129,8 +129,7 @@ test("rule 10: the server runs at most one tool that reaches the network at once
       res.end();
     }, 150);
   });
-  const port = await freePort();
-  await new Promise((resolve) => slow.listen(port, "127.0.0.1", resolve));
+  const port = await listenLoopback(slow);
   try {
     await runCli(["init", "--dir", join(home.dir, "keys")], home.env);
     const client = new Client(
