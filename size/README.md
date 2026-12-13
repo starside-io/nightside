@@ -202,3 +202,15 @@ On 2026-12-12, for 0.6 (several drops, one inbox; then built, not released yet),
 | `nightside-wasm/form-discovery` | 28270 (60666) | 30720 | 2450 |
 
 The four carrier packages measure as on 2026-12-10, within their budgets.
+
+On 2026-12-13, for stage A of 0.7 (what `@starside-io/nightside-mcp` needs from the library, spec/plugins.md P2 and P8 to P10; built on the 0.7 branch, not released), with Rust 1.94: three budgets were raised to exactly the measured size, the least that passes, by an exception to the rule above (the 0.7 brief asks for the smallest raise). The additions: the header's `profile` on `open`, `openHead` and `readMessage`; `collect` passing the address and hour to `store` and naming the id in `errors`; and `readKeyFile`, `readReplyTo`, `replyToText` and `describeDrop`, which run the CLI's own key file and `reply-to` decoders (moved to `nightside_core::key_file` and `nightside_core::reply_file`) and a full descriptor reader in the owner build, behind one new binding, `owner_local`, so that the owner glue grows by 83 bytes gzip only. One binding instead of four keeps `@starside-io/nightside-form`, which carries the owner glue through `/carrier`, within its budget. The new JavaScript sits in `/open` and not in `/carrier`, for the same reason. Bytes, gzip:
+
+| id | before | after | budget before | budget after |
+|---|---:|---:|---:|---:|
+| `@starside-io/nightside` | 55214 | 56221 | 55296 | 56221 |
+| `@starside-io/nightside/open` | 22495 | 23502 | 22528 | 23502 |
+| `nightside-wasm/owner` | 301087 | 309556 | 304128 | 309556 |
+
+- `nightside-wasm/owner` grew by 8,469 bytes: the strict key file decoder (its CBOR map and array readers, about 5.1 KB of it, measured each binding alone), the `reply-to` reader and writer (about 2.5 KB and 0.6 KB), the full descriptor reader (about 1.1 KB) and the profile in the open layouts.
+- `/open` and the root entry grew by 1,007 bytes: 924 of JavaScript in `open.js` and `internal/open-stream.js`, and 83 of glue. It lives in `open.js` rather than in a module of its own: a separate file, gzipped on its own, cost about 600 bytes more.
+- Within their budgets, by the 83 bytes of glue: `/carrier` 29,673, `/armor` 15,728, `@starside-io/nightside-carrier-http` 29,987, `@starside-io/nightside-form` 74,672 (of 74,752), `@starside-io/nightside-carrier-file` 18,285, `@starside-io/nightside-carrier-folder` 21,225. `nightside-wasm/sender` 257,440 (+64), `nightside-wasm/discovery` 28,304 (+35) and `nightside-wasm/reply` 204,443 (-23) moved with code generation only: no code of theirs changed.
