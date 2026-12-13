@@ -14,7 +14,14 @@ import {
   type PartReader,
   replyToText,
 } from "@starside-io/nightside/open";
-import { addressErrors, callOptions, codeOf, needDrop, ownDrop } from "../drop.js";
+import {
+  type AddressError,
+  addressErrors,
+  callOptions,
+  codeOf,
+  needDrop,
+  withDrop,
+} from "../drop.js";
 import { MESSAGES, NightsideToolError } from "../errors.js";
 import {
   type Folder,
@@ -27,10 +34,10 @@ import {
   writeNew,
   writePieces,
 } from "../folder.js";
-import { needKey, withKey } from "../keyfile.js";
+import { needKey } from "../keyfile.js";
 import { runProcessors } from "../processors.js";
 import { SCHEMAS } from "../schema.js";
-import { BOUND, type Context, emit, needFolder, type ToolDef } from "./common.js";
+import { BOUND, type Context, emit, needFolder, present, type ToolDef } from "./common.js";
 
 /** A failure of this machine's folder, not of a copy. */
 class LocalError extends Error {}
@@ -93,31 +100,19 @@ async function store(
         name: p.name,
         media: p.media,
       }));
-  const meta: MessageFile = {
+  const meta = present({
     v: 1,
     id,
     profile: message.profile,
     hour,
     canReply: message.canReply,
     type: message.type,
-    parts: [],
-  };
-  if (message.from !== undefined) {
-    meta.from = message.from;
-  }
-  if (message.body !== undefined) {
-    meta.body = message.body;
-  }
-  meta.parts = parts.map((p, i) => {
-    const part: MessageFile["parts"][number] = { part: i + 1, kind: p.kind, size: p.size };
-    if (p.name !== undefined) {
-      part.name = p.name;
-    }
-    if (p.media !== undefined) {
-      part.media = p.media;
-    }
-    return part;
-  });
+    parts: parts.map((p, i) =>
+      present({ part: i + 1, kind: p.kind, size: p.size, name: p.name, media: p.media }),
+    ),
+    from: message.from,
+    body: message.body,
+  }) as MessageFile;
   try {
     const kept = await folder.store(id, async (dir) => {
       for (let n = 1; n <= parts.length; n++) {
@@ -200,56 +195,52 @@ export const collect: ToolDef = {
     const taken: Taken[] = [];
     let already = 0;
     let local = false;
-    const outcome = await ctx.network.run(() =>
-      withKey(ctx.s, async (key) => {
-        const drop = await ownDrop(ctx.s, key.fingerprint);
-        ctx.lastAddresses = drop.http.length;
-        try {
-          await folder.ensure();
-          await folder.sweep();
-        } catch {
-          throw new NightsideToolError("unavailable", MESSAGES.dirUnwritable);
-        }
-        const record = {
-          has: async (id: string) => {
-            const yes = await folder.isStored(id);
-            if (yes) {
-              already++;
+    const outcome = await withDrop(ctx, async (key, drop) => {
+      try {
+        await folder.ensure();
+        await folder.sweep();
+      } catch {
+        throw new NightsideToolError("unavailable", MESSAGES.dirUnwritable);
+      }
+      const record = {
+        has: async (id: string) => {
+          const yes = await folder.isStored(id);
+          if (yes) {
+            already++;
+          }
+          return yes;
+        },
+        add: () => undefined,
+      };
+      return collectAll(
+        drop.bytes,
+        key.owner,
+        key.keys,
+        async (message, id, address, hour) => {
+          if (taken.length >= BOUND) {
+            throw FULL;
+          }
+          let meta: MessageFile | undefined;
+          try {
+            meta = await store(folder, message, id, hour);
+          } catch (e) {
+            if (isLocal(e)) {
+              local = true;
+              throw new LocalError();
             }
-            return yes;
-          },
-          add: () => undefined,
-        };
-        return collectAll(
-          drop.bytes,
-          key.owner,
-          key.keys,
-          async (message, id, address, hour) => {
-            if (taken.length >= BOUND) {
-              throw FULL;
-            }
-            let meta: MessageFile | undefined;
-            try {
-              meta = await store(folder, message, id, hour);
-            } catch (e) {
-              if (isLocal(e)) {
-                local = true;
-                throw new LocalError();
-              }
-              throw e;
-            }
-            if (meta === undefined) {
-              already++;
-            } else {
-              taken.push({ id, address, hour, meta });
-            }
-          },
-          { ...callOptions(ctx.s), ack: false, taken: record },
-        );
-      }),
-    );
+            throw e;
+          }
+          if (meta === undefined) {
+            already++;
+          } else {
+            taken.push({ id, address, hour, meta });
+          }
+        },
+        { ...callOptions(ctx.s), ack: false, taken: record },
+      );
+    });
     const notForThisKey = new Set<string>();
-    const errors: { address: string; code: string }[] = [];
+    const errors: AddressError[] = [];
     for (const e of outcome.errors) {
       if (e.error === FULL || e.error instanceof LocalError) {
         continue;

@@ -9,7 +9,7 @@
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readdir, rename, rm, rmdir } from "node:fs/promises";
 import { join } from "node:path";
-import { Lock } from "./lock.js";
+import { ID_PATTERN, isObject, LABEL } from "./schema.js";
 
 declare module "node:fs/promises" {
   interface Stats {
@@ -54,7 +54,7 @@ export interface Stored {
   results: StoredResult[];
 }
 
-const ID = /^[a-z2-7]{52}$/;
+const ID = new RegExp(ID_PATTERN);
 const WORK = /^[a-z2-7]{52}\.collect-[\da-f]{16}$/;
 export const REPLY_FILE = "reply-to";
 const MESSAGE_FILE = "message.json";
@@ -72,8 +72,6 @@ export const isId = (id: unknown): id is string => typeof id === "string" && ID.
 
 const notFound = (e: unknown) => (e as { code?: unknown } | null)?.code === "ENOENT";
 
-const isObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
 const isCount = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 const optString = (v: unknown) => v === undefined || typeof v === "string";
@@ -106,8 +104,6 @@ function readMessageFile(id: string, v: unknown): MessageFile | undefined {
   return ok ? (v as unknown as MessageFile) : undefined;
 }
 
-const LABEL = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-
 function readResults(v: unknown): StoredResult[] {
   if (!isObject(v) || v.v !== 1 || !Array.isArray(v.results)) {
     return [];
@@ -135,6 +131,21 @@ function readResults(v: unknown): StoredResult[] {
     out.push(entry);
   }
   return out;
+}
+
+/** One holder at a time, in the order asked (P15, rule 10). */
+export class Lock {
+  #tail: Promise<void> = Promise.resolve();
+
+  /** Runs `work` once every earlier holder is done. */
+  run<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.#tail.then(work);
+    this.#tail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
 }
 
 /** The messages folder at `root`. */

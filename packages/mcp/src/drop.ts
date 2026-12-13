@@ -9,10 +9,15 @@ import {
   CarrierError,
   type DropDetails,
   describeDrop,
+  type InboxEntry,
+  inbox,
+  type KeyFile,
   NightsideError,
 } from "@starside-io/nightside/open";
 import { MESSAGES, NightsideToolError } from "./errors.js";
+import { withKey } from "./keyfile.js";
 import type { Settings } from "./settings.js";
+import type { Context } from "./tools/common.js";
 
 /** Each request's own limit, in milliseconds. */
 export const REQUEST_TIMEOUT = 60_000;
@@ -126,6 +131,54 @@ export async function ownDrop(s: Settings, fingerprint: string): Promise<OwnDrop
   return drop;
 }
 
+/**
+ * Runs `work` with the key file and the verified drop of --at, one tool
+ * on the network at a time (P15, rule 10), and keeps the drop's count of
+ * `http` addresses for `would`.
+ */
+export function withDrop<T>(
+  ctx: Context,
+  work: (key: KeyFile, drop: OwnDrop) => Promise<T>,
+): Promise<T> {
+  return ctx.network.run(() =>
+    withKey(ctx.s, async (key) => {
+      const drop = await ownDrop(ctx.s, key.fingerprint);
+      ctx.lastAddresses = drop.http.length;
+      return work(key, drop);
+    }),
+  );
+}
+
+/** An address that failed, and its code (P9). */
+export interface AddressError {
+  address: string;
+  code: string;
+}
+
+/**
+ * The inbox of every `http` address of `drop`, listed at once with the
+ * owner keys (H8, H39): each address's entries, in address order, or
+ * undefined for an address that failed, whose code goes to `errors`.
+ */
+export function listEvery(
+  s: Settings,
+  key: KeyFile,
+  drop: OwnDrop,
+  errors: AddressError[],
+): Promise<(InboxEntry[] | undefined)[]> {
+  return Promise.all(
+    drop.http.map((address) =>
+      inbox(drop.bytes, key.owner, { ...callOptions(s), address, all: true }).then(
+        (page) => page.entries,
+        (e: unknown) => {
+          errors.push({ address, code: codeOf(e) });
+          return undefined;
+        },
+      ),
+    ),
+  );
+}
+
 /** Whether `e`, or an error it was caused by, is a timeout. */
 function timedOut(e: unknown): boolean {
   for (let x = e, depth = 0; x instanceof Error && depth < 8; x = x.cause, depth++) {
@@ -145,11 +198,9 @@ export function codeOf(e: unknown): string {
 }
 
 /** `{address, code}` entries without repeats, at most 256. */
-export function addressErrors(
-  list: ReadonlyArray<{ address: string; code: string }>,
-): { address: string; code: string }[] {
+export function addressErrors(list: readonly AddressError[]): AddressError[] {
   const seen = new Set<string>();
-  const out: { address: string; code: string }[] = [];
+  const out: AddressError[] = [];
   for (const { address, code } of list) {
     const key = `${address}\n${code}`;
     if (!seen.has(key) && out.length < 256) {

@@ -5,7 +5,6 @@
 import { MESSAGES, NightsideToolError, toolError } from "./errors.js";
 import { valid } from "./schema.js";
 import { type Config, settings } from "./settings.js";
-import { ack } from "./tools/ack.js";
 import { collect } from "./tools/collect.js";
 import {
   type Annotations,
@@ -15,13 +14,8 @@ import {
   type ToolDef,
   type ToolKind,
 } from "./tools/common.js";
-import { descriptor } from "./tools/descriptor.js";
-import { inbox } from "./tools/inbox.js";
-import { label } from "./tools/label.js";
-import { messages } from "./tools/messages.js";
-import { read } from "./tools/read.js";
-import { reply } from "./tools/reply.js";
-import { status } from "./tools/status.js";
+import { label, messages, read, status } from "./tools/local.js";
+import { ack, descriptor, inbox, reply } from "./tools/network.js";
 
 /** One tool, as a plugin-seed app mounts it (P13). */
 export interface NightsideTool {

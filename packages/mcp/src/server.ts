@@ -7,6 +7,7 @@
 import process from "node:process";
 import { MESSAGES, toolError } from "./errors.js";
 import { CODES, fail, type Id, isId, Lines, line, ok, type Response } from "./jsonrpc.js";
+import { isObject } from "./schema.js";
 import { type Config, keyConfigured, type Settings, settings } from "./settings.js";
 import { context } from "./tools/common.js";
 import { type NightsideTool, toolsFor } from "./toolset.js";
@@ -32,9 +33,6 @@ const METHODS = new Set([
   "tools/list",
   "tools/call",
 ]);
-
-const isObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** The time to the second, in UTC. */
 const now = () => `${new Date().toISOString().slice(0, 19)}Z`;
