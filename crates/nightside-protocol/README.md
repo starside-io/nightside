@@ -1,6 +1,6 @@
 # nightside-protocol
 
-The released packages are 0.5.0. The 0.3 work and the 0.4 work were released together in 0.4.0 (there was no 0.3.0 release). The `receipt` feature (0.4) ships from 0.4.0 on, and so does anything in sections marked "from 0.3" or "from 0.4".
+The released packages are 0.6.0. The 0.3 work and the 0.4 work were released together in 0.4.0 (there was no 0.3.0 release). The `receipt` feature (0.4) ships from 0.4.0 on, and so does anything in sections marked "from 0.3" or "from 0.4".
 
 The public Rust crate of the Nightside sealed drop protocol, for Rust and Tauri apps. Its library name is `nightside`, so code imports it under the short name:
 

@@ -2,8 +2,6 @@
 
 ## 0.6.0
 
-Not released yet. Built on the 0.6 branch; nothing below is published.
-
 Several drops, one inbox: one sealed message is held by several independent drops, so it survives the loss of all but one (spec/carriers/http.md, H36 to H43, decisions 79 to 93). Wire version 1 is unchanged: no field is added, no endpoint, no error code and no carrier kind. The drops do not change and do not talk to each other; the clients do the work. With one drop address, everything behaves as in 0.5.
 
 ### Specification

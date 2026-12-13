@@ -15,7 +15,7 @@ The HTTP API that the `http` carrier (carrier kind 1) and the `onion` carrier (k
 - Built in 0.3, released in 0.4.0: multi-part messages (H23), the upload API (`POST {addr}/uploads`, `PUT {addr}/uploads/{id}/{part}/{n}`, `POST {addr}/uploads/{id}/commit`, H24 to H27), reading a message by head and chunk (H28), storage for uploads (H29), streaming (H30), and the no-script paths and the browser form with uploads (H31).
 
 - Built in 0.4: receipts (`GET {addr}/receipts/{token}`, H32), replies (`POST {addr}/replies/{receipt-id}`, H33), their storage (H34) and their clients (H35). Key addresses and the DNS record that lead a client to a drop are in [spec/discovery.md](../discovery.md).
-- Specified for 0.6, not built yet: one message sent to several drops and collected from them (H36 to H43), with no new endpoint and no change on the drop.
+- Built in 0.6: one message sent to several drops and collected from them (H36 to H43), with no new endpoint and no change on the drop.
 
 Out of scope, and listed under [Deferred](#deferred): the service sealed form, the DNS carrier, and any proof of work algorithm.
 

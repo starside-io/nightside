@@ -1,6 +1,6 @@
 {
   "name": "@starside-io/nightside-carrier-folder",
-  "version": "0.5.0",
+  "version": "0.6.0-rc.1",
   "description": "Folder carrier for Nightside: write sealed messages into a shared folder and read them back, in Node.",
   "license": "Apache-2.0 OR MIT",
   "repository": {

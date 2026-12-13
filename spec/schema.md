@@ -462,7 +462,7 @@ Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE
 | A slow password hash for a shorter receipt phrase | A primitive outside the tree; an owner decision (spec/sealing.md, S17) |
 | Replies to a reply, and replies larger than the compact cap | After 0.4 |
 | I2P carrier kind. The file, QR and folder carriers need none (decision 42) | When I2P ships |
-| Sending one message to several drops, and merging them on the owner side | Specified for 0.6 with no change to this schema ([spec/carriers/http.md, H36 to H43](carriers/http.md#several-drops-h36)), built, not released yet. Erasure coding, witness logs and Nostr wrapping are not planned |
+| Sending one message to several drops, and merging them on the owner side | Specified for 0.6 with no change to this schema ([spec/carriers/http.md, H36 to H43](carriers/http.md#several-drops-h36)), built in 0.6. Erasure coding, witness logs and Nostr wrapping are not planned |
 | SLH-DSA, for a signature made rarely and kept for a long time | No version: nothing signs with it today, release signatures are Sigstore attestations, and witness logs are not planned |
 | Descriptor serial or expiry (decision 19) | Before 1.0 |
 | Test vectors | From code, in `test-vectors/` |

@@ -1,6 +1,6 @@
 # Security policy
 
-Nightside 0.5.0 is released, on specification draft 2. Nothing in this repository has been audited.
+Nightside 0.6.0 is released, on specification draft 2. Nothing in this repository has been audited.
 
 Do not rely on it to protect sources yet.
 

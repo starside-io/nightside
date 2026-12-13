@@ -254,4 +254,4 @@ One static binary that runs from a USB stick or Tails, works in memory, writes n
 
 - One Docker image or binary with the drop. Tor runs next to it, as its own process or container, and is never compiled into the drop ([spec/carriers/onion.md](carriers/onion.md)). The machine never needs a public IP.
 - Runs on a VPS, a home server, a Raspberry Pi or Tails with persistence.
-- Planned for 0.6, not specified yet: a descriptor that lists several onion drops lets each hold a copy, so a seized server loses no messages ([spec/archive.md](archive.md#several-drops-one-inbox-06)).
+- Built in 0.6: a descriptor that lists several onion drops lets each hold a copy, so a seized server loses no messages ([spec/archive.md](archive.md#several-drops-one-inbox-06)).

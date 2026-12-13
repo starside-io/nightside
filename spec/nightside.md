@@ -12,7 +12,7 @@ When two of these conflict, the higher one wins.
 2. **Every carrier is untrusted**: Hosts, drops, DNS servers and networks only ever touch sealed bytes. Losing or seizing one reveals nothing readable.
 3. **Works where people are**: Onion services, Tor Browser with JavaScript off, restricted networks, offline handoffs. The safest path must also be a working path.
 4. **Any medium that can hold bytes**: A function and a bucket, a folder, a browser, DNS records, a file, a QR code. The envelope is the protocol, not the server.
-5. **Nothing gets lost when it matters**: Built for 0.6, not released yet: a message held by several independent drops survives losing all but one ([spec/carriers/http.md, H36 to H43](carriers/http.md#several-drops-h36)).
+5. **Nothing gets lost when it matters**: Built in 0.6: a message held by several independent drops survives losing all but one ([spec/carriers/http.md, H36 to H43](carriers/http.md#several-drops-h36)).
 6. **No new cryptography**: Standard, audited building blocks only.
 
 ## The idea in one picture

@@ -175,7 +175,7 @@ On 2026-12-10, for the 0.5 carrier packages (then built on the 0.5 branch, not y
 | `@starside-io/nightside-carrier-dns/server` | 11725 (35062) | 14336 |
 | `@starside-io/nightside-carrier-folder` | 21137 (122653) | 23552 |
 
-On 2026-12-12, for 0.6 (several drops, one inbox; built, not released yet), with Rust 1.94 and no budget changed: every entry is within its budget. The libraries gained sending to every address with a report per address, `collect`, receipts asked and replies posted at every address, and the form's partial success; no Rust crate behind the WebAssembly builds changed for 0.6. Two entries are within 100 bytes of their budgets. Measured that day, bytes gzip (raw in parentheses), budget and what is left:
+On 2026-12-12, for 0.6 (several drops, one inbox; then built, not released yet), with Rust 1.94 and no budget changed: every entry is within its budget. The libraries gained sending to every address with a report per address, `collect`, receipts asked and replies posted at every address, and the form's partial success; no Rust crate behind the WebAssembly builds changed for 0.6. Two entries are within 100 bytes of their budgets. Measured that day, bytes gzip (raw in parentheses), budget and what is left:
 
 | id | gzip | budget | left |
 |---|---:|---:|---:|

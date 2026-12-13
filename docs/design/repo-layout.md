@@ -66,8 +66,8 @@ In 0.1 the form's `to` is a drop URL, and from 0.2 the no-script paste page is s
 | Item | Decision |
 |---|---|
 | Home | `github.com/starside-io/nightside`, Homebrew tap in `starside-io/homebrew-tap` (both free, checked 2 December 2026) |
-| Rust crates | `nightside-protocol` plus `nightside-core`, `-cli`, `-wasm` and the rest (free). Published at 0.5.0: `nightside-core`, `nightside-discovery`, `nightside-armor`, `nightside-protocol`, `nightside-carriers`, `nightside-drop` and `nightside-cli`. `nightside-discovery` is published for the first time at 0.4.0. Rust 1.94 or newer. The plain `nightside` name is held by an abandoned 2022 placeholder whose owner offers to hand it over; if it transfers, it becomes an alias. |
-| npm | `@starside-io` scope (the owner's existing scope), package names prefixed `nightside-` (`@starside-io/nightside`, `@starside-io/nightside-cli`, ...). Published at 0.5.0: the CLI and the eight libraries `@starside-io/nightside`, `-carrier-http`, `-drop`, `-form`, `-carrier-file`, `-carrier-qr`, `-carrier-dns` and `-carrier-folder` |
+| Rust crates | `nightside-protocol` plus `nightside-core`, `-cli`, `-wasm` and the rest (free). Published at 0.6.0: `nightside-core`, `nightside-discovery`, `nightside-armor`, `nightside-protocol`, `nightside-carriers`, `nightside-drop` and `nightside-cli`. `nightside-discovery` is published for the first time at 0.4.0. Rust 1.94 or newer. The plain `nightside` name is held by an abandoned 2022 placeholder whose owner offers to hand it over; if it transfers, it becomes an alias. |
+| npm | `@starside-io` scope (the owner's existing scope), package names prefixed `nightside-` (`@starside-io/nightside`, `@starside-io/nightside-cli`, ...). Published at 0.6.0: the CLI and the eight libraries `@starside-io/nightside`, `-carrier-http`, `-drop`, `-form`, `-carrier-file`, `-carrier-qr`, `-carrier-dns` and `-carrier-folder` |
 | PyPI | `nightside` (free) |
 | License | Code under Apache-2.0 OR MIT, the Rust convention, so GPLv2 projects can use it too. Spec under CC BY 4.0. |
 | Encoding | Deterministic CBOR on the wire, readable text through `nightside inspect` |
@@ -86,7 +86,7 @@ nightside/
 │   ├── armor.md               text block and .nightside file
 │   ├── discovery.md           key address, DNS, well-known
 │   ├── carriers/              http and onion; file, qr, dns, folder from 0.5; relay a reserved kind
-│   ├── archive.md             archive on tip, several drops for one message (0.6, built, not released)
+│   ├── archive.md             archive on tip, several drops for one message (from 0.6)
 │   └── LICENSE                spec: CC BY 4.0
 ├── test-vectors/              CBOR vectors every implementation must match byte for byte
 ├── crates/
