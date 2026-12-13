@@ -90,7 +90,7 @@ Sixteen packages, all under the `@starside-io` scope:
 
 pnpm packs each `workspace:*` dependency as an exact version pin, so the libraries that depend on `@starside-io/nightside` (`-carrier-http`, `-form`, `-carrier-file`, `-carrier-folder` and `-mcp`) require exactly the version published with them. The nine libraries are therefore always published together, at one version. Packages marked `"private": true` (the repository copy of `packages/cli`) are never published.
 
-The four carrier packages are new in 0.5.0, and `@starside-io/nightside-mcp` in 0.7.0. All sixteen were on npm by 0.7.0-rc.1, so each has the package settings page a trusted publisher is added on.
+The four carrier packages are new in 0.5.0, and `@starside-io/nightside-mcp` in 0.8.0, which carries the 0.7 work (there was no 0.7.0 release). All sixteen were on npm by 0.7.0-rc.1, so each has the package settings page a trusted publisher is added on.
 
 A brand new package name: npm's page on trusted publishing does not say whether the first publish of a package that does not exist yet works by trusted publishing. It describes the trusted publisher as set in the package's settings on npmjs.com, which a package has only once it exists. Since the workflow has no token path, a release that adds a package name stops at that package; how its first version gets published is the owner's call, before that release.
 

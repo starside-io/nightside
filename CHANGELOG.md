@@ -2,6 +2,8 @@
 
 ## 0.8.0
 
+This release ships the 0.7 work (the section below) and the 0.8 work together: there was no 0.7.0 release, only a release candidate, 0.7.0-rc.1.
+
 Hardening for 1.0: no new feature, close what is open (docs/design/hardening-0.8.md). Wire version 1 is unchanged: no field is added, no endpoint, no error code and no answer text. The only behaviour changes are the DNS drop's abuse limits (spec/carriers/dns.md, N12, decisions 17 to 23) and how two writers share one messages folder (spec/plugins.md, P10, decisions 30 to 32).
 
 ### Fixes
@@ -10,6 +12,7 @@ Hardening for 1.0: no new feature, close what is open (docs/design/hardening-0.8
 - `nightside_collect` no longer removes the CLI's `<id>.partial`, the resume cache of a large message, and removes its own `<id>.collect-<r>` directories after 24 hours (P10, rule 4).
 - The drop's Docker image now has a store directory the drop accepts, owned by the drop's user with mode 0700. Before, the directory came out with mode 0755, so every published image failed to start on a new named volume. A volume first created from an image up to 0.7.0-rc.1 must be removed and created again (deploy/docker/README.md).
 - `serveDns` with port 0 picks again, up to 16 times, when TCP holds the port the system gave UDP, as the Rust drop does. A named port still fails at once.
+- `nightside-drop` stops on `SIGINT` even when it was started with `SIGINT` ignored, as a background job of a non-interactive shell is: it sets `SIGTERM` and `SIGINT` back to their default action before it blocks them, since an ignored signal is discarded and never reaches its waiting thread.
 
 ### DNS drop limits
 
@@ -19,7 +22,7 @@ Hardening for 1.0: no new feature, close what is open (docs/design/hardening-0.8
 - Over UDP no answer is more than 4 times its query; a longer one is sent as the question with TC set.
 - `nightside-drop`: `--dns-rate PER_SECOND`, `--dns-burst COUNT` and `--dns-open-per-source COUNT` (50, 200 and 8; `0` turns that limit off).
 - `@starside-io/nightside-carrier-dns/server`: `rate`, `burst` and `maxOpenPerSource` in `serveDns` and `NameServer` (the same defaults), the new `Limits` type, and `sourceKey`, which cuts an address to its key for a caller of `NameServer.answer`.
-- `@starside-io/nightside-carrier-dns/server` answers at most 64 UDP queries at once; a datagram beyond that is dropped unprocessed, with no answer, as one over the rate is (decision 23). A fixed bound, not a setting. `nightside-drop` answers UDP one datagram at a time and needs none.
+- `@starside-io/nightside-carrier-dns/server` answers at most 64 UDP queries at once; a datagram beyond that is dropped unprocessed, with no answer, as one over the rate is (decision 23). A fixed bound, not a setting. The slot is freed whatever the answer does, a clock that throws or a send on a closed socket included. `nightside-drop` answers UDP one datagram at a time and needs none.
 
 ### Changed
 
@@ -42,17 +45,25 @@ Hardening for 1.0: no new feature, close what is open (docs/design/hardening-0.8
 - `--adapter PATH`, repeatable, loads an adapter from a file outside the repository; an example adapter is in `conformance/examples/`.
 - Every case that does not apply carries a reason and who declared it, and the summary counts them per binding. A case with no declared reason, or one an adapter says it supports, fails; a binding that is not built fails every check.
 - Check 2 now runs its second part: both bindings seal one message with a receipt from given entropy and must agree byte for byte. Reproducing the sealed vectors stays not applicable.
+- New QR reader vectors: `xwing-one-recipient-f2667-interleaved`, `base32-remainder-0-interleaved`, `-2-`, `-4-`, `-5-` and `-7-interleaved`, and `max-payload-f2667-interleaved`, each writer vector interleaved with another set. The file and folder name lists gain `xwing-three-chunk-part`, whose envelope is `streamed:xwing-three-chunk-part`, built again by rule. Existing entries are unchanged.
+- spec/carriers/qr.md, "Test vectors", asks for repeats only for a writer vector of more than one frame (decision 9): a one-frame set completes on its first scan, so no vector can pin what a repeat does.
 - `test-vectors/README.md` maps every case the armor, file, folder, QR and DNS specs say the vectors must cover to the vectors that cover it, and names the cases with no vector. The sources of spec/carriers/file.md, folder.md and qr.md were fetched again and recorded.
 
 ### Sizes
 
 - Four budgets reset by the documented rule (the measured gzip size rounded up to the next 1,024 bytes, plus 2,048), on the owner's word of 13 December 2026: `@starside-io/nightside` 58,368 bytes gzip, `@starside-io/nightside/open` 25,600, `nightside-wasm/owner` 312,320 and `@starside-io/nightside-carrier-qr` 11,264 (size/README.md). The budgets of `@starside-io/nightside-mcp` and `@starside-io/nightside-carrier-dns/server` are unchanged: the owner declined raising them on 14 December 2026, and the two packages were simplified instead.
 
+### Specification
+
+- spec/carriers/file.md, Threat notes, "Platform metadata": FAT32 and exFAT hold neither the macOS extended attributes nor the Windows zone identifier stream; a copy from Windows loses the stream, a copy from a Mac keeps the attributes in `._` files. The note says how a sender on a Mac avoids them (`xattr`, `cp -X`, `ditto --norsrc`, `dot_clean -m`), that the provenance attribute is reported to be protected, and no longer says that an attachment drops the metadata.
+
 ### Release
 
 - npm publishes by trusted publishing (OIDC) only: no npm token is read. Both npm jobs stop unless the runner has npm 11.5.1 or later and Node 22.14.0 or later, and the libraries are packed by pnpm and published by npm, with provenance (RELEASING.md, step 7; packaging/README.md). crates.io is unchanged.
 
-## 0.7.0
+## 0.7.0 (not released on its own: shipped in 0.8.0)
+
+There was no 0.7.0 release, only a release candidate, 0.7.0-rc.1. The 0.7 work below ships in 0.8.0, together with the 0.8 work above.
 
 The owner's operations as tools for an agent, on the owner's own machine: a new package, `@starside-io/nightside-mcp`, with a stdio MCP server of nine tools, processors the owner's own program passes in, and the same tools for a plugin-seed app (spec/plugins.md, P1 to P17, decisions 1 to 29). Everything runs after a message is opened, where the owner's key is. Wire version 1 is unchanged: no field is added, no endpoint, no error code, and no drop changes.
 

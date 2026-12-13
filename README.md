@@ -2,7 +2,7 @@
 
 A protocol for sealed drops: a sender encrypts a message to an owner's keys before it leaves the device, any carrier moves the sealed bytes (HTTP drops, onion services, DNS, a file, a QR code), and only the owner opens it.
 
-Status: version 0.7.0, built on specification draft 2. It adds tools for an agent on the owner's machine (`@starside-io/nightside-mcp`) to 0.6.0, which added several drops for one inbox to 0.5.0, which added the file, QR, DNS and folder carriers to 0.4.0, which carried the 0.3 work (multi-part messages) and the 0.4 work (receipts, replies and discovery) together: there was no 0.3.0 release. Nothing has been audited: do not rely on it to protect sources yet ([SECURITY.md](SECURITY.md)).
+Status: version 0.8.0, built on specification draft 2. It carries the 0.7 work (tools for an agent on the owner's machine, `@starside-io/nightside-mcp`) and the 0.8 work (hardening for 1.0) together, on top of 0.6.0: there was no 0.7.0 release, only a release candidate. 0.6.0 added several drops for one inbox to 0.5.0, which added the file, QR, DNS and folder carriers to 0.4.0, which carried the 0.3 work (multi-part messages) and the 0.4 work (receipts, replies and discovery) together: there was no 0.3.0 release. Nothing has been audited: do not rely on it to protect sources yet ([SECURITY.md](SECURITY.md)).
 
 ## Install
 
@@ -14,7 +14,7 @@ cargo install nightside-cli        # needs Rust 1.94 or newer
 
 Every channel, what each one checks, and the GitHub release archives: [docs/install.md](docs/install.md).
 
-Libraries on npm, version 0.7.0:
+Libraries on npm, version 0.8.0:
 
 - `@starside-io/nightside`: seal, send, list, fetch, open and acknowledge from a browser or Node, through WebAssembly, and the armor text block (`@starside-io/nightside/armor`).
 - `@starside-io/nightside-carrier-http`: the HTTP carrier on its own (`getDescriptor`, `send`, `inbox`, `fetchMessage`, `ack`).
@@ -43,16 +43,23 @@ Rust crates on crates.io: `nightside-protocol` (the public crate), `nightside-co
 
 ## New in 0.8.0
 
+Version 0.8.0 ships the 0.8 work below and the 0.7 work of the next section together; there was no 0.7.0 release, only a release candidate (0.7.0-rc.1).
+
 Hardening for 1.0: no new feature, and no change to wire version 1 ([docs/design/hardening-0.8.md](docs/design/hardening-0.8.md)):
 
 - No more lost messages in a shared folder: `nightside inbox` (with `--at` and with `--folder`) and the MCP server's `nightside_collect` give every stored message its `{id}` by one rename of a whole directory, so a run killed between two part writes no longer leaves a half-written `{id}` that the next run acknowledges at every drop. `nightside_collect` writes into a directory of its own and no longer removes the CLI's `{id}.partial` resume cache ([spec/plugins.md, P10](spec/plugins.md#the-messages-folder-p10), "Two writers on one folder").
-- DNS drop limits in both DNS drops ([spec/carriers/dns.md, N12](spec/carriers/dns.md#abuse-limits-n12)): per source (an IPv4 /24 or IPv6 /56), at most 50 answers a second over UDP in bursts of 200, then TC and silence in turn; at most 8 unfinished messages per zone, `busy` beyond; UDP answers at most 4 times their query. `nightside-drop --dns-rate`, `--dns-burst` and `--dns-open-per-source`; `rate`, `burst` and `maxOpenPerSource` in `serveDns`. The HTTP drops still have no request rate limiter.
+- DNS drop limits in both DNS drops ([spec/carriers/dns.md, N12](spec/carriers/dns.md#abuse-limits-n12)): per source (an IPv4 /24 or IPv6 /56), at most 50 answers a second over UDP in bursts of 200, then TC and silence in turn; at most 8 unfinished messages per zone, `busy` beyond; UDP answers at most 4 times their query. `@starside-io/nightside-carrier-dns/server` also answers at most 64 UDP queries at once, and frees the slot whatever the answer does. `nightside-drop --dns-rate`, `--dns-burst` and `--dns-open-per-source`; `rate`, `burst` and `maxOpenPerSource` in `serveDns`. The HTTP drops still have no request rate limiter.
 - The drop's Docker image has a store directory the drop accepts (mode 0700): before, the image failed to start on a new named volume ([deploy/docker](deploy/docker/README.md)).
 - `serveDns` with port 0 picks again when TCP holds the port UDP got.
+- `nightside-drop` stops on `SIGINT` even when it was started with `SIGINT` ignored, as a background job of a non-interactive shell is.
 - `@starside-io/nightside-mcp` and `@starside-io/nightside-carrier-dns` are simplified and lighter, with no change to any tool, schema or answer. `@starside-io/nightside-carrier-dns/server` no longer exports its internal constants or the `openCount` and `doneCount` accessors ([CHANGELOG.md](CHANGELOG.md)).
 - Tests and CI: test harnesses without port, timing and pipe races; CI that fails on a skipped test (`NIGHTSIDE_REQUIRE_BINARIES`) and runs on `phase-*` branches; the several-drops example run under Docker Compose in CI; conformance with `--adapter PATH` and a reason on every case that does not apply; npm publishing by trusted publishing only.
+- Test vectors: seven QR reader vectors that interleave each remaining writer vector with another set; the streamed envelope `xwing-three-chunk-part` in the file and folder name lists ([test-vectors/README.md](test-vectors/README.md)).
+- The file carrier's threat note on platform metadata is corrected: a copy from a Mac to FAT or exFAT keeps the extended attributes in `._` files, and the note says how a sender avoids them ([spec/carriers/file.md, Threat notes](spec/carriers/file.md#threat-notes)).
 
-## New in 0.7.0
+## The 0.7 work, new in 0.8.0
+
+There was no 0.7.0 release: the 0.7 work below ships in 0.8.0, with the 0.8 work above.
 
 The owner's operations as tools for an agent, all on the owner's own machine, after a message is opened, with no change to wire version 1 or to any drop ([spec/plugins.md](spec/plugins.md)):
 

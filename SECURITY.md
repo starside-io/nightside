@@ -1,6 +1,6 @@
 # Security policy
 
-Nightside 0.7.0 is released, on specification draft 2. Nothing in this repository has been audited.
+Nightside 0.8.0 is released, on specification draft 2. It carries the 0.7 work and the 0.8 work together: there was no 0.7.0 release, only a release candidate. Nothing in this repository has been audited.
 
 Do not rely on it to protect sources yet.
 

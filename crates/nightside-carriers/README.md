@@ -2,7 +2,7 @@
 
 Carriers move sealed Nightside envelopes. The HTTP carrier (`spec/carriers/http.md` in the repository) is shared by the `http` and `onion` carrier kinds; the file, QR, DNS and folder carriers (`spec/carriers/file.md`, `qr.md`, `dns.md` and `folder.md`) are each behind a feature of their own. Like `nightside-core`, this crate does no I/O: no sockets, no files, no clock. Callers pass bytes, strings and the time, and move the bytes themselves. It is `no_std`.
 
-The released packages are 0.7.0. The 0.3 work and the 0.4 work were released together in 0.4.0 (there was no 0.3.0 release). Uploads and reading by pieces (0.3) and receipts and replies (0.4) ship from 0.4.0 on, and so does anything in sections marked "from 0.3" or "from 0.4". The `file`, `qr`, `dns` and `folder` features ship from 0.5.0 on.
+The released packages are 0.8.0, which carries the 0.7 work and the 0.8 work together (there was no 0.7.0 release). The 0.3 work and the 0.4 work were released together in 0.4.0 (there was no 0.3.0 release). Uploads and reading by pieces (0.3) and receipts and replies (0.4) ship from 0.4.0 on, and so does anything in sections marked "from 0.3" or "from 0.4". The `file`, `qr`, `dns` and `folder` features ship from 0.5.0 on.
 
 The self-hosted drop server [`nightside-drop`](https://crates.io/crates/nightside-drop) and the [`nightside-cli`](https://crates.io/crates/nightside-cli) client are built on it.
 
