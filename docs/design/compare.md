@@ -35,7 +35,7 @@ Based on each project's public documentation as of 2026. Details change; check b
 
 ## Gaps that become plugins
 
-The protocol stays small. Everything else plugs in at one of six points.
+The protocol stays small. Everything else plugs in at one of six points. Which of them exist as interfaces today, and the processor, which 0.7 defines, are in [spec/plugins.md, P1 to P5](../../spec/plugins.md#plugin-points-p1): specified for 0.7, not built yet.
 
 | Plugin point | Runs where | Fills the gap | Examples |
 |---|---|---|---|

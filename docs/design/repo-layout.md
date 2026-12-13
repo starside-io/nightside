@@ -87,6 +87,7 @@ nightside/
 │   ├── discovery.md           key address, DNS, well-known
 │   ├── carriers/              http and onion; file, qr, dns, folder from 0.5; relay a reserved kind
 │   ├── archive.md             archive on tip, several drops for one message (from 0.6)
+│   ├── plugins.md             plugin points, the MCP tools, the plugin-seed module (specified for 0.7, not built yet)
 │   └── LICENSE                spec: CC BY 4.0
 ├── test-vectors/              CBOR vectors every implementation must match byte for byte
 ├── crates/
@@ -109,7 +110,7 @@ nightside/
 │   ├── form/                  @starside-io/nightside-form: web components for sending and receipts (the paste page is on the drop)
 │   ├── drop/                  @starside-io/nightside-drop: web-standard handler, stores, no-script paths, uploads, receipts
 │   ├── cli/                   @starside-io/nightside-cli: npm wrapper for the native binary
-│   └── mcp/                   @starside-io/nightside-mcp: tools for Emissary and agents (planned: private stub)
+│   └── mcp/                   @starside-io/nightside-mcp: tools for Emissary and agents (specified for 0.7, not built yet: private stub)
 ├── bindings/                  planned, not in the repository yet
 │   └── python/                PyO3 wheel
 ├── packaging/                 build and release scripts, Homebrew formula template, npm platform packages
@@ -152,4 +153,4 @@ A new carrier, if one is ever added (IPFS, say), means a new carrier crate and p
 
 #### Emissary sits outside
 
-Emissary is a plugin-seed app that uses the Rust crate through Tauri and `@starside-io/nightside-mcp`. The protocol never depends on it, so anyone can build their own owner app.
+Emissary is a plugin-seed app that uses the Rust crate through Tauri and `@starside-io/nightside-mcp`. The protocol never depends on it, so anyone can build their own owner app. What `@starside-io/nightside-mcp` gives it, the MCP tools and the same tools for a plugin-seed app, is specified for 0.7 in [spec/plugins.md](../../spec/plugins.md), not built yet.
