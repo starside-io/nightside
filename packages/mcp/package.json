@@ -1,6 +1,6 @@
 {
   "name": "@starside-io/nightside-mcp",
-  "version": "0.7.0-rc.1",
+  "version": "0.8.0-rc.1",
   "description": "Nightside's owner operations as MCP tools: a stdio MCP server, and the same tools as plain data and functions for plugin-seed apps.",
   "license": "Apache-2.0 OR MIT",
   "repository": {
