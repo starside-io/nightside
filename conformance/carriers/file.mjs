@@ -40,11 +40,12 @@
 // Every vector gets one case per binding, checked against the index, and
 // one case comparing the bindings' results with each other.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { decode } from "../lib/cbor.mjs";
-import { hex, run as runProgram, sameBytes, toHex } from "../lib/util.mjs";
+import { loadMessage } from "../lib/uploads.mjs";
+import { hex, makeTemp, run as runProgram, sameBytes, toHex } from "../lib/util.mjs";
 
 export const check = { key: "file", title: "12 file carrier" };
 
@@ -58,7 +59,11 @@ export function loadVectors({ readJson, name }) {
       expectedPath: at(v.envelope ?? v.descriptor ?? v.file, "kinds"),
     })),
     expectedKind: index.expected_kind.map((v) => ({ ...v, path: at(v.file, "expected_kind") })),
-    names: index.names.map((v) => ({ ...v, path: at(v.envelope, "names") })),
+    // `streamed:NAME` is a vector sealed/index.json defines by rule: no
+    // file names it, and `run` builds it again.
+    names: index.names.map((v) =>
+      v.envelope.startsWith("streamed:") ? { ...v } : { ...v, path: at(v.envelope, "names") },
+    ),
     streaming: index.streaming.map((v) => ({
       ...v,
       path: at(v.file, "streaming"),
@@ -404,10 +409,16 @@ export async function run(ctx) {
     });
   }
 
-  // E2: the default name, computed from the envelope.
+  // E2: the default name, computed from the envelope. A vector defined by
+  // rule is built again (lib/uploads.mjs) and written to a temporary file.
   for (const v of vectors.names) {
+    let path = v.path;
+    if (path === undefined) {
+      path = join(makeTemp("file"), `${v.name}.cbor`);
+      writeFileSync(path, loadMessage(ctx.vectorsRoot, v.envelope).envelope);
+    }
     await each(`name of sealed/${v.name}`, async (g) => {
-      const got = await g.name(v.path);
+      const got = await g.name(path);
       if (got !== v.file_name) {
         throw new Error(`got ${got}, expected ${v.file_name}`);
       }

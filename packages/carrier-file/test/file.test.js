@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   ARMOR_MEDIA_TYPE,
   BINARY_MEDIA_TYPE,
@@ -17,10 +18,12 @@ import {
   readFile,
   toBlob,
 } from "@starside-io/nightside-carrier-file";
+import { loadMessage } from "../../../conformance/lib/uploads.mjs";
 
 const root = new URL("../../../test-vectors/v1/", import.meta.url);
 const read = (rel) => new Uint8Array(readFileSync(new URL(rel, root)));
 const index = JSON.parse(readFileSync(new URL("file/index.json", root), "utf8"));
+const sealedIndex = JSON.parse(readFileSync(new URL("sealed/index.json", root), "utf8"));
 const XWING = "sealed/xwing-one-recipient.cbor";
 
 test("the first byte decides the kind, for every byte", () => {
@@ -88,13 +91,19 @@ test("a binary file over the cap is too large", async () => {
 });
 
 test("names: {id}.nightside for every sealed vector", async () => {
-  assert.equal(index.names.length, 8);
+  // The 8 stored valid vectors and xwing-three-chunk-part, which
+  // sealed/index.json defines by rule (`streamed:` in place of a path).
+  assert.equal(index.names.length, 9);
   for (const v of index.names) {
-    const sidecar = JSON.parse(
-      readFileSync(new URL(v.envelope.replace(/\.cbor$/, ".json"), root), "utf8"),
-    );
+    const streamed = v.envelope.startsWith("streamed:");
+    const sidecar = streamed
+      ? sealedIndex.streamed.find((s) => `streamed:${s.name}` === v.envelope)
+      : JSON.parse(readFileSync(new URL(v.envelope.replace(/\.cbor$/, ".json"), root), "utf8"));
+    const envelope = streamed
+      ? loadMessage(fileURLToPath(root), v.envelope).envelope
+      : read(v.envelope);
     const id = new Uint8Array(Buffer.from(sidecar.envelope_id, "hex"));
-    assert.equal(await fileName(read(v.envelope)), v.file_name, v.name);
+    assert.equal(await fileName(envelope), v.file_name, v.name);
     assert.equal(await fileName(id), v.file_name, v.name);
     assert.equal(await fileName({ id }), v.file_name, v.name);
     assert.equal(await fileName(v.file_name.slice(0, 52)), v.file_name, v.name);

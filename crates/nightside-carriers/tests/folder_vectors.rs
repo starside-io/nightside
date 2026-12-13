@@ -73,6 +73,16 @@ fn names_of_every_sealed_vector() {
             "{name}"
         );
     }
+    // xwing-three-chunk-part, defined by rule in sealed/index.json.
+    let bytes = support::streamed_envelope();
+    let id = id_of(bytes);
+    let text = base32::encode(&id);
+    let index = String::from_utf8(read_v1("sealed/index.json")).unwrap();
+    let streamed = &index[index.find("\"streamed\"").unwrap()..index.find("\"valid\"").unwrap()];
+    let want: String = id.iter().map(|b| format!("{b:02x}")).collect();
+    assert!(streamed.contains(&format!("\"envelope_id\": \"{want}\"")));
+    assert_eq!(message_name(&id), format!("{text}.nightside"));
+    assert_eq!(read_decision(&text, bytes, false), Decision::Open);
     for (env, random, name) in support::temp_names() {
         let id = id_of(&read_v1(&sealed(env)));
         let bytes: [u8; 5] = (0..5)

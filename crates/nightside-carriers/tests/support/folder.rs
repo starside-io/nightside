@@ -16,6 +16,9 @@ use std::path::PathBuf;
 
 use nightside_core::{Descriptor, Envelope, EnvelopeId, base32};
 
+#[path = "streamed.rs"]
+pub mod streamed;
+
 /// test-vectors/v1/.
 pub fn v1_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/v1")
@@ -59,6 +62,13 @@ pub fn id_of(envelope: &[u8]) -> [u8; 32] {
 /// `{id}` of a sealed vector.
 pub fn sealed_id(name: &str) -> String {
     base32::encode(&id_of(&read_v1(&sealed(name))))
+}
+
+/// `xwing-three-chunk-part`, which sealed/index.json defines by rule,
+/// sealed again from its seed.
+pub fn streamed_envelope() -> &'static [u8] {
+    let index = String::from_utf8(read_v1("sealed/index.json")).unwrap();
+    streamed::envelope(&index)
 }
 
 /// A 52-character id of the base32 alphabet that no envelope here has:
@@ -436,7 +446,7 @@ pub fn index_json() -> String {
     out.push_str("  \"stale_after\": 86400,\n");
 
     out.push_str("  \"names\": [\n");
-    let items: Vec<String> = SEALED
+    let mut items: Vec<String> = SEALED
         .iter()
         .map(|name| {
             let id = sealed_id(name);
@@ -446,6 +456,16 @@ pub fn index_json() -> String {
             )
         })
         .collect();
+    // The vector defined by rule, in name order among the stored ones.
+    let id = base32::encode(&id_of(streamed_envelope()));
+    let at = SEALED.partition_point(|name| *name < streamed::NAME);
+    items.insert(
+        at,
+        format!(
+            "    {{\"envelope\": {}, \"id\": \"{id}\", \"name\": \"{id}.nightside\"}}",
+            json_str(streamed::REF)
+        ),
+    );
     out.push_str(&items.join(",\n"));
     out.push_str("\n  ],\n");
 

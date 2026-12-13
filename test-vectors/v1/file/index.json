@@ -23,6 +23,7 @@
     {"name": "mlkem1024-p384-zero-and-one-byte-parts", "envelope": "sealed/mlkem1024-p384-zero-and-one-byte-parts.cbor", "file_name": "hdgcisjj3bzlrela4bannh4ehaj7fmy3wfgx3v4vtc5yir6m77gq.nightside", "rule": "E2"},
     {"name": "xwing-large-part", "envelope": "sealed/xwing-large-part.cbor", "file_name": "7czhdjio22wfk544updgq6di246xezazoo56ufa62v372e2t5bla.nightside", "rule": "E2"},
     {"name": "xwing-one-recipient", "envelope": "sealed/xwing-one-recipient.cbor", "file_name": "frqlngvmqrkidulnlg7tvcvykyvbr6de2ginyhssmjzxj4doxosq.nightside", "rule": "E2"},
+    {"name": "xwing-three-chunk-part", "envelope": "streamed:xwing-three-chunk-part", "file_name": "wt5xnlranmu2zihd3lbzgr3fzjxo3h3p6kxahq3lr7gckg27ec2a.nightside", "rule": "E2"},
     {"name": "xwing-three-recipients", "envelope": "sealed/xwing-three-recipients.cbor", "file_name": "cev6ifxfbaqopajmcsaxkbmhbohkfydhsgxeb2duuelyebyuzkbq.nightside", "rule": "E2"},
     {"name": "xwing-zero-parts", "envelope": "sealed/xwing-zero-parts.cbor", "file_name": "cd2kpm6mkuob2yuzizvhspf7tnnkcfuy6d6w5uosrql4cmara7jq.nightside", "rule": "E2"}
   ],
