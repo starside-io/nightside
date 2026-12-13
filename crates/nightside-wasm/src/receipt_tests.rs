@@ -287,7 +287,24 @@ mod owner {
             target.text(suite).unwrap();
             target.bytes(&reply_key).unwrap();
             let target = target.finish();
-            assert!(opened.ends_with(&target), "{suite}: the reply target");
+            let mut facts = Writer::default();
+            facts.raw(&target);
+            facts.text("tip").unwrap();
+            assert!(
+                opened.ends_with(&facts.finish()),
+                "{suite}: the reply target, then the profile"
+            );
+
+            // The reply-to file of the target reads back to the same target.
+            // As `seal_reply` takes it: no leading u32 1, no id text.
+            let given = [&target[4..36], &target[88..]].concat();
+            let file = crate::owner_local::reply_to_text(&given).unwrap();
+            assert!(file.starts_with("nightside reply target 1\nreceipt "));
+            assert!(file.contains("\nprofile tip\n"));
+            assert_eq!(
+                crate::owner_local::read_reply_to(file.as_bytes()).unwrap(),
+                target
+            );
 
             let mut reply = Writer::default();
             reply.raw(&target[4..36]);

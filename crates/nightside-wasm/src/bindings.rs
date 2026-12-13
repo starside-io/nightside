@@ -679,6 +679,18 @@ pub fn read_reply_post(status: u16, body: &[u8]) -> Result<Box<[u8]>, JsValue> {
     boxed(crate::owner_reply::read_reply_post(status, body))
 }
 
+/// The key file, reply-to and descriptor calls (crate documentation).
+/// Wipes `input`.
+#[cfg(feature = "owner")]
+#[wasm_bindgen]
+pub fn owner_local(kind: u32, input: &mut [u8]) -> Result<Box<[u8]>, JsValue> {
+    // One export for the four calls keeps the glue small. The result of
+    // kind 0 holds secrets.
+    let result = crate::owner_local::owner_local(kind, input);
+    input.zeroize();
+    secret_box(result)
+}
+
 // The discovery build (spec/discovery.md).
 
 /// Classifies and parses an address (D1 to D4).

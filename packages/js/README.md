@@ -377,6 +377,26 @@ What counts as a failed copy, by error code:
 - `createUpload` uses the first address of `dropAddresses`, as before; use `createUploads` or `sendMessage` for every address.
 - `SendOptions.address`, `CheckReceiptOptions.address` and `UploadOptions.address` also take a list. `Upload.send()` resolves to `{ id, idText }` (the new type `EnvelopeId`).
 
+## Key file, reply-to file and descriptor (from 0.7)
+
+For an owner's own program on the owner's machine, such as the MCP server of `@starside-io/nightside-mcp` (spec/plugins.md, P8 to P10). None of them reads or writes a file: the caller does.
+
+```js
+import { collect, readKeyFile } from "@starside-io/nightside/open";
+
+const file = await readKeyFile(bytesOfKeyCbor); // checked for mode 0600 by the caller, as the CLI does
+try {
+  const result = await collect(drop, file.owner, file.keys, store, { ack: false });
+} finally {
+  file.wipe();
+}
+```
+
+- `readKeyFile(bytes)` decodes the key file `nightside init` writes (`key.cbor`, version 1) with the CLI's own decoder, in the owner build: `fingerprint` (public), `owner` (the two seeds, for the owner calls, `collect` and `sealReply`), `keys` (every device key, for `open`, `readMessage` and `collect`) and `wipe()`, which zeroes the seeds and keys. Anything else rejects with `key-invalid`. `bytes` is left as given; wipe it too.
+- `readReplyTo(bytes)` reads the `reply-to` file `nightside inbox` and `nightside open` write next to a message that can be answered, into the `ReplyTarget` `sealReply` takes (`request-invalid` for anything else). `replyToText(target)` writes that file's text, byte for byte as the CLI does, so `nightside reply --to-message` reads it.
+- `describeDrop(drop)` verifies a descriptor and returns all it says but its signatures and owner keys: every carrier (`kind`, `addresses`, `max`), every profile (`name`, `ttl`, `archive`), every recipient (`kid` in hex, `suites`), the suites and the limits.
+- `open`, `openHead` and `readMessage` also give `profile`, the header's profile by name.
+
 ## Armor
 
 ```js

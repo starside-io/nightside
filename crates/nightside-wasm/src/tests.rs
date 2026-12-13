@@ -509,6 +509,13 @@ mod owner {
             })
             .collect();
         assert_eq!(r.u32().unwrap(), 0, "no reply target without a receipt");
+        let profile = r.text().unwrap();
+        assert!(
+            nightside_core::ProfileId::ALL
+                .iter()
+                .any(|p| p.name() == profile),
+            "the header's profile: {profile}"
+        );
         r.finish().unwrap();
         (id, msg_type, from, body, parts)
     }
@@ -652,6 +659,121 @@ mod owner {
         let wrong = keys_layout(&[(b"zz", "xwing", &[9; 32])]);
         assert_eq!(code(open(&out[32..], &wrong)), "open-failed");
         assert_eq!(code(open(b"not an envelope", &wrong)), "open-failed");
+    }
+
+    /// The key file of a signed vector's owner: its sidecar's owner seeds
+    /// and every derived recipient key, one device per recipient.
+    fn key_file_of(name: &str) -> Vec<u8> {
+        use nightside_core::OwnerPrivateKey;
+        use nightside_core::key_file::{Device, KeyFile, SuiteKey};
+        let sidecar = String::from_utf8(read(&format!("signed/{name}.json"))).unwrap();
+        let owner = OwnerPrivateKey::from_bytes(
+            &unhex(&super::json_str(&sidecar, "owner_ed25519_seed")),
+            &unhex(&super::json_str(&sidecar, "owner_ml_dsa_87_seed")),
+        )
+        .unwrap();
+        let mut devices: Vec<Device> = Vec::new();
+        for (_, kid, suite, private_key) in signed_keys().into_iter().filter(|k| k.0 == name) {
+            let pair = generate_key_pair(suite, Entropy::new(private_key)).unwrap();
+            let key = SuiteKey {
+                suite,
+                private_key: nightside_core::PrivateKey::from_bytes(suite, &private_key).unwrap(),
+                public_key: pair.public_key,
+            };
+            match devices.iter_mut().find(|d| d.kid.as_bytes() == kid) {
+                Some(d) => d.keys.push(key),
+                None => devices.push(Device {
+                    kid: nightside_core::Kid::new(&kid).unwrap(),
+                    keys: alloc::vec![key],
+                }),
+            }
+        }
+        KeyFile::new(owner, devices)
+            .unwrap()
+            .encode()
+            .unwrap()
+            .to_vec()
+    }
+
+    #[test]
+    fn a_key_file_reads_to_the_owner_fingerprint_and_opens() {
+        use crate::owner_local::read_key_file;
+        let name = "several-recipients";
+        let out = read_key_file(&key_file_of(name)).unwrap();
+        let mut r = Reader::new(&out);
+        let fingerprint = r.raw(52).unwrap();
+        let d = decoded(name);
+        assert_eq!(fingerprint, d.fingerprint().unwrap().to_base32().as_bytes());
+        let sidecar = String::from_utf8(read(&format!("signed/{name}.json"))).unwrap();
+        assert_eq!(
+            hex(r.raw(32).unwrap()),
+            super::json_str(&sidecar, "owner_ed25519_seed")
+        );
+        assert_eq!(
+            hex(r.raw(32).unwrap()),
+            super::json_str(&sidecar, "owner_ml_dsa_87_seed")
+        );
+        // The rest is the keys layout `open` takes.
+        let keys = &out[52 + 64..];
+        let n = Reader::new(keys).u32().unwrap();
+        assert_eq!(
+            n as usize,
+            signed_keys().iter().filter(|k| k.0 == name).count()
+        );
+        let req = request(None, Some("tip/v1"), Some("tip"), None, Some(b"hi"), &[]);
+        let sealed = seal(&signed(name), &req, Entropy::new([5; 32])).unwrap();
+        open(&sealed[32..], keys).unwrap();
+
+        assert_eq!(code(read_key_file(b"not a key file")), "key-invalid");
+        let mut longer = key_file_of(name);
+        longer.push(0);
+        assert_eq!(code(read_key_file(&longer)), "key-invalid");
+    }
+
+    #[test]
+    fn describe_drop_gives_the_descriptor_in_full() {
+        use crate::owner_local::describe_drop;
+        for name in SIGNED {
+            let d = decoded(name);
+            let out = describe_drop(&signed(name)).unwrap();
+            let mut r = Reader::new(&out);
+            assert_eq!(
+                r.raw(52).unwrap(),
+                d.fingerprint().unwrap().to_base32().as_bytes()
+            );
+            let suites: Vec<&str> = d.suites.iter().map(|s| s.name()).collect();
+            assert_eq!(r.text_list().unwrap(), suites);
+            assert_eq!(r.u32().unwrap() as usize, d.carriers.len());
+            for c in &d.carriers {
+                assert_eq!(r.text().unwrap(), c.kind.name());
+                assert_eq!(r.text_list().unwrap(), c.addrs);
+                let max = r
+                    .opt()
+                    .unwrap()
+                    .map(|b| u64::from_le_bytes(b.try_into().unwrap()));
+                assert_eq!(max, c.max);
+            }
+            assert_eq!(r.u32().unwrap() as usize, d.profiles.len());
+            for (profile, rules) in d.profiles.iter() {
+                assert_eq!(r.text().unwrap(), profile.name());
+                let ttl = r
+                    .opt()
+                    .unwrap()
+                    .map(|b| u64::from_le_bytes(b.try_into().unwrap()));
+                assert_eq!(ttl, nightside_carriers::http::ttl(&d.profiles, profile));
+                assert_eq!(r.u32().unwrap() == 1, rules.archive);
+            }
+            assert_eq!(r.u32().unwrap() as usize, d.recipients.len());
+            for recipient in &d.recipients {
+                assert_eq!(r.text().unwrap(), hex(recipient.kid.as_bytes()));
+                let suites: Vec<&str> = recipient.keys.keys().map(|s| s.name()).collect();
+                assert_eq!(r.text_list().unwrap(), suites);
+            }
+            assert_eq!(r.u64().unwrap(), d.limits.compact);
+            assert_eq!(r.u64().unwrap(), d.limits.message);
+            r.finish().unwrap();
+        }
+        assert_eq!(code(describe_drop(b"nope")), "descriptor-invalid");
     }
 }
 

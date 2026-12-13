@@ -5,7 +5,9 @@
 // - CLI init and descriptor, JS seal, CLI open.
 // - CLI seal to test-vectors/v1/signed/several-recipients.cbor, JS open with
 //   that descriptor's recipient keys from test/fixtures/signed-recipients.json.
-//   The CLI's own key file is never read here.
+// - CLI init, JS readKeyFile on that key file (a test key, made in a
+//   temporary directory with HOME and XDG pointed there), JS describeDrop,
+//   and the reply-to file of CLI open read and written in JS.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -13,9 +15,16 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { open } from "@starside-io/nightside/open";
+import {
+  describeDrop,
+  open,
+  readKeyFile,
+  readReplyTo,
+  replyToText,
+  sealReply,
+} from "@starside-io/nightside/open";
 import { readDescriptor, seal } from "@starside-io/nightside/seal";
-import { cli, cliPresent, read, readJson, signedKeys, vectors } from "./helpers.js";
+import { cli, cliPresent, read, readJson, signedKeys, toHex, vectors } from "./helpers.js";
 
 const skip = cliPresent
   ? false
@@ -153,4 +162,87 @@ test("CLI seal, JS open", { skip }, async () => {
       assert.deepEqual(opened.parts[2].bytes, big);
     }
   }
+});
+
+test("CLI init, JS readKeyFile: the same fingerprint, keys that open, a reply-to file read and written alike", {
+  skip,
+}, async () => {
+  // Test keys only: HOME and the XDG directories point into the temporary directory.
+  const home = join(dir, "home");
+  const env = {
+    ...process.env,
+    HOME: home,
+    XDG_CONFIG_HOME: join(home, "config"),
+    XDG_STATE_HOME: join(home, "state"),
+  };
+  const run = (...args) =>
+    execFileSync(cli, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env });
+  const keyDir = join(dir, "keyfile");
+  const keyPath = join(keyDir, "key.cbor");
+  const fingerprint = run("init", "--dir", keyDir).match(/^fingerprint ([a-z2-7]{52})$/m)[1];
+  const descriptorPath = join(dir, "keyfile-descriptor.cbor");
+  run(
+    ...["descriptor", "--key", keyPath, "--out", descriptorPath],
+    ...["--carrier", "http=https://drop.example.test/v1", "--carrier-max", "5000000"],
+    ...["--limit-compact", "1000000", "--limit-message", "100000000"],
+    ...["--accept", "contact/v1", "--profile", "contact"],
+  );
+
+  const bytes = read(keyPath);
+  const before = bytes.slice();
+  const file = await readKeyFile(bytes);
+  assert.deepEqual(bytes, before, "the caller's bytes are left as they were");
+  assert.equal(file.fingerprint, fingerprint);
+  assert.equal(file.owner.ed25519Seed.length, 32);
+  assert.equal(file.owner.mlDsa87Seed.length, 32);
+  assert.deepEqual(
+    file.keys.map((k) => [k.kid.length, k.suite, k.privateKey.length]),
+    [
+      [8, "mlkem1024-p384", 32],
+      [8, "xwing", 32],
+    ],
+  );
+
+  const drop = await readDescriptor(read(descriptorPath));
+  assert.deepEqual(await describeDrop(drop), {
+    fingerprint,
+    suites: ["mlkem1024-p384", "xwing"],
+    carriers: [{ kind: "http", addresses: ["https://drop.example.test/v1"], max: 5000000 }],
+    profiles: [{ name: "contact", ttl: 2_592_000, archive: false }],
+    recipients: [{ kid: toHex(file.keys[0].kid), suites: ["mlkem1024-p384", "xwing"] }],
+    limits: { compact: 1000000, message: 100000000 },
+  });
+  await assert.rejects(describeDrop(new Uint8Array([1, 2, 3])), { code: "descriptor-invalid" });
+
+  // The key file's keys open what JS sealed; the CLI writes the reply-to
+  // file of the same message, which JS reads to the same target and writes
+  // byte for byte.
+  const sealed = await seal(drop, { message: text, type: "contact/v1", profile: "contact" });
+  const opened = await open(sealed.envelope, file.keys);
+  assert.equal(opened.profile, "contact");
+  assert.equal(opened.canReply, true);
+  const envelopePath = join(dir, "keyfile.nightside");
+  writeFileSync(envelopePath, sealed.envelope);
+  const outDir = join(dir, "keyfile-out");
+  run("open", envelopePath, "--out-dir", outDir, "--key", keyPath);
+  const replyTo = read(join(outDir, "reply-to"));
+  const target = await readReplyTo(replyTo);
+  assert.deepEqual({ ...target }, { ...opened.replyTarget });
+  assert.equal(await replyToText(opened.replyTarget), new TextDecoder().decode(replyTo));
+  await assert.rejects(readReplyTo(new TextEncoder().encode("nightside reply target 1\n")), {
+    code: "request-invalid",
+  });
+  // The owner seeds are the descriptor's: a reply signs.
+  const reply = await sealReply(drop, file.owner, target, { message: "Received." });
+  assert.equal(reply.receiptIdText, target.receiptIdText);
+
+  file.wipe();
+  for (const b of [
+    file.owner.ed25519Seed,
+    file.owner.mlDsa87Seed,
+    ...file.keys.map((k) => k.privateKey),
+  ]) {
+    assert.ok(b.every((x) => x === 0));
+  }
+  await assert.rejects(readKeyFile(new Uint8Array([0xa0])), { code: "key-invalid" });
 });

@@ -43,3 +43,4 @@ export function sign_reply(
   entropy: Uint8Array,
 ): Uint8Array;
 export function read_reply_post(status: number, body: Uint8Array): Uint8Array;
+export function owner_local(kind: number, input: Uint8Array): Uint8Array;

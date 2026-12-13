@@ -56,9 +56,17 @@ pub fn write_target(header: &Header, manifest: &Manifest, w: &mut Writer) -> Res
     Ok(())
 }
 
+/// Writes the reply target ([`write_target`]), then `text profile`, the
+/// header's profile by name: the facts `open` and `open_head` end with
+/// (spec/plugins.md, P2).
+pub fn write_facts(header: &Header, manifest: &Manifest, w: &mut Writer) -> Result<(), Error> {
+    write_target(header, manifest, w)?;
+    w.text(header.profile.name())
+}
+
 /// The `open` export: opens the manifest and every part, then returns them
-/// in the layout of the crate documentation, then the reply target
-/// ([`write_target`]).
+/// in the layout of the crate documentation, then the reply target and
+/// the profile ([`write_facts`]).
 pub fn open(envelope: &[u8], keys: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
     let keys = read_keys(keys)?;
     let recipient_keys: Vec<RecipientKey<'_>> = keys
@@ -70,6 +78,6 @@ pub fn open(envelope: &[u8], keys: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
         .collect();
     let opened = core_open(envelope, &recipient_keys).map_err(Error::core(Code::OpenFailed))?;
     let mut w = write_opened(&opened, 128)?;
-    write_target(opened.header(), opened.manifest(), &mut w)?;
+    write_facts(opened.header(), opened.manifest(), &mut w)?;
     Ok(Zeroizing::new(w.finish()))
 }

@@ -9,7 +9,7 @@ import {
   type OwnerSigningKey,
   type PostReplyOptions,
 } from "./carrier/owner.js";
-import { type Drop, dropAddresses, readDrop } from "./internal/drop.js";
+import { type Drop, type DropLimits, dropAddresses, readDrop } from "./internal/drop.js";
 import { NightsideError } from "./internal/errors.js";
 import { LayoutReader, LayoutWriter } from "./internal/layout.js";
 import { entropy } from "./internal/load.js";
@@ -63,6 +63,8 @@ export type { OpenedMessage, OpenedPart, ReplyTarget };
 export { NightsideError };
 
 export interface Opened extends OpenedMessage {
+  /** The header's profile, by name. */
+  profile: string;
   /**
    * Whether the sender asked for a reply: the message carries a receipt
    * and a reply key, on a profile that takes replies (S18). A 0.3 message
@@ -98,10 +100,11 @@ export async function open(envelope: Uint8Array, keys: ReadonlyArray<OwnerKey>):
     const message = readOpened(r);
     try {
       const replyTarget = readTarget(r);
+      const profile = r.text();
       r.finish();
       return replyTarget === undefined
-        ? { ...message, canReply: false }
-        : { ...message, canReply: true, replyTarget };
+        ? { ...message, profile, canReply: false }
+        : { ...message, profile, canReply: true, replyTarget };
     } catch (e) {
       wipeParts(message.parts);
       throw e;
@@ -109,6 +112,122 @@ export async function open(envelope: Uint8Array, keys: ReadonlyArray<OwnerKey>):
   } finally {
     out.fill(0);
   }
+}
+
+// The key file, reply-to and descriptor calls of the owner build, each on
+// a copy of `input` (Buffer#slice would share memory), which it wipes.
+const local = async (kind: number, input: Uint8Array) =>
+  (await wasm()).owner_local(kind, new Uint8Array(input));
+
+/** A reply target as `seal_reply` takes it. */
+function targetLayout(target: ReplyTarget): LayoutWriter {
+  const w = new LayoutWriter();
+  w.raw(target.receiptId);
+  w.text(target.profile);
+  w.text(target.suite);
+  w.bytes(target.replyKey);
+  return w;
+}
+
+/**
+ * A key file of `nightside init`, decoded. Holds the owner's secrets: call
+ * `wipe` as soon as the work that needed it ends.
+ */
+export interface KeyFile {
+  /** The owner fingerprint, 52 characters of lowercase base32. Public. */
+  readonly fingerprint: string;
+  /** The owner seeds, for the owner calls, `collect` and `sealReply`. */
+  readonly owner: OwnerSigningKey;
+  /** Every device key, in file order, for `open`, `readMessage` and `collect`. */
+  readonly keys: readonly OwnerKey[];
+  /** Zeroes every seed and private key above. */
+  wipe(): void;
+}
+
+/**
+ * Decodes the bytes of a key file of `nightside init` (`key.cbor`, version
+ * 1) with the CLI's own decoder. Reads no file (README). Rejects with
+ * `key-invalid` for anything else.
+ */
+export async function readKeyFile(bytes: Uint8Array): Promise<KeyFile> {
+  const out = await local(0, bytes);
+  const r = new LayoutReader(out);
+  const owner = { ed25519Seed: new Uint8Array(32), mlDsa87Seed: new Uint8Array(32) };
+  const keys: OwnerKey[] = [];
+  const wipe = () => {
+    for (const b of [owner.ed25519Seed, owner.mlDsa87Seed, ...keys.map((k) => k.privateKey)]) {
+      b.fill(0);
+    }
+  };
+  try {
+    const fingerprint = new TextDecoder().decode(r.raw(52));
+    owner.ed25519Seed.set(r.raw(32));
+    owner.mlDsa87Seed.set(r.raw(32));
+    for (let n = r.u32(); n > 0; n--) {
+      keys.push({ kid: r.bytes().slice(), suite: r.text(), privateKey: r.bytes().slice() });
+    }
+    r.finish();
+    return { fingerprint, owner, keys, wipe };
+  } catch (e) {
+    wipe();
+    throw e;
+  } finally {
+    out.fill(0);
+  }
+}
+
+/**
+ * Reads a `reply-to` file, as `nightside inbox` writes it next to a
+ * message that can be answered, into the target `sealReply` takes.
+ * Rejects with `request-invalid` for anything else.
+ */
+export async function readReplyTo(bytes: Uint8Array): Promise<ReplyTarget> {
+  return readTarget(new LayoutReader(await local(1, bytes))) as ReplyTarget;
+}
+
+/** The `reply-to` file of a reply target, exactly as `nightside inbox` writes it. */
+export async function replyToText(target: ReplyTarget): Promise<string> {
+  return new TextDecoder().decode(await local(2, targetLayout(target).finish()));
+}
+
+/** Everything a descriptor says but its signatures and owner keys. */
+export interface DropDetails {
+  /** The owner fingerprint, 52 characters of lowercase base32. */
+  fingerprint: string;
+  /** Suite names, in the owner's order of preference. */
+  suites: string[];
+  /** Every carrier, in descriptor order, its addresses as written; `max` absent when none. */
+  carriers: { kind: string; addresses: string[]; max?: number | undefined }[];
+  /**
+   * Every profile offered, in wire id order: `ttl` in seconds, the
+   * profile's own or the profile table's, absent for a profile a drop
+   * does not take (H11); `archive`, whether an ack leaves it in place.
+   */
+  profiles: { name: string; ttl?: number | undefined; archive: boolean }[];
+  /** Every recipient: its kid in lowercase hex, and the suites it has keys for. */
+  recipients: { kid: string; suites: string[] }[];
+  /** The descriptor's `limits`. */
+  limits: DropLimits;
+}
+
+/** Verifies a descriptor's owner signatures and returns all it says. */
+export async function describeDrop(drop: Drop | Uint8Array): Promise<DropDetails> {
+  const r = new LayoutReader(await local(3, drop instanceof Uint8Array ? drop : drop.bytes));
+  const u64 = () => {
+    const b = r.optBytes();
+    return b && new LayoutReader(b).u64();
+  };
+  const each = <T>(read: () => T) => Array.from({ length: r.u32() }, read);
+  const d: DropDetails = {
+    fingerprint: new TextDecoder().decode(r.raw(52)),
+    suites: r.list(),
+    carriers: each(() => ({ kind: r.text(), addresses: r.list(), max: u64() })),
+    profiles: each(() => ({ name: r.text(), ttl: u64(), archive: r.u32() === 1 })),
+    recipients: each(() => ({ kid: r.text(), suites: r.list() })),
+    limits: { compact: r.u64(), message: r.u64() },
+  };
+  r.finish();
+  return d;
 }
 
 /** What a reply holds (spec/sealing.md S18): text and files, as `seal` takes them. */
@@ -156,11 +275,7 @@ export async function sealReply(
   let request: Uint8Array | undefined;
   let random: Uint8Array | undefined;
   try {
-    const w = new LayoutWriter();
-    w.raw(target.receiptId);
-    w.text(target.profile);
-    w.text(target.suite);
-    w.bytes(target.replyKey);
+    const w = targetLayout(target);
     const { from, message } = options;
     w.optText(from === undefined || from.trim() === "" ? undefined : from);
     if (typeof message === "string") {

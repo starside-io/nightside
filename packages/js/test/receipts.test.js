@@ -280,11 +280,14 @@ test("the reply target shows in openHead, and a message without a receipt has no
   const plain = await open(without.envelope, keys);
   assert.equal(plain.canReply, false);
   assert.equal("replyTarget" in plain, false);
+  // The header's profile, with or without a receipt.
+  assert.equal(plain.profile, "tip");
   await send(several, withReceipt, { fetch });
   const { fetchHead } = await import("@starside-io/nightside/open");
   const head = await fetchHead(several, owner, withReceipt.id, { fetch });
   const m = await openHead(head, keys);
   assert.equal(m.canReply, true);
+  assert.equal(m.profile, "tip");
   assert.equal(m.replyTarget.suite, "xwing");
   assert.deepEqual(m.replyTarget, (await open(withReceipt.envelope, keys)).replyTarget);
 });

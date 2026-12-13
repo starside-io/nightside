@@ -395,6 +395,12 @@ mod owner {
         r.opt().unwrap();
         assert_eq!((r.u64().unwrap(), r.u64().unwrap()), (2_200_000, 3));
         assert_eq!(r.u32().unwrap(), 0, "no reply target without a receipt");
+        let profile = r.text().unwrap();
+        let d = Descriptor::decode(&minimal()).unwrap();
+        assert!(
+            d.profiles.keys().any(|p| p.name() == profile),
+            "the header's profile, one the descriptor offers: {profile}"
+        );
         r.finish().unwrap();
 
         // Part 2 opens to the file.

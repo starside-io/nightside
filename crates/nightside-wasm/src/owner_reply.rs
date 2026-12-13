@@ -20,7 +20,7 @@ use crate::sender::{parse_profile, parse_suite, verified};
 
 /// A reply target from its layout: `receipt id (32 bytes), text profile,
 /// text suite, bytes reply key`, as `open` writes it.
-fn read_target(r: &mut Reader<'_>) -> Result<ReplyTarget, Error> {
+pub(crate) fn read_target(r: &mut Reader<'_>) -> Result<ReplyTarget, Error> {
     let bad = |text: &str| Error::Rule(Code::RequestInvalid, text.into());
     let receipt_id = ReceiptId::from_bytes(r.raw(32)?).map_err(|_| Error::Layout)?;
     let profile: ProfileId =

@@ -159,6 +159,7 @@
 //!        target               u32 0, or u32 1, receipt id (32 bytes),
 //!                             receipt id text (52 bytes), text profile,
 //!                             text suite, bytes reply key (H35, "Owner")
+//!        text profile         the header's profile, by name
 //! ```
 //!
 //! ## HTTP carrier, client side
@@ -278,7 +279,28 @@
 //!     empty; frees the part handle, accepted or not
 //! ```
 //!
-//! `open_head`'s result ends with the reply target, as `open`'s.
+//! `open_head`'s result ends with the reply target and the profile, as
+//! `open`'s.
+//!
+//! ## Key file, reply-to file and descriptor
+//!
+//! Owner build: what an owner's program needs besides the drop calls
+//! ([`owner_local`]), no I/O, through one export, `owner_local(kind,
+//! input) -> out`, which wipes `input`:
+//!
+//! ```text
+//! kind 0  input = the bytes of a key file of nightside init
+//!         out   = fingerprint (52 ASCII bytes), Ed25519 seed (32),
+//!                 ML-DSA-87 seed (32), u32 n, n x (bytes kid, text suite
+//!                 name, bytes private key), every device key in file order
+//! kind 1  input = the bytes of a reply-to file
+//!         out   = u32 1, then the reply target as `open` writes it
+//! kind 2  input = a reply target as `seal_reply` takes it
+//!         out   = the reply-to file, UTF-8
+//! kind 3  input = a descriptor
+//!         out   = the verified descriptor in full
+//!                 ([`owner_local::describe_drop`])
+//! ```
 //!
 //! ## Receipts and replies
 //!
@@ -461,6 +483,8 @@ pub mod opened;
 pub mod owner;
 #[cfg(feature = "owner")]
 pub mod owner_carrier;
+#[cfg(feature = "owner")]
+pub mod owner_local;
 #[cfg(feature = "owner")]
 pub mod owner_reply;
 #[cfg(feature = "owner")]

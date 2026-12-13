@@ -263,6 +263,8 @@ export class OpenedHead {
   readonly body?: number;
   /** Parts 1 to N, in order. */
   readonly parts: readonly PartInfo[];
+  /** The header's profile, by name. */
+  readonly profile: string;
   /**
    * Whether the sender asked for a reply (a receipt and a reply key, on a
    * profile that takes replies, S18), as `open`'s `canReply`.
@@ -313,6 +315,7 @@ export class OpenedHead {
     if (target !== undefined) {
       this.replyTarget = target;
     }
+    this.profile = r.text();
     r.finish();
     this.parts = Object.freeze(parts);
     this.#source = source;
