@@ -10,7 +10,7 @@ One repository holds the spec, the reference implementation and every binding, s
 
 All the cryptography and the envelope format are written once, in Rust, and audited once. Every other language gets a thin wrapper around that same core, with no crypto of its own. Someone building a UI in JavaScript installs an npm package and never sees Rust.
 
-> Diagram: The Rust core is built three ways: to WebAssembly for browsers and serverless JavaScript, to a native module for Node, and linked directly into Rust apps such as the CLI, the drop server and Tauri apps. Swift, Kotlin and Python use generated bindings to the same core.
+> Diagram: The Rust core is built three ways: to WebAssembly for browsers and serverless JavaScript, to a native module for Node, and linked directly into Rust apps such as the CLI, the drop server and Tauri apps. Swift, Kotlin and Python use generated bindings to the same core. Built today: the WebAssembly builds and the Rust crates. Not built: the native Node module and the generated bindings (`nightside-ffi` is an empty stub, `bindings/` does not exist).
 
 ```
 // A UI in any framework. No Rust toolchain, no build config.
@@ -136,7 +136,7 @@ nightside/
 ├── rust-toolchain.toml        pinned toolchain, 1.94.0
 ├── dist-workspace.toml        dist (cargo-dist) config: the six CLI targets
 ├── pnpm-workspace.yaml
-└── .github/workflows/         ci, size, conformance, release, reproduce
+└── .github/workflows/         ci, size, conformance, examples, release, reproduce
 ```
 
 #### The core does no I/O
@@ -149,7 +149,7 @@ A new carrier, if one is ever added (IPFS, say), means a new carrier crate and p
 
 #### The paste page is static
 
-`deploy/static` is a single HTML file with a textarea and a file input, so anyone can host a no-script entry point on any static host, onion included. The drop behind it does the checking.
+Planned, not built: `deploy/static` would be a single HTML file with a textarea and a file input, so anyone could host a no-script entry point on any static host, onion included, with the drop behind it doing the checking. Today a drop serves its own no-script page (from 0.2, off by default).
 
 #### Emissary sits outside
 

@@ -30,6 +30,8 @@ Same envelope, different type, profile and carrier.
 
 > Diagram: You create an invite link with a one-time key. Your colleague pastes the secret, which is sealed in their browser. You collect it once and it is deleted.
 
+Not built: the `secret` profile needs an invite token a drop cannot check yet, so a drop refuses it ([spec/carriers/http.md, H11](../../spec/carriers/http.md#profiles-expiry-and-archive-h11)).
+
 ### Contact form for Emissary
 
 *contact/v1*
@@ -48,6 +50,8 @@ A company runs its legally required reporting channel on several independent dro
 
 GitHub or Stripe posts while your laptop sleeps. The drop seals each body; your app collects the backlog when it wakes.
 
+Not built: edge sealing; a drop refuses the `hook` profile ([spec/carriers/http.md, H11](../../spec/carriers/http.md#profiles-expiry-and-archive-h11)) and any message with the sealing marker ([H6](../../spec/carriers/http.md#sending-post-addrmessages-h6)).
+
 ### Large file transfer
 
 *file/v1 · resumable*
@@ -59,6 +63,8 @@ Footage or archives in chunks, resumable, readable by nobody in between. A priva
 *report/v1*
 
 Desktop apps send logs and screenshots as parts, signed with the app's key, with no analytics vendor in the loop.
+
+Not built: signed app keys and the `report` profile; a drop refuses that profile ([spec/carriers/http.md, H11](../../spec/carriers/http.md#profiles-expiry-and-archive-h11)).
 
 ### Client document collection
 

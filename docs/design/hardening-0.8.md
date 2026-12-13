@@ -1,11 +1,12 @@
 # 0.8: hardening for 1.0
 
-Planned, not built. The owner set the scope of 0.8 on 13 December 2026: "Hardening for 1.0": no new feature, close what is open. This document is the plan: what is open today, what 0.8 does about each item, how each is shown done, the order of work, and what stays for 1.0. Every finding below was checked in the repository at commit `00b758a` (the tip of `main` on 13 December 2026); file and line references are to that commit.
+Planned on 13 December 2026, then built on the 0.8 branch: what each item came to is under [Status](#status), and the plan below is kept as written, its findings as of commit `00b758a`. The owner set the scope of 0.8 on 13 December 2026: "Hardening for 1.0": no new feature, close what is open. This document is the plan: what is open today, what 0.8 does about each item, how each is shown done, the order of work, and what stays for 1.0. Every finding below was checked in the repository at commit `00b758a` (the tip of `main` on 13 December 2026); file and line references are to that commit.
 
-No wire change is planned, and none is needed: no new field in any object, no new endpoint, no new error code, no new answer text. The only behaviour changes are the DNS drop's abuse limits ([spec/carriers/dns.md, N12](../../spec/carriers/dns.md#abuse-limits-n12)) and the way two writers share one messages folder ([spec/plugins.md, P10](../../spec/plugins.md#the-messages-folder-p10), "Two writers on one folder"), both specified for 0.8 and not built yet.
+No wire change is planned, and none is needed: no new field in any object, no new endpoint, no new error code, no new answer text. The only behaviour changes are the DNS drop's abuse limits ([spec/carriers/dns.md, N12](../../spec/carriers/dns.md#abuse-limits-n12)) and the way two writers share one messages folder ([spec/plugins.md, P10](../../spec/plugins.md#the-messages-folder-p10), "Two writers on one folder"), both specified for 0.8 and built in it.
 
 ## Contents
 
+- [Status](#status): what each item came to, done, partly done or left
 - [Items](#items): the twelve items, each with what is true today, what 0.8 does, how it is shown done, and its size
 - [Decisions](#decisions): the plan's own decisions, numbered from 1
 - [Needs the owner's word](#needs-the-owners-word): every decision that is security or dependency policy
@@ -14,6 +15,25 @@ No wire change is planned, and none is needed: no new field in any object, no ne
 - [Sources](#sources)
 
 Sizes: small is a day or less of one agent's work, medium a few days, large a week or more or work in more than one language.
+
+## Status
+
+What each item came to on the 0.8 branch (`phase-20-0.8`), checked against the commits and files named. Done: what the item says 0.8 does is in the repository, with its proof. Partly done: some of it is. Left: none of it; what is left of each item is also under [Left for 1.0](#left-for-10).
+
+| Item | Status | Shown by |
+|---|---|---|
+| 1. DNS drop limits | Partly done | Built in both drops: `92c88cb` (Rust: `crates/nightside-carriers/src/dns/limit.rs`, `server.rs`, `crates/nightside-drop/src/dns.rs`), `4afac0c` and `5a32aba` (JavaScript: `packages/carrier-dns/src/limit.ts`, `server.ts`). Tests with a given clock and given addresses (`packages/carrier-dns/test/limit.test.js`, the unit tests of `nightside_carriers::dns`), and over loopback with a flood, a second source and a scan that finds no address in the drop's output (`crates/nightside-drop/tests/dns_server.rs`, `packages/carrier-dns/test/server.test.js`). N4 step 1 and N11 reworded (`97172fa`); the THREAT_MODEL.md DNS row. Left: conformance check 14 runs no N12 case (`conformance/carriers/dns.mjs`) |
+| 2. The messages folder | Done | `88a1908`, `21b28ba`, `7e5d2f2`: `crates/nightside-cli/src/cmd_inbox.rs` (`settle`), `crates/nightside-cli/src/carrier_folder/inbox.rs`, `packages/mcp/src/folder.ts`; the three P10 tests in `crates/nightside-cli/tests/folder_writers.rs` and `packages/mcp/test/folder.test.js`; the H39 pointer of spec/carriers/http.md |
+| 3. Size budgets | Done | `8845909`: `size/budgets.json`, `size/carriers/qr.json`, and the dated entry of 13 December 2026 in `size/README.md` |
+| 4. Flaky tests | Partly done | Rust harnesses `c4af90c`, `410c8a3`; JavaScript harnesses `3f8d8eb`, `7e5d2f2`, `da325da`, `58f78f3`, `66b2465` (with a hyphenated word case in `packages/form/test/leak.test.js`); conformance harness `bc39cde`; `NIGHTSIDE_REQUIRE_BINARIES=1` in `ci.yml` and `conformance.yml` (`1a855c0`). Left: the twenty runs in a row on CI are not recorded |
+| 5. Stale documentation | Partly done | The docs commits of WP8: `docs/design/`, `README.md`, `CHANGELOG.md`, `THREAT_MODEL.md`, `SECURITY.md`, the spec status lines, the Cargo.toml descriptions, the drop and Docker READMEs, and the pre-tag search in RELEASING.md. `conformance/README.md` corrected in `bc39cde`. Left, outside WP8's files: the napi-rs, UniFFI and PyO3 rows of RELEASING.md ("What gets built"), and the "not released" log entries of `size/README.md`. The "0.7.0 released" lines stay as written until 0.7.0 ships |
+| 6. CI on phase branches | Done | `1a855c0`: `ci.yml`, `conformance.yml` and `size.yml` run on `phase-*` and `workflow_dispatch`; they ran on the pushes to `phase-20-0.8` |
+| 7. Version in tests | Done | `83a922d` (`packages/mcp/test/protocol.test.js`), `24fa0cb` (`packages/cli/test/e2e.test.js`) |
+| 8. npm trusted publishing | Partly done | `b96fe70`: `.github/workflows/release.yml` (no `NPM_TOKEN`, the npm and Node version checks, libraries packed by pnpm and published by npm), RELEASING.md step 7, `packaging/README.md`. Left: the owner's steps on npmjs.com for the 16 packages, then disallowing tokens and deleting the `NPM_TOKEN` secret; shown done only by the first release published this way |
+| 9. Several drops under Docker | Done | `7831b31`, `ea1db08`: `examples/several-drops/run.mjs --docker` and `.github/workflows/examples.yml`, which passed on the push of `ea1db08` to `phase-20-0.8`. It found the image's store directory fault, fixed in `f65ad08` (`deploy/docker/Dockerfile`) |
+| 10. Proofs against published packages | Left | Nothing in this repository. `starside-io/nightside-proofs` records the 0.3 (`flaky`) and 0.4 (`reply`) proofs passing against published 0.4.0 on one Mac on 12 December 2026, now in the roadmap's proofs table; the 0.5, 0.6 and 0.7 proofs are not written |
+| 11. What 1.0 needs that 0.8 can prepare | Partly done | Spec status lines (WP8); the vector coverage table and the sources of file.md, folder.md and qr.md fetched again (`8b4ddbc`); `--adapter PATH` and the not-applicable count, with check 2's second part running (`bc39cde`); the threat model rows (WP8). Left: the sources of spec/carriers/dns.md other than those of N12 are not fetched again |
+| 12. Other things of the same kind | Partly done | The HTTP rate limiter: THREAT_MODEL.md now says no reference HTTP drop has one (not built, decision 11). The CLI's compact messages, skipped tests, conformance "not applicable", the QR budget, the e2e version, the SECURITY.md supported versions line and the 0.1.0 and 0.2.0 changelog sections: done, as above. Left: the bound of 64 answers in flight in the UDP handler of `/server` (`packages/carrier-dns/src/server.ts` starts an answer per datagram, bounded per source key by N12 but not in total) |
 
 ## Items
 
@@ -250,7 +270,9 @@ The plan's own decisions, numbered from 1. Decisions about protocol behaviour li
 
 ## Needs the owner's word
 
-None of these is a default. Each waits for the owner's answer by number. The recommended option is first; the cost of each other option follows it.
+None of these is a default. Each waited for the owner's answer by number. The recommended option is first; the cost of each other option follows it.
+
+**The owner's answers.** On 13 December 2026 the owner took all six as recommended: dns.md decisions 21 and 22, and plan decisions 6, 8, 10 and 11. On 14 December 2026 the owner declined raising the size budgets of `@starside-io/nightside-mcp` and `@starside-io/nightside-carrier-dns/server`, and asked for the two packages to be simplified instead (`bd785cc`, `67371d0`).
 
 **dns.md decision 21: the DNS limit numbers.** Recommended: 50 answers per second, bursts of 200, per source key over UDP; 8 open assemblies per source key per zone; source keys IPv4 /24 and IPv6 /56 (decision 20, a default, listed here because it decides who shares a limit).
 - No limits (today): the drop is a reflector with an unbounded rate, and one source can hold all 64 open assemblies for 600 seconds.
@@ -316,7 +338,17 @@ Build order:
 - Others building compatible carriers and clients (the 1.0 proof), with the `--adapter` path of 0.8.
 - What RELEASING.md lists as not built: fuzzing of every parser, the SBOM, pinned build containers, the onion mirror.
 - Tor Browser in the proofs, if 0.8 does not get to it.
-- Whatever the owner decides about HTTP rate limiting (decision 11) and sender gates (spec/carriers/http.md H12).
+- Whatever the owner decides about HTTP rate limiting (decision 11, not in 0.8 by the owner's word of 13 December 2026) and sender gates (spec/carriers/http.md H12).
+
+Left from 0.8 (see [Status](#status)):
+
+- Conformance check 14 running the N12 flood and opening limit against both drops and comparing their answers (item 1), as spec/carriers/dns.md, N12, "How it is shown" says.
+- Twenty runs in a row of the Rust and JavaScript suites on CI with no failure, recorded (item 4).
+- The napi-rs, UniFFI and PyO3 rows of RELEASING.md, "What gets built", which read as if built, and the "not released" log entries of `size/README.md` (item 5).
+- The owner's npm trusted publisher steps for the 16 packages, then disallowing tokens and deleting `NPM_TOKEN` (item 8).
+- The proofs of 0.5, 0.6 and 0.7, and every proof against a release after 0.4.0, in `starside-io/nightside-proofs` (item 10).
+- The sources of spec/carriers/dns.md other than those of N12, fetched again and their section numbers checked (item 11).
+- A bound of 64 answers in flight in the UDP handler of `@starside-io/nightside-carrier-dns/server` (item 12).
 
 ## Sources
 

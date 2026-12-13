@@ -189,7 +189,7 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
     <li><div><b>Every carrier is untrusted</b>Hosts, drops, DNS servers and networks only ever touch sealed bytes. Losing or seizing one reveals nothing readable.</div></li>
     <li><div><b>Works where people are</b>Onion services, Tor Browser with JavaScript off, restricted networks, offline handoffs. The safest path must also be a working path.</div></li>
     <li><div><b>Any medium that can hold bytes</b>A function and a bucket, a folder, a browser, DNS records, a file, a QR code. The envelope is the protocol, not the server.</div></li>
-    <li><div><b>Nothing gets lost when it matters</b>Planned for 0.6: a message held by several independent drops survives losing all but one.</div></li>
+    <li><div><b>Nothing gets lost when it matters</b>Built in 0.6: a message held by several independent drops survives losing all but one.</div></li>
     <li><div><b>No new cryptography</b>Standard, audited building blocks only.</div></li>
   </ol>
 
@@ -279,7 +279,7 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
         <tr><td>Spam and floods</td><td>Proof of work computed on the sender's device, Tor's own onion proof of work, invite tokens, quotas. All checked without reading content and without third parties.</td></tr>
         <tr><td>Replay of owner requests</td><td>Signatures cover method, path, body hash and a timestamp, with a nonce.</td></tr>
         <tr><td>A device key leaks</td><td>Revoke and rotate in the descriptor. Secret profiles use one-time keys, so a leak can't open older secrets.</td></tr>
-        <tr><td>Correlating copies across drops</td><td>Planned for 0.6, not built: the same envelope on several drops is the same bytes everywhere, so copies can be matched; sending through Tor hides the sender's address, not that the copies belong together.</td></tr>
+        <tr><td>Correlating copies across drops</td><td>Built in 0.6: the same envelope on several drops is the same bytes everywhere, so copies can be matched; sending through Tor hides the sender's address, not that the copies belong together.</td></tr>
       </tbody>
     </table>
   </div>
@@ -494,7 +494,7 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
         <tr><td><b>DNS queries and TXT</b></td><td class="num">up to ~2 KiB</td><td>An authoritative name server</td><td>Tiny secrets, signals, restricted networks where only DNS gets out</td></tr>
         <tr><td><b>QR codes</b></td><td class="num">~2 KiB per code</td><td>None</td><td>Handing a key or password across a table, offline</td></tr>
         <tr><td><b>HTTP compact</b></td><td class="num">256 KiB</td><td>Any function</td><td>Forms, reports, webhooks</td></tr>
-        <tr><td><b>Several drops (0.6, planned)</b></td><td class="num">As HTTP or onion</td><td>Several independent drops</td><td>A message that survives losing all but one drop</td></tr>
+        <tr><td><b>Several drops (from 0.6)</b></td><td class="num">As HTTP or onion</td><td>Several independent drops</td><td>A message that survives losing all but one drop</td></tr>
         <tr><td><b>HTTP or onion multi-part</b></td><td class="num">GiB</td><td>A function or server plus storage</td><td>Documents, footage, tips</td></tr>
         <tr><td><b>File envelope</b></td><td class="num">any</td><td>None</td><td>USB, email attachment, AirDrop, any chat app</td></tr>
       </tbody>
@@ -623,8 +623,11 @@ footer .wrap { padding-block: 0 40px; font-size: 13px; color: var(--muted); }
   </figure>
 
   <h3>What the sender does</h3>
-<pre><code><span class="c"># 1. Get the CLI from the onion mirror and check its signature (once)</span>
-nightside verify nightside-0.2.0-linux-x64
+<pre><code><span class="c"># 1. Get the CLI from the GitHub release and check it (once). No onion</span>
+<span class="c">#    mirror and no CLI signature yet: the check is SHA256SUMS and the</span>
+<span class="c">#    release's build attestation.</span>
+sha256sum --ignore-missing -c SHA256SUMS
+gh attestation verify ARCHIVE --repo starside-io/nightside
 
 <span class="c"># 2. Seal. The CLI fetches the descriptor through a Tor the user runs,</span>
 <span class="c">#    or reads a descriptor file saved from the page, and checks the owner key.</span>
@@ -653,7 +656,7 @@ receipt: anchor-velvet-orbit-mango-tidal-crane</code></pre>
       <tbody>
         <tr><td><b>Shared or third-party drop</b></td><td>Browser seals</td><td>CLI seals, paste or upload. No service-sealed form, ever.</td></tr>
         <tr><td><b>Newsroom drop on rented servers</b></td><td>Browser seals</td><td>CLI seals, paste or upload. Same rule: the server is not the owner's machine.</td></tr>
-        <tr><td><b>Owner's own machine as an onion service</b></td><td>Browser seals</td><td>Plain form, sealed by the owner's service on arrival, or CLI as above</td></tr>
+        <tr><td><b>Owner's own machine as an onion service</b></td><td>Browser seals</td><td>CLI as above. A plain form sealed by the owner's service on arrival is not built, and not scheduled</td></tr>
         <tr><td><b>No website at all</b></td><td>Not needed</td><td>CLI sends to the drop that the key address or DNS record leads to</td></tr>
       </tbody>
     </table>
@@ -663,7 +666,7 @@ receipt: anchor-velvet-orbit-mango-tidal-crane</code></pre>
   <ul class="plain">
     <li>One Docker image or binary with the drop only. Tor runs next to it, as its own container or the host's tor daemon, and its onion service forwards to the drop.</li>
     <li>Runs on a VPS, a home server, a Raspberry Pi or Tails with persistence. The machine never needs a public IP.</li>
-    <li>Planned for 0.6: a descriptor that lists several onion drops lets each hold a copy, so a seized server loses no messages.</li>
+    <li>Built in 0.6: a descriptor that lists several onion drops lets each hold a copy, so a seized server loses no messages.</li>
   </ul>
 </section>
 
@@ -716,7 +719,7 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
 <!-- ============ ARCHIVE ============ -->
 <section class="panel" id="archive" role="tabpanel" aria-labelledby="t-archive" hidden>
   <h2>Several drops, one inbox</h2>
-  <p>Planned for 0.6, not specified yet. A sealed message held by several independent drops survives losing all but one; a single drop stays the one to one case. The project does not deploy or operate a relay network, and does not bridge to one. Not planned, by the owner's decision of 10 December 2026: the Nostr bridge, erasure coding and witness logs of the original design sketch.</p>
+  <p>Built in 0.6 (spec/carriers/http.md, H36 to H43). A sealed message held by several independent drops survives losing all but one; a single drop stays the one to one case. The project does not deploy or operate a relay network, and does not bridge to one. Not planned, by the owner's decision of 10 December 2026: the Nostr bridge, erasure coding and witness logs of the original design sketch.</p>
 
   <figure class="fig">
     <svg viewBox="0 0 760 300" role="img" aria-label="Several drops, one inbox. The sender posts the same sealed envelope to every drop the descriptor lists. One drop is stopped and its copy is lost. The owner collects from whichever drops are reachable and discards duplicates by envelope id.">
@@ -780,7 +783,7 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
     <table class="matrix">
       <thead><tr><th>System</th><th>Open protocol</th><th>Sealed before upload</th><th>Anonymous sender</th><th>Works with JS off</th><th>Large files</th><th>Reply to anonymous</th><th>Runs serverless</th><th>Copies on several servers</th><th>Many uses</th></tr></thead>
       <tbody>
-        <tr class="us"><td>Nightside</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes, CLI paste</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Planned for 0.6</td><td>Yes</td></tr>
+        <tr class="us"><td>Nightside</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes, CLI paste</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes, from 0.6</td><td>Yes</td></tr>
         <tr><td>SecureDrop</td><td class="n">No, an app</td><td class="p">On the server</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">No</td><td class="n">No</td><td class="n">Tips only</td></tr>
         <tr><td>Hush Line</td><td class="n">No, an app</td><td class="p">In browser or server</td><td class="y">Yes</td><td class="p">Partly</td><td class="p">Limited</td><td class="p">Limited</td><td class="n">No</td><td class="n">No</td><td class="n">Tips only</td></tr>
         <tr><td>GlobaLeaks</td><td class="n">No, an app</td><td class="p">On the server</td><td class="y">Yes</td><td class="p">Partly</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">No</td><td class="n">No</td><td class="p">Reports</td></tr>
@@ -877,14 +880,14 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
 
   <div class="grid2">
     <article class="usecase"><header><h3>Contact form for Emissary</h3><span class="tag">contact/v1</span></header><p>A visitor writes from your site. Emissary on your Mac collects it and sorts it with Fellowship and Reverie: known people, work, spam.</p></article>
-    <article class="usecase"><header><h3>Regulated whistleblowing channel</h3><span class="tag">tip/v1 · archive</span></header><p>A company runs its legally required reporting channel on several independent drops (planned for 0.6, not built), so a report survives losing all but one of them.</p></article>
+    <article class="usecase"><header><h3>Regulated whistleblowing channel</h3><span class="tag">tip/v1 · archive</span></header><p>A company runs its legally required reporting channel on several independent drops (from 0.6), so a report survives losing all but one of them.</p></article>
     <article class="usecase"><header><h3>Webhook inbox for local apps</h3><span class="tag">hook/v1 · edge sealed</span></header><p>GitHub or Stripe posts while your laptop sleeps. The drop seals each body; your app collects the backlog when it wakes.</p></article>
     <article class="usecase"><header><h3>Large file transfer</h3><span class="tag">file/v1 · resumable</span></header><p>Footage or archives in chunks, resumable, readable by nobody in between. A private alternative to WeTransfer built on the same envelope.</p></article>
     <article class="usecase"><header><h3>Crash and feedback reports</h3><span class="tag">report/v1</span></header><p>Desktop apps send logs and screenshots as parts, signed with the app's key, with no analytics vendor in the loop.</p></article>
     <article class="usecase"><header><h3>Client document collection</h3><span class="tag">docs/v1</span></header><p>Accountants and lawyers send one link; clients drop passports and contracts as parts of one message.</p></article>
     <article class="usecase"><header><h3>Messages out of restricted networks</h3><span class="tag">note/v1 · DNS carrier</span></header><p>A short sealed note leaves a network that blocks everything but name lookups.</p></article>
     <article class="usecase"><header><h3>Agent to agent mail</h3><span class="tag">agent/v1 · signed sender</span></header><p>Another person's agent drops a signed proposal; your Emissary answers through the reply channel.</p></article>
-    <article class="usecase"><header><h3>Human rights documentation</h3><span class="tag">evidence/v1 · archive</span></header><p>Field teams upload footage over Tor to several independent drops (planned for 0.6, not built), so evidence survives a shutdown of all but one.</p></article>
+    <article class="usecase"><header><h3>Human rights documentation</h3><span class="tag">evidence/v1 · archive</span></header><p>Field teams upload footage over Tor to several independent drops (from 0.6), so evidence survives a shutdown of all but one.</p></article>
     <article class="usecase"><header><h3>Offline handoff</h3><span class="tag">any type · file or QR</span></header><p>A sealed file on a USB stick or a sheet of QR codes, opened only by the owner's key. No network involved.</p></article>
   </div>
 </section>
@@ -903,10 +906,12 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
         <tr><td><b>0.5</b></td><td>Carriers: file envelope, QR, DNS, folders</td><td>The same message moves by any medium</td></tr>
         <tr><td><b>0.6</b></td><td>Several drops, one inbox: the same sealed message held by several independent drops, read from whichever are reachable. No relay network deployed or bridged; the Nostr bridge, erasure coding and witness logs are not planned</td><td>A tip survives losing all but one drop</td></tr>
         <tr><td><b>0.7</b></td><td>Plugin points, plugin-seed module, MCP tools, Emissary on top</td><td>Fellowship and Reverie context sorts real messages</td></tr>
+        <tr><td><b>0.8</b></td><td>Hardening for 1.0: no new feature, close what is open. The DNS drop's abuse limits, one messages folder shared safely by the CLI and the MCP tools, test harnesses and CI, documentation</td><td>A DNS drop under a flood from one source still answers another source</td></tr>
         <tr><td><b>1.0</b></td><td>Written spec, test vectors, conformance suite, an outside audit</td><td>Others build compatible carriers and clients</td></tr>
       </tbody>
     </table>
   </div>
+  <p class="muted">This table is the original plan. Which steps have shipped, as which version, and which proofs have run: <code>docs/design/roadmap.md</code>.</p>
 
   <div class="grid2">
     <div class="card">
@@ -1059,10 +1064,10 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
       <tbody>
         <tr><td><b>CLI</b></td><td>Rust, reaching onion addresses through the SOCKS port of a Tor the user runs</td><td>Static binaries for macOS, Linux and Windows, x64 and arm64</td><td>Sources with scripts off, owners, scripts and servers</td></tr>
         <tr><td><b>Browser</b></td><td>WebAssembly</td><td><code>@starside-io/nightside</code> and the drop form, with a pinned hash</td><td>Senders with scripts on; the owner opens only on their own machine</td></tr>
-        <tr><td><b>Node and serverless</b></td><td>napi-rs, or the WASM build where native code can't load</td><td>npm packages</td><td>Drops on Workers, Lambda, Vercel, Deno</td></tr>
-        <tr><td><b>Apple and Android</b></td><td>UniFFI</td><td>Swift package, Kotlin library</td><td>Mobile apps, the Emissary desktop app</td></tr>
-        <tr><td><b>Python, Go and C</b></td><td>PyO3, a C ABI</td><td>PyPI wheels, a C header for Go and anything else</td><td>Newsroom tooling, scripts, other servers</td></tr>
-        <tr><td><b>Drop server</b></td><td>Rust (axum) with SQLite, with Tor run next to it</td><td>One Docker image and one binary</td><td>Self-hosted and onion drops</td></tr>
+        <tr><td><b>Node and serverless</b></td><td>The WASM build (a napi-rs native module is not built)</td><td>npm packages</td><td>Drops on Workers, Lambda, Vercel, Deno</td></tr>
+        <tr><td><b>Apple and Android</b></td><td>UniFFI (not built)</td><td>Swift package, Kotlin library</td><td>Mobile apps, the Emissary desktop app</td></tr>
+        <tr><td><b>Python, Go and C</b></td><td>PyO3, a C ABI (not built)</td><td>PyPI wheels, a C header for Go and anything else</td><td>Newsroom tooling, scripts, other servers</td></tr>
+        <tr><td><b>Drop server</b></td><td>Rust, the standard library's sockets and a folder store, with Tor run next to it</td><td>One Docker image and one binary</td><td>Self-hosted and onion drops</td></tr>
       </tbody>
     </table>
   </div>
@@ -1080,19 +1085,19 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
       <thead><tr><th>Step</th><th>What happens</th><th>Stops the release if</th></tr></thead>
       <tbody>
         <tr><td><b>1. Freeze</b></td><td>Changelog, spec diff and new test vectors reviewed together.</td><td>A wire change without a version bump</td></tr>
-        <tr><td><b>2. Checks</b></td><td>Tests, fuzzing of every parser, <code>cargo deny</code> and <code>cargo audit</code>, no <code>unsafe</code> in the core, dependency review.</td><td>Any finding not triaged</td></tr>
+        <tr><td><b>2. Checks</b></td><td>Tests, fuzzing of every parser, <code>cargo deny</code> and <code>cargo audit</code>, no <code>unsafe</code> in the core, dependency review. Fuzzing is not built yet.</td><td>Any finding not triaged</td></tr>
         <tr><td><b>3. Build</b></td><td>CI builds every target from the tag in pinned containers.</td><td>A target fails</td></tr>
         <tr><td><b>4. Conformance</b></td><td>Every binding seals and opens every vector, and opens what every other binding sealed.</td><td>One byte differs</td></tr>
         <tr><td><b>5. Reproduce</b></td><td>A maintainer rebuilds on separate hardware and compares hashes.</td><td>Hashes differ</td></tr>
         <tr><td><b>6. Sign</b></td><td>Sigstore adds npm provenance and GitHub build attestations for the archives and <code>SHA256SUMS</code>. No offline signing key. SBOM published with it (not built yet).</td><td>A build attestation that does not verify</td></tr>
-        <tr><td><b>7. Publish</b></td><td>GitHub release, npm, crates.io, the Homebrew tap and the onion mirror. Other channels come later; the Install tab lists them.</td><td>The mirror and the clearnet hashes differ</td></tr>
+        <tr><td><b>7. Publish</b></td><td>GitHub release, npm, crates.io, the Homebrew tap and the onion mirror (not built yet). Other channels come later; the Install tab lists them.</td><td>The mirror and the clearnet hashes differ (no mirror yet)</td></tr>
         <tr><td><b>8. Announce</b></td><td>Release notes, plus a security advisory when a suite or default changes.</td><td></td></tr>
       </tbody>
     </table>
   </div>
 
   <div class="grid2">
-    <div class="card"><h4>The CLI download is part of the threat model</h4><p>A source with scripts off needs the CLI first. It has to be downloadable over the onion mirror, verifiable against the release's <code>SHA256SUMS</code> and its GitHub build attestation (<code>gh attestation verify</code>), and small enough to carry on a USB stick. A source should never need the clearnet to get it.</p></div>
+    <div class="card"><h4>The CLI download is part of the threat model</h4><p>A source with scripts off needs the CLI first. It has to be downloadable over the onion mirror (not built yet), verifiable against the release's <code>SHA256SUMS</code> and its GitHub build attestation (<code>gh attestation verify</code>), and small enough to carry on a USB stick. A source should never need the clearnet to get it.</p></div>
     <div class="card"><h4>Audits</h4><p>An outside audit before 1.0, and again whenever the core cryptography or a default suite changes. Reports are published in full.</p></div>
   </div>
 </section>
@@ -1100,7 +1105,7 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
 <!-- ============ INSTALL ============ -->
 <section class="panel" id="install" role="tabpanel" aria-labelledby="t-install" hidden>
   <h2>Installing the CLI</h2>
-  <p>One Rust binary, <code>nightside</code>. At launch it ships only through channels that publish from CI with no repository of our own to host: npm, Cargo and Homebrew, plus the GitHub release and its onion mirror. Every channel installs the same build from the same release tag.</p>
+  <p>One Rust binary, <code>nightside</code>. At launch it ships only through channels that publish from CI with no repository of our own to host: npm, Cargo and Homebrew, plus the GitHub release and its onion mirror (not built yet). Every channel installs the same build from the same release tag.</p>
 
 <pre><code><span class="c"># macOS and Linux</span>
 brew install starside-io/tap/nightside
@@ -1122,14 +1127,14 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
         <tr><td><b>npm</b></td><td><code>npm i -g @starside-io/nightside-cli</code></td><td>A tiny wrapper package plus one package per platform (<code>@starside-io/nightside-cli-darwin-arm64</code>, <code>-linux-x64</code> and so on) as optional dependencies. npm installs only the one that matches. No install script, works with <code>--ignore-scripts</code>.</td><td>npm provenance, added automatically when published from GitHub Actions</td></tr>
         <tr><td><b>Cargo</b></td><td><code>cargo install nightside-cli</code></td><td>Published to crates.io from CI with a token stored as an environment secret for now; trusted publishing is the later option. <code>cargo binstall</code> fetches the prebuilt binary from the GitHub release.</td><td>crates.io checksums; for binstall, the release's <code>SHA256SUMS</code> and build attestation</td></tr>
         <tr><td><b>Homebrew</b></td><td><code>brew install starside-io/tap/nightside</code></td><td>A formula in our own tap repository. The release job commits the new version and checksums to it.</td><td>The formula pins each binary's sha256</td></tr>
-        <tr><td><b>Onion mirror</b></td><td>the release files over Tor</td><td>A copy of the GitHub release files, synced after each release. For sources who should never touch the clearnet to get the tool.</td><td>Same files, same checksums</td></tr>
+        <tr><td><b>Onion mirror</b></td><td>the release files over Tor</td><td>A copy of the GitHub release files, synced after each release. For sources who should never touch the clearnet to get the tool. Not built yet.</td><td>Same files, same checksums</td></tr>
       </tbody>
     </table>
   </div>
 
   <h3>One release feeds them all</h3>
   <figure class="fig">
-    <svg viewBox="0 0 760 210" role="img" aria-label="One release tag starts the release job, which builds, checksums and signs the binaries, then publishes the GitHub release, the npm packages, crates.io, the Homebrew tap formula and the onion mirror.">
+    <svg viewBox="0 0 760 210" role="img" aria-label="One release tag starts the release job, which builds, checksums and signs the binaries, then publishes the GitHub release, the npm packages, crates.io, the Homebrew tap formula and the onion mirror. Not built yet: the onion mirror.">
       <rect x="20" y="70" width="150" height="70" rx="10" class="d-wax"></rect><text x="36" y="100" class="d-b">Tag v0.2.0</text><text x="36" y="122" class="d-m">from main</text>
       <rect x="230" y="70" width="170" height="70" rx="10" class="d-ink"></rect><text x="246" y="100" class="d-b">Release job</text><text x="246" y="122" class="d-m">build, checksum, sign</text>
       <rect x="470" y="10" width="270" height="34" rx="8" class="d-sunk"></rect><text x="484" y="32" class="d-t">GitHub release + SHA256SUMS</text>
@@ -1145,7 +1150,7 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
       <path d="M400 110 L468 187" class="d-line" marker-end="url(#ah)"></path>
     </svg>
   </figure>
-  <p class="muted">cargo-dist generates most of this from one config: the build matrix, per-platform archives, checksums, the Homebrew formula push, the npm wrapper and the GitHub attestations. crates.io is one <code>cargo publish</code> step, and the mirror sync is one more. After publishing, a job installs from every channel on a clean machine and checks that <code>nightside --version</code> and the binary hash match.</p>
+  <p class="muted">cargo-dist generates most of this from one config: the build matrix, per-platform archives, checksums, the Homebrew formula push, the npm wrapper and the GitHub attestations. crates.io is one <code>cargo publish</code> step, and the mirror sync would be one more (not built yet). After publishing, a job installs from every channel on a clean machine and checks that <code>nightside --version</code> and the binary hash match.</p>
 
   <h3>Signing</h3>
   <div class="grid2">
@@ -1157,7 +1162,7 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
   <div class="grid3">
     <div class="card"><h4>Developers</h4><p>npm or Cargo, whichever the project already uses.</p></div>
     <div class="card"><h4>Owners and newsrooms</h4><p>Homebrew on a Mac or Linux machine.</p></div>
-    <div class="card"><h4>Sources</h4><p>The static download from the onion mirror, checked against the release's <code>SHA256SUMS</code> and its GitHub build attestation (<code>gh attestation verify</code>), run from Tails or a USB stick. Package managers log installs and tie them to a machine.</p></div>
+    <div class="card"><h4>Sources</h4><p>The static download from the onion mirror, checked against the release's <code>SHA256SUMS</code> and its GitHub build attestation (<code>gh attestation verify</code>), run from Tails or a USB stick. Package managers log installs and tie them to a machine. Not built yet: the onion mirror, so this download path does not exist yet.</p></div>
   </div>
 
   <h3>Later</h3>
@@ -1227,7 +1232,7 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
         <tr><td><b>JavaScript entry points</b></td><td><code>@starside-io/nightside/seal</code>, <code>/open</code>, <code>/carrier</code> and <code>/armor</code> (from 0.2) as separate exports. <code>/upload</code> (0.3) and <code>/discovery</code> (0.4) ship from 0.4.0 on (there was no 0.3.0 release). ESM only, <code>"sideEffects": false</code>, so bundlers drop what isn't imported. The bare <code>@starside-io/nightside</code> import is a convenience that re-exports them.</td></tr>
         <tr><td><b>WebAssembly</b></td><td>Two builds: a sender build with sealing only, and an owner build that also opens. Each is loaded lazily on the first call, compiled with size settings (<code>opt-level = "z"</code>, LTO, one codegen unit, <code>panic = "abort"</code>, stripped) and shrunk again with <code>wasm-opt -Oz</code>.</td></tr>
         <tr><td><b>JS dependencies</b></td><td>None at runtime. The glue code is generated, the rest is ours, minified in the published build with source maps alongside.</td></tr>
-        <tr><td><b>Carriers</b></td><td>Their own packages: <code>@starside-io/nightside-carrier-http</code>, <code>-dns</code>. HTTP is the default inside <code>send</code>; the others are installed only by apps that need them.</td></tr>
+        <tr><td><b>Carriers</b></td><td>Their own packages: <code>@starside-io/nightside-carrier-http</code>, and from 0.5 <code>-file</code>, <code>-qr</code>, <code>-dns</code> and <code>-folder</code>. HTTP is the default inside <code>send</code>; the others are installed only by apps that need them.</td></tr>
         <tr><td><b>Rust features</b></td><td><code>nightside-core</code> builds with <code>default-features = false</code> to the bare envelope. Features add <code>seal</code>, <code>open</code>, <code>archive-suites</code> and <code>std</code>. The HTTP server and DNS live in other crates, so a library user never compiles them by accident. No package embeds Tor.</td></tr>
         <tr><td><b>Suites</b></td><td>Both launch suites are built in. Reserved suites like FrodoKEM become features and separate lazy WASM modules, fetched only when a descriptor asks for them.</td></tr>
         <tr><td><b>Size budgets</b></td><td>Each entry point and WASM build has a gzip budget checked on every pull request. Going over fails CI and needs a written reason. Gzip sizes measured at 0.1.0 with Rust 1.94: sender WebAssembly module 198 KB (197,978 bytes), owner module 267 KB (267,484 bytes), drop module 110 KB (109,929 bytes), and the one-file form script 8 KB (8,481 bytes), which loads the sender module. The budgets are set in <code>size/budgets.json</code> and enforced by the <code>size</code> workflow.</td></tr>
@@ -1273,57 +1278,68 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
 <pre><code>nightside/
 ├── spec/                      <span class="c">the protocol, in plain prose</span>
 │   ├── nightside.md           <span class="c">objects, sealing, profiles</span>
+│   ├── schema.md              <span class="c">wire schema for version 1</span>
+│   ├── sealing.md             <span class="c">how a message is sealed and opened</span>
 │   ├── suites.md              <span class="c">suite ids and their status</span>
 │   ├── armor.md               <span class="c">text block and .nightside file</span>
 │   ├── discovery.md           <span class="c">key address, DNS, well-known</span>
-│   ├── carriers/              <span class="c">http, onion, dns, file, folder</span>
-│   ├── archive.md             <span class="c">archive on tip, several drops (0.6, planned)</span>
+│   ├── carriers/              <span class="c">http and onion; file, qr, dns, folder from 0.5; relay a reserved kind</span>
+│   ├── archive.md             <span class="c">archive on tip, several drops for one message (from 0.6)</span>
+│   ├── plugins.md             <span class="c">plugin points, the MCP tools, the plugin-seed module (from 0.7)</span>
 │   └── LICENSE                <span class="c">spec: CC BY 4.0</span>
 ├── test-vectors/              <span class="c">CBOR vectors every implementation must match byte for byte</span>
 ├── crates/
 │   ├── nightside-protocol/    <span class="c">the public Rust crate, features pick the parts</span>
-│   ├── nightside-core/        <span class="c">seal, open, chunks, descriptor. No I/O</span>
-│   ├── nightside-armor/       <span class="c">text block and file format</span>
-│   ├── nightside-discovery/   <span class="c">DNS TXT, well-known, key addresses</span>
-│   ├── nightside-carriers/    <span class="c">http, onion, dns, folder</span>
-│   ├── nightside-drop/        <span class="c">the drop server and its stores</span>
-│   ├── nightside-cli/         <span class="c">the nightside binary</span>
-│   ├── nightside-wasm/        <span class="c">sender and owner WebAssembly builds</span>
-│   └── nightside-ffi/         <span class="c">UniFFI for Swift and Kotlin, C ABI</span>
+│   ├── nightside-core/        <span class="c">seal, open, chunks, streaming, descriptor, receipts and replies. No I/O</span>
+│   ├── nightside-armor/       <span class="c">armor text block and .nightside file, no I/O</span>
+│   ├── nightside-discovery/   <span class="c">key and name addresses, DNS TXT record, DNS over HTTPS codec, no I/O (from 0.4)</span>
+│   ├── nightside-carriers/    <span class="c">http, onion addresses included; file, qr, dns, folder from 0.5</span>
+│   ├── nightside-drop/        <span class="c">the drop server, its folder store, the optional no-script paths, uploads, receipts</span>
+│   ├── nightside-cli/         <span class="c">the nightside binary, onion addresses through a Tor the user runs</span>
+│   ├── nightside-wasm/        <span class="c">sender, owner, drop, reply and discovery WebAssembly builds</span>
+│   └── nightside-ffi/         <span class="c">UniFFI for Swift and Kotlin, C ABI (planned: empty, not published)</span>
 ├── packages/                  <span class="c">pnpm workspace, ESM, no runtime dependencies</span>
-│   ├── js/                    <span class="c">@starside-io/nightside: seal, open, discovery, armor entry points</span>
+│   ├── js/                    <span class="c">@starside-io/nightside: seal, open, carrier, armor, upload, discovery entry points</span>
 │   ├── carrier-http/          <span class="c">@starside-io/nightside-carrier-http</span>
-│   ├── carrier-dns/           <span class="c">@starside-io/nightside-carrier-dns</span>
-│   ├── form/                  <span class="c">@starside-io/nightside-form: web component + no-script paste page</span>
-│   ├── drop/                  <span class="c">@starside-io/nightside-drop: serverless handler and store adapters</span>
+│   ├── carrier-file/          <span class="c">@starside-io/nightside-carrier-file (from 0.5)</span>
+│   ├── carrier-qr/            <span class="c">@starside-io/nightside-carrier-qr (from 0.5)</span>
+│   ├── carrier-dns/           <span class="c">@starside-io/nightside-carrier-dns (from 0.5)</span>
+│   ├── carrier-folder/        <span class="c">@starside-io/nightside-carrier-folder (from 0.5)</span>
+│   ├── form/                  <span class="c">@starside-io/nightside-form: web components for sending and receipts (the paste page is on the drop)</span>
+│   ├── drop/                  <span class="c">@starside-io/nightside-drop: web-standard handler, stores, no-script paths, uploads, receipts</span>
 │   ├── cli/                   <span class="c">@starside-io/nightside-cli: npm wrapper for the native binary</span>
-│   └── mcp/                   <span class="c">@starside-io/nightside-mcp: tools for Emissary and agents</span>
-├── bindings/
+│   └── mcp/                   <span class="c">@starside-io/nightside-mcp: stdio MCP server and tools for Emissary and agents (from 0.7)</span>
+├── bindings/                  <span class="c">planned, not in the repository yet</span>
 │   └── python/                <span class="c">PyO3 wheel</span>
-├── packaging/                 <span class="c">cargo-dist config, Homebrew formula template, mirror sync</span>
-├── deploy/
-│   ├── docker/                <span class="c">the drop only, Tor run next to it</span>
-│   ├── workers/               <span class="c">Cloudflare Worker + R2</span>
-│   ├── lambda/                <span class="c">AWS Lambda + S3</span>
-│   └── static/                <span class="c">a paste-only page any static host can serve</span>
+├── packaging/                 <span class="c">build and release scripts, Homebrew formula template, npm platform packages</span>
+├── deploy/                    <span class="c">deployment examples</span>
+│   ├── docker/                <span class="c">the drop image (drop only, no Tor) and a compose example with Tor next to it</span>
+│   ├── workers/               <span class="c">Cloudflare Worker + R2 (planned)</span>
+│   ├── lambda/                <span class="c">AWS Lambda + S3 (planned)</span>
+│   └── static/                <span class="c">a paste-only page any static host can serve (planned; a drop serves its own from 0.2)</span>
 ├── conformance/               <span class="c">runs every binding against the vectors</span>
 ├── size/                      <span class="c">size budgets per entry point and WASM build</span>
-├── fuzz/                      <span class="c">cargo-fuzz targets for every parser</span>
-├── examples/                  <span class="c">tip line, secret request, webhook inbox, file transfer</span>
-├── docs/                      <span class="c">guides for owners, senders and drop operators</span>
+├── fuzz/                      <span class="c">cargo-fuzz targets for every parser (planned, not in the repository yet)</span>
+├── examples/                  <span class="c">contact-form and several-drops today; tip line, secret request, webhook inbox, file transfer planned</span>
+├── docs/                      <span class="c">install.md and design/; guides for owners, senders and drop operators planned</span>
+├── research/                  <span class="c">benches behind the crypto and encoding picks</span>
+├── scripts/
+│   └── publish.sh             <span class="c">fallback publish of the nine JavaScript libraries</span>
 ├── THREAT_MODEL.md
 ├── SECURITY.md                <span class="c">disclosure policy and advisory process</span>
 ├── RELEASING.md
 ├── LICENSE-APACHE             <span class="c">code: Apache-2.0 OR MIT</span>
 ├── LICENSE-MIT
-├── Cargo.toml                 <span class="c">Rust workspace, release profile tuned for size</span>
+├── Cargo.toml                 <span class="c">Rust workspace, rust-version 1.94, release profile tuned for size</span>
+├── rust-toolchain.toml        <span class="c">pinned toolchain, 1.94.0</span>
+├── dist-workspace.toml        <span class="c">dist (cargo-dist) config: the six CLI targets</span>
 ├── pnpm-workspace.yaml
-└── .github/workflows/         <span class="c">ci, size, conformance, release, reproduce</span></code></pre>
+└── .github/workflows/         <span class="c">ci, size, conformance, examples, release, reproduce</span></code></pre>
 
   <div class="grid2">
     <div class="card"><h4>The core does no I/O</h4><p><code>nightside-core</code> takes bytes and returns bytes. No network, no files, no clock it doesn't receive. That keeps it small to audit and lets it run anywhere WebAssembly does.</p></div>
     <div class="card"><h4>Carriers are separate</h4><p>A new carrier, if one is ever added (IPFS, say), means a new carrier crate and package, never a change to the core. Third-party carriers pass the same conformance suite.</p></div>
-    <div class="card"><h4>The paste page is static</h4><p><code>deploy/static</code> is a single HTML file with a textarea and a file input, so anyone can host a no-script entry point on any static host, onion included. The drop behind it does the checking.</p></div>
+    <div class="card"><h4>The paste page is static</h4><p>Planned, not built: <code>deploy/static</code> would be a single HTML file with a textarea and a file input, so anyone could host a no-script entry point on any static host, onion included, with the drop behind it doing the checking. Today a drop serves its own no-script page (from 0.2, off by default).</p></div>
     <div class="card"><h4>Emissary sits outside</h4><p>Emissary is a plugin-seed app that uses the Rust crate through Tauri and <code>@starside-io/nightside-mcp</code>. The protocol never depends on it, so anyone can build their own owner app.</p></div>
   </div>
 </section>
