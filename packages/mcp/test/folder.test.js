@@ -26,9 +26,11 @@ import { after, before, test } from "node:test";
 import { readDescriptor, seal, sendMessage } from "@starside-io/nightside";
 import { Folder } from "../dist/folder.js";
 import {
+  assertBinaries,
   Client,
   cli,
-  freePort,
+  listeningPort,
+  listenLoopback,
   plainFetch,
   runCli,
   rustDrop,
@@ -186,55 +188,17 @@ let drop;
 /**
  * A key file, one Rust drop, and a proxy in front of it whose `rule`
  * decides each request: undefined passes it, a number answers with that
- * status, a promise holds it until it settles.
+ * status, a promise holds it until it settles. The proxy binds first, on
+ * a port the system picks, so that its address goes into the descriptor;
+ * the drop then binds a port the system picks and prints it.
  */
 async function startGatedDrop(h) {
   const keyDir = join(h.dir, "keys");
   const key = join(keyDir, "key.cbor");
   await runCli(["init", "--dir", keyDir], h.env);
-  const port = await freePort();
-  const inner = await freePort();
-  const address = `https://127.0.0.1:${port}/v1`;
-  const descriptor = join(h.dir, "descriptor.cbor");
-  await runCli(
-    [
-      "descriptor",
-      "--key",
-      key,
-      "--out",
-      descriptor,
-      "--carrier",
-      `http=${address}`,
-      "--limit-compact",
-      "65536",
-      "--limit-message",
-      "10000000",
-      "--accept",
-      "contact/v1",
-      "--profile",
-      "contact",
-    ],
-    h.env,
-  );
-  const child = spawn(
-    rustDrop,
-    ["--descriptor", descriptor, "--store", join(h.dir, "store"), "--listen", `127.0.0.1:${inner}`],
-    { stdio: ["ignore", "pipe", "pipe"], env: h.env },
-  );
-  await new Promise((resolve, reject) => {
-    let output = "";
-    const look = (chunk) => {
-      output += chunk;
-      if (/listening|127\.0\.0\.1:\d+/.test(output)) {
-        resolve();
-      }
-    };
-    child.stdout.on("data", look);
-    child.stderr.on("data", look);
-    child.on("exit", () => reject(new Error(`the drop did not start: ${output}`)));
-  });
   const state = { rule: () => undefined, log: [] };
   const sockets = new Set();
+  let inner;
   const server = createServer(async (req, res) => {
     const seen = { method: req.method, path: req.url, answered: false };
     state.log.push(seen);
@@ -268,7 +232,40 @@ async function startGatedDrop(h) {
     sockets.add(s);
     s.on("close", () => sockets.delete(s));
   });
-  await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
+  const port = await listenLoopback(server);
+  const address = `https://127.0.0.1:${port}/v1`;
+  const descriptor = join(h.dir, "descriptor.cbor");
+  await runCli(
+    [
+      "descriptor",
+      "--key",
+      key,
+      "--out",
+      descriptor,
+      "--carrier",
+      `http=${address}`,
+      "--limit-compact",
+      "65536",
+      "--limit-message",
+      "10000000",
+      "--accept",
+      "contact/v1",
+      "--profile",
+      "contact",
+    ],
+    h.env,
+  );
+  const child = spawn(
+    rustDrop,
+    ["--descriptor", descriptor, "--store", join(h.dir, "store"), "--listen", "127.0.0.1:0"],
+    { stdio: ["ignore", "pipe", "pipe"], env: h.env },
+  );
+  try {
+    inner = await listeningPort(child, "the drop");
+  } catch (e) {
+    server.close();
+    throw e;
+  }
   const bytes = new Uint8Array(readFileSync(descriptor));
   return {
     key,
@@ -283,7 +280,7 @@ async function startGatedDrop(h) {
         s.destroy();
       }
       await new Promise((resolve) => server.close(resolve));
-      if (child.exitCode === null) {
+      if (child.exitCode === null && child.signalCode === null) {
         const gone = new Promise((resolve) => child.on("exit", resolve));
         child.kill("SIGTERM");
         await gone;
@@ -296,6 +293,7 @@ before(async () => {
   if (skip) {
     return;
   }
+  assertBinaries();
   home = tempHome("nightside-mcp-folder-");
   drop = await startGatedDrop(home);
 });
@@ -350,15 +348,6 @@ async function collect(dir) {
   }
 }
 
-/** Waits until `cond` holds, for at most a minute. */
-async function waitFor(what, cond) {
-  const start = Date.now();
-  while (!cond()) {
-    assert.ok(Date.now() - start < 60_000, `timed out: ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
-
 /** A message of a text and a file of `size` bytes, sent; its id and its two parts. */
 async function sendOne(size, fill) {
   const text = `text ${fill}`;
@@ -397,18 +386,23 @@ test("P10: the CLI interrupted in a large message, then nightside.collect, then 
   const start = drop.state.log.length;
   // Never settles: the held request is never answered.
   const hold = new Promise(() => undefined);
-  let holding = false;
+  let holding;
+  const third = new Promise((resolve) => {
+    holding = resolve;
+  });
   drop.state.rule = (seen) => {
     if (seen.method === "GET" && seen.path.split("/").length === 6) {
       if (drop.chunks(start).length > 2) {
-        holding = true;
+        holding();
         return hold;
       }
     }
     return undefined;
   };
   const first = inbox(dir);
-  await waitFor("the third chunk request", () => holding);
+  // Resolves when the third chunk request is held, or the run ends first.
+  const reached = await Promise.race([third.then(() => true), first.done.then(() => false)]);
+  assert.ok(reached, "the CLI ended before its third chunk request");
   first.child.kill("SIGKILL");
   const killed = await first.done;
   assert.equal(killed.signal, "SIGKILL");

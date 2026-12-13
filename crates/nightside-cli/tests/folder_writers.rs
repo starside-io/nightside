@@ -20,10 +20,13 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
 
 use nightside_drop::log::Log;
 use nightside_drop::{Options, prepare, run_server};
+
+#[path = "support/sync.rs"]
+mod sync;
+use sync::wait_for;
 
 const BIN: &str = env!("CARGO_BIN_EXE_nightside");
 const SWITCH: &str = "--insecure-plain-http-loopback";
@@ -104,19 +107,6 @@ fn run(dir: &Scratch, args: &[&str]) -> Out {
             .spawn()
             .unwrap(),
     )
-}
-
-/// Waits until `cond` holds, for at most a minute.
-#[track_caller]
-fn wait_for(what: &str, cond: impl Fn() -> bool) {
-    let start = Instant::now();
-    while !cond() {
-        assert!(
-            start.elapsed() < Duration::from_secs(60),
-            "timed out: {what}"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
 }
 
 /// The drop server in this process, on a listener bound before the
