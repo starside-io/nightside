@@ -22,6 +22,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { makeTemp, run as exec, startServer } from "../lib/util.mjs";
+import { runLimits } from "./dns-limits.mjs";
 
 export const check = { key: "dns", title: "14 DNS carrier" };
 
@@ -297,5 +298,49 @@ export async function run(ctx) {
     } finally {
       await drop0.stop();
     }
+  });
+
+  // N12, the abuse limits, against both drops (carriers/dns-limits.mjs).
+  let envelopes;
+  try {
+    envelopes = [];
+    for (let i = 1; i <= 9; i++) {
+      writeFileSync(join(dir, `n12-${i}.txt`), `opening ${i} of the N12 cases\n`);
+      await nightside(["seal", "--to", descriptorPath, "--message", `n12-${i}.txt`, "--no-receipt", "--out", `n12-${i}.nightside`]);
+      envelopes.push(readFileSync(join(dir, `n12-${i}.nightside`)));
+    }
+  } catch (e) {
+    record(check.key, ["rust", "js"], "N12: nine envelopes to open with", "fail", String(e.message));
+    return;
+  }
+  let runs = 0;
+  const startRust = async () => {
+    const store = join(dir, `n12-store-${++runs}`);
+    const d = await startServer(dropBin, [
+      "--descriptor", descriptorPath, "--store", store, "--listen", "127.0.0.1:0", "--dns-listen", "127.0.0.1:0",
+    ]);
+    try {
+      const port = Number((await d.waitFor(/dns listening 127\.0\.0\.1:(\d+)/))[1]);
+      return { port, close: d.stop };
+    } catch (e) {
+      await d.stop();
+      throw e;
+    }
+  };
+  const startJs = async () => {
+    const d = await drop.createDrop({ descriptor: new Uint8Array(readFileSync(descriptorPath)), store: drop.memoryStore() });
+    const ns = await server.serveDns({ drop: d, zones: [{ zone: ZONE, cap: 4096 }], port: 0 });
+    return { port: ns.port, close: ns.close };
+  };
+  await runLimits({
+    attempt,
+    key: check.key,
+    pkg,
+    zone: ZONE,
+    drops: [
+      ["rust", startRust],
+      ["js", startJs],
+    ],
+    envelopes,
   });
 }
