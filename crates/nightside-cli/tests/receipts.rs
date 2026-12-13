@@ -15,7 +15,6 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
 
 use nightside_core::ReplyObject;
 use nightside_drop::log::Log;
@@ -26,8 +25,11 @@ mod doh;
 #[path = "support/fake_tor.rs"]
 #[allow(dead_code)]
 mod fake_tor;
+#[path = "support/sync.rs"]
+mod sync;
 use doh::{Answer, DohServer, record};
 use fake_tor::{FakeTor, Mode};
+use sync::{feed, wait_for};
 
 const BIN: &str = env!("CARGO_BIN_EXE_nightside");
 const SWITCH: &str = "--insecure-plain-http-loopback";
@@ -118,7 +120,7 @@ fn run_with(dir: &Scratch, args: &[&str], stdin: &[u8]) -> Out {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    feed(child.stdin.take().unwrap(), stdin);
     let output = child.wait_with_output().unwrap();
     Out {
         code: output.status.code().unwrap_or(-1),
@@ -181,21 +183,42 @@ impl DropServer {
         }
     }
 
-    /// How many requests the drop has logged (after its two start lines).
-    fn requests(&self) -> usize {
-        std::thread::sleep(Duration::from_millis(100));
+    /// How many requests the drop has logged so far (after its two start
+    /// lines).
+    fn requests_now(&self) -> usize {
         let out = String::from_utf8(self.output.0.lock().unwrap().clone()).unwrap();
         out.lines().count().saturating_sub(2)
     }
-}
 
-impl Drop for DropServer {
-    fn drop(&mut self) {
+    /// How many requests the drop has logged, once there are at least `n`.
+    /// A request is logged just after its response is written, so its line
+    /// can arrive after the client has the response.
+    #[track_caller]
+    fn requests_from(&self, n: usize) -> usize {
+        wait_for(&format!("{n} logged requests"), || self.requests_now() >= n);
+        self.requests_now()
+    }
+
+    /// Stops the drop and returns how many requests it logged. Stopping
+    /// waits for every connection in flight, and a request is logged before
+    /// its connection ends, so every request it took is counted.
+    fn finish(&mut self) -> usize {
+        self.halt();
+        self.requests_now()
+    }
+
+    fn halt(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         let _ = TcpStream::connect(("127.0.0.1", self.port));
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+    }
+}
+
+impl Drop for DropServer {
+    fn drop(&mut self) {
+        self.halt();
     }
 }
 
@@ -753,7 +776,8 @@ fn name_address_refusals() {
     assert_eq!(out.code, 2, "{}", out.stderr);
     assert!(out.last_error().contains("--doh URL"), "{}", out.stderr);
     assert!(out.last_error().contains("the choice is yours"));
-    assert_eq!((doh.connections(), s.drop.requests()), (0, 0));
+    // Counted again, exactly, once the drop has stopped (at the end).
+    assert_eq!((doh.connections(), s.drop.requests_now()), (0, 0));
 
     // A record whose k is not the descriptor's: fetched, refused, both
     // fingerprints shown, nothing sent.
@@ -764,7 +788,7 @@ fn name_address_refusals() {
         "{}",
         out.stderr
     );
-    assert_eq!(s.drop.requests(), 1, "the descriptor only");
+    assert_eq!(s.drop.requests_from(1), 1, "the descriptor only");
 
     // --fingerprint that differs from the record's k: stopped before the
     // descriptor is fetched, both shown.
@@ -775,7 +799,7 @@ fn name_address_refusals() {
         e.contains(&s.fp) && e.contains(&other) && e.contains("cannot tell which"),
         "{e}"
     );
-    assert_eq!(s.drop.requests(), 1);
+    assert_eq!(s.drop.requests_now(), 1);
 
     // SERVFAIL, the bogus answer of a validating server, from the
     // discovery vectors; and another error code.
@@ -838,7 +862,7 @@ fn name_address_refusals() {
     let out = send(&["--doh", &url]).failed();
     assert!(out.last_error().contains("invalid"), "{}", out.stderr);
     assert_eq!(
-        s.drop.requests(),
+        s.drop.requests_now(),
         1,
         "no request reached the drop after the first"
     );
@@ -860,6 +884,11 @@ fn name_address_refusals() {
     }
     let out = run(&s.dir, &["send", "--to", "tips@exämple.com", "--doh", &url]);
     assert!(out.last_error().contains("A-label"), "{}", out.stderr);
+    // Once the drop has stopped, every request it took is counted: the
+    // first refused send's descriptor fetch, then the listing's requests
+    // (a descriptor fetch and the inbox), and nothing else.
+    let mut s = s;
+    assert_eq!(s.drop.finish(), 1 + 2);
 }
 
 #[test]
@@ -968,7 +997,8 @@ fn receipts_by_profile_and_the_dns_record_line() {
         "{}",
         out.stderr
     );
-    assert_eq!(s.drop.requests(), 0);
+    // Counted again, exactly, once the drop has stopped (at the end).
+    assert_eq!(s.drop.requests_now(), 0);
 
     // The TXT record line for the owner's DNS provider.
     let out = run(&s.dir, &["descriptor", "--print-dns", &d]).ok();
@@ -981,6 +1011,9 @@ fn receipts_by_profile_and_the_dns_record_line() {
     assert_eq!(parsed.fingerprint.to_base32(), s.fp);
     let out = run(&s.dir, &["descriptor", "--print-dns", &d, "--out", "x"]);
     assert_eq!(out.code, 2);
+    // Nothing in this test reached the drop.
+    let mut s = s;
+    assert_eq!(s.drop.finish(), 0);
 }
 
 #[test]

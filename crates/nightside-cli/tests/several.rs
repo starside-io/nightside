@@ -30,6 +30,10 @@ mod fault_proxy;
 use fake_tor::{FakeTor, Mode};
 use fault_proxy::{Fault, FaultProxy};
 
+#[path = "support/sync.rs"]
+mod sync;
+use sync::{DeadPort, dead_port, feed};
+
 const BIN: &str = env!("CARGO_BIN_EXE_nightside");
 const SWITCH: &str = "--insecure-plain-http-loopback";
 const COMPACT: u64 = 262_144;
@@ -139,7 +143,7 @@ fn run_with(dir: &Scratch, args: &[&str], stdin: &[u8]) -> Out {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    feed(child.stdin.take().unwrap(), stdin);
     output(child)
 }
 
@@ -156,12 +160,12 @@ fn wait_for(what: &str, cond: impl Fn() -> bool) {
     }
 }
 
-/// A loopback address with nothing listening: a dead drop.
-fn dead_addr() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
-    format!("https://127.0.0.1:{port}/v1")
+/// A loopback address with nothing listening: a dead drop, dead for as
+/// long as the returned port is held.
+fn dead_addr() -> (DeadPort, String) {
+    let dead = dead_port();
+    let addr = format!("https://127.0.0.1:{}/v1", dead.port);
+    (dead, addr)
 }
 
 fn id_of(envelope: &[u8]) -> String {
@@ -239,6 +243,10 @@ struct Net {
     proxies: Vec<FaultProxy>,
     drops: Vec<Option<DropServer>>,
     addrs: Vec<String>,
+    /// Where the proxy of a stopped drop forwards to: a port that refuses
+    /// connections, where the stopped drop's own port, once free, could be
+    /// taken by any other test's listener.
+    dead: DeadPort,
 }
 
 impl Net {
@@ -263,6 +271,7 @@ impl Net {
             proxies,
             drops: Vec::new(),
             addrs,
+            dead: dead_port(),
         };
         let carriers = net.http_carrier(&net.addrs.clone());
         net.descriptor("d.cbor", &carriers, compact);
@@ -312,6 +321,7 @@ impl Net {
     }
 
     fn stop(&mut self, i: usize) {
+        self.proxies[i].retarget(self.dead.port);
         self.drops[i] = None;
     }
 
@@ -451,7 +461,7 @@ fn a_dead_and_a_slow_address_do_not_hold_the_send() {
     let mut net = Net::new("dead-slow", 3);
     // Address 1 is dead: nothing listens there. Address 2 accepts and
     // never answers while it is held.
-    let dead = dead_addr();
+    let (_dead_port, dead) = dead_addr();
     net.addrs[1] = dead.clone();
     let carriers = net.http_carrier(&net.addrs.clone());
     net.descriptor("d.cbor", &carriers, COMPACT);

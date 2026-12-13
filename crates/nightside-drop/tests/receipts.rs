@@ -177,7 +177,9 @@ fn receipt_reply_ack_store_and_log() {
 
     // The log: endpoint names, statuses and codes only; never a token or
     // a receipt id in any form.
-    let output = String::from_utf8(server.output()).unwrap();
+    // Two start lines and six request lines, the last maybe still on its
+    // way when the last response arrived.
+    let output = server.output_lines(2 + 6);
     let log: Vec<&str> = output.lines().skip(2).collect();
     assert_eq!(
         log,
