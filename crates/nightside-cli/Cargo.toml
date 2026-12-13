@@ -1,6 +1,6 @@
 [package]
 name = "nightside-cli"
-description = "The nightside command line: keys, descriptors, seal, open, send, inbox, receipts, replies and inspect."
+description = "The nightside command line: keys, descriptors, seal, open, send, inbox, receipts, replies, QR codes and inspect, over HTTP, onion, file, DNS and folder carriers."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

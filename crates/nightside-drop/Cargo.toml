@@ -1,6 +1,6 @@
 [package]
 name = "nightside-drop"
-description = "The Nightside drop server: a self-hosted HTTP carrier drop on the standard library with a folder store."
+description = "The Nightside drop server: a self-hosted HTTP carrier drop on the standard library with a folder store, uploads, receipts and replies, and an optional DNS name server."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

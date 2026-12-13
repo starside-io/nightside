@@ -1,6 +1,6 @@
 [package]
 name = "nightside-ffi"
-description = "UniFFI for Swift and Kotlin, C ABI"
+description = "Planned foreign bindings for Nightside (UniFFI for Swift and Kotlin, a C ABI). An empty stub: no code yet, not published."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
