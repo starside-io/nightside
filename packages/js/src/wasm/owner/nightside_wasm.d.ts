@@ -7,6 +7,7 @@ import type { GlueInit } from "../../internal/load.js";
 
 declare const init: GlueInit;
 export default init;
+export function describe(descriptor: Uint8Array): Uint8Array;
 export function open(envelope: Uint8Array, keys: Uint8Array): Uint8Array;
 export function owner_request(
   descriptor: Uint8Array,

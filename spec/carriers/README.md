@@ -15,7 +15,7 @@ The protocol is the sealed envelope. How it moves is a separate choice, and a me
 | **DNS queries and TXT** | up to 4 KiB ([dns.md, N7](dns.md#size-n7)) | An authoritative name server | Tiny secrets, signals, restricted networks where only DNS gets out |
 | **QR codes** | 1,000 bytes per code by default, 32 KiB in all ([qr.md, Q6](qr.md#size-q6)) | None | Handing a key or password across a table, offline |
 | **HTTP compact** | The smaller of the descriptor's `limits.compact` and the carrier's `max` ([http.md, H6](http.md#sending-post-addrmessages-h6)); 256 KiB in the schema example | Any function | Forms, reports, webhooks |
-| **Several drops** (0.6, planned, not specified) | As HTTP or onion | Several independent drops | A message that survives losing all but one drop ([spec/archive.md](../archive.md#several-drops-one-inbox-06)) |
+| **Several drops** (0.6, built, not released) | As HTTP or onion | Several independent drops | A message that survives losing all but one drop ([http.md, H36 to H43](http.md#several-drops-h36)) |
 | **HTTP or onion multi-part** | GiB | A function or server plus storage | Documents, footage, tips |
 | **File envelope** | any | None | USB, email attachment, AirDrop, any chat app |
 

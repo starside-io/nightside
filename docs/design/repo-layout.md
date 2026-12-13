@@ -86,7 +86,7 @@ nightside/
 │   ├── armor.md               text block and .nightside file
 │   ├── discovery.md           key address, DNS, well-known
 │   ├── carriers/              http and onion; file, qr, dns, folder from 0.5; relay a reserved kind
-│   ├── archive.md             archive on tip, several drops for one message (0.6, planned)
+│   ├── archive.md             archive on tip, several drops for one message (0.6, built, not released)
 │   └── LICENSE                spec: CC BY 4.0
 ├── test-vectors/              CBOR vectors every implementation must match byte for byte
 ├── crates/
@@ -121,7 +121,7 @@ nightside/
 ├── conformance/               runs every binding against the vectors
 ├── size/                      size budgets per entry point and WASM build
 ├── fuzz/                      cargo-fuzz targets for every parser (planned, not in the repository yet)
-├── examples/                  contact-form today; tip line, secret request, webhook inbox, file transfer planned
+├── examples/                  contact-form and several-drops today; tip line, secret request, webhook inbox, file transfer planned
 ├── docs/                      install.md and design/; guides for owners, senders and drop operators planned
 ├── research/                  benches behind the crypto and encoding picks
 ├── scripts/

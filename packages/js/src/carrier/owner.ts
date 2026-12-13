@@ -5,6 +5,7 @@
 // check of a response runs there too.
 
 import type { Drop } from "../internal/drop.js";
+import { type AddressOptions, addressesOf, eachAddress, type Outcomes } from "../internal/drop.js";
 import { NightsideError } from "../internal/errors.js";
 import {
   type CallOptions,
@@ -36,10 +37,14 @@ export interface OwnerSigningKey {
 export interface OwnerCallOptions extends CallOptions {
   /**
    * The carrier address to call; it must be one the descriptor lists.
-   * Default: the first `http` address.
+   * Default: the first `http` address. `collect` and `postReply` use every
+   * address (H39, H41).
    */
   address?: string;
 }
+
+/** For `postReply`: which addresses, as `send` picks them. */
+export interface PostReplyOptions extends CallOptions, AddressOptions {}
 
 export interface InboxOptions extends OwnerCallOptions {
   /** Continue from this cursor: the `next` of an earlier page. */
@@ -260,27 +265,26 @@ export interface ReplyToPost {
   readonly body: Uint8Array;
 }
 
-/**
- * Posts the owner's reply (`POST {addr}/replies/{receipt-id}`, H33), signed
- * as an owner request. The drop files it while the message's receipt
- * lasts, until the message expires, acknowledged or not. A reply envelope
- * over the compact cap is refused before anything is sent. 204 means it
- * is filed (or the same reply already was); 404 that the drop holds no
- * receipt under that id (none, expired, or no receipts at this drop) and
- * 409 `conflict` that another reply is already filed, both as a
- * CarrierError.
- */
+/** Posts the owner's reply to every address (H33, H41; README). Rejects as `send`. */
 export async function postReply(
   drop: Drop | Uint8Array,
   owner: OwnerSigningKey,
   reply: ReplyToPost,
-  options: OwnerCallOptions = {},
-): Promise<void> {
+  options: PostReplyOptions = {},
+): Promise<Outcomes> {
   const glue = await ownerWasm();
-  const request = await signed(drop, owner, CALL_REPLY, options, (w) => {
-    w.bytes(reply.receiptId);
-    w.bytes(reply.body);
-  });
-  const response = await exchange(request, options, 1024);
-  checkResult(glue.read_reply_post(response.status, response.body), response, "reply").finish();
+  const descriptor = drop instanceof Uint8Array ? drop : drop.bytes;
+  return eachAddress<Outcomes>(
+    addressesOf(glue.describe, descriptor, options),
+    1,
+    async (address) => {
+      const request = await signed(drop, owner, CALL_REPLY, { address }, (w) => {
+        w.bytes(reply.receiptId);
+        w.bytes(reply.body);
+      });
+      const response = await exchange(request, options, 1024);
+      checkResult(glue.read_reply_post(response.status, response.body), response, "reply").finish();
+    },
+    {},
+  );
 }

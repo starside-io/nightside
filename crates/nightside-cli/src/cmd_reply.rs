@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-//! `nightside reply`: the owner answers a message it has fetched
-//! (spec/carriers/http.md H33 and H35, "Owner"; spec/sealing.md S18 and
-//! S19).
+//! `nightside reply`: the owner answers a message it has fetched, with one
+//! reply posted to every drop address (spec/carriers/http.md H33, H35,
+//! "Owner", and H41; spec/sealing.md S18 and S19).
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use nightside_carriers::http::{
     ClientError, ErrorCode, compact_cap, read_reply_post, reply_request,
 };
-use nightside_core::{MessagePart, PartKind, PartNo, ReplyMessage, seal_reply, sign_reply};
+use nightside_core::{
+    MessagePart, PartKind, PartNo, ReceiptId, ReplyMessage, ReplyObject, seal_reply, sign_reply,
+};
 use zeroize::Zeroizing;
 
 use crate::args::{self, Opt, usage};
@@ -19,7 +21,7 @@ use crate::entropy::entropy;
 use crate::error::CliError;
 use crate::files::{is_dash, key_path, read_input};
 use crate::keyfile::KeyFile;
-use crate::net;
+use crate::net::{self, Client};
 use crate::remote::{self, DOH, PLAIN_LOOPBACK, TOR_PROXY, VIA};
 use crate::replyfile::{self, REPLY_FILE};
 use crate::{Io, note, write_out};
@@ -33,10 +35,14 @@ Usage: nightside reply --at WHERE --to-message DIR [--key KEYFILE]
 
 Answer a message you fetched with 'inbox' (or opened with 'open'), as the
 owner: seal the reply to the one-time reply key the sender's message
-carries, sign it with both owner keys of the key file, and post it to the
-drop, filed under the message's receipt. The sender reads it with
-'nightside receipt' and the ten words only they hold. Print the reply's
-envelope id on standard output.
+carries, sign it with both owner keys of the key file, and post the same
+reply to every drop address the route allows (as for 'inbox'), filed
+under the message's receipt. The sender reads it with 'nightside
+receipt' and the ten words only they hold. Print the reply's envelope id
+on standard output once at least one address filed it. An address with
+no receipt for the message (a drop that never got it, or keeps no
+receipts) or one that already holds another reply is reported, and is
+not a failure of the reply.
 
 DIR is the message's directory, such as OUT/<id> as 'inbox --out-dir OUT'
 writes it. 'inbox' and 'open' write a file named reply-to there for every
@@ -50,8 +56,8 @@ WHERE, the drop, is as for 'inbox'; its descriptor must be the key file's
 own. A message takes one reply: a different second reply is refused by the
 drop. The reply must be posted before the message expires at the drop,
 even after it was acknowledged. A reply is a compact envelope only: one
-whose files are larger than the drop's compact cap is refused before it is
-sealed, and nothing is sent.
+whose files are larger than the smallest compact cap of the addresses is
+refused before it is sealed, and nothing is sent.
 
 Options:
   --at WHERE         The drop's address or origin, or a descriptor file
@@ -127,9 +133,17 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
             "the descriptor's owner key is not this key file's owner key; this key file cannot reply at that drop",
         ));
     }
-    let addr = remote::choose_addr(&descriptor, &choice, "replying through", io)?;
-    let carrier = descriptor.carriers.iter().find(|c| c.addrs.contains(&addr));
-    let cap = compact_cap(&descriptor, carrier);
+    let addrs = remote::addrs(&descriptor, &choice, "replying through", io)?;
+    // One reply for every address (H41), so it must fit the smallest
+    // compact cap among them.
+    let cap = addrs
+        .iter()
+        .map(|addr| {
+            let carrier = descriptor.carriers.iter().find(|c| c.addrs.contains(addr));
+            compact_cap(&descriptor, carrier)
+        })
+        .min()
+        .unwrap_or(0);
 
     // Compact only (decision 74): refused before anything is read or
     // sealed when the files alone are over the cap.
@@ -207,11 +221,58 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
         entropy()?,
     )
     .map_err(|e| CliError::failure(format!("cannot sign the reply: {e}")))?;
+    // H41: the same signed reply bytes to every address. A 404 there is
+    // no receipt at that drop, not a failure; the reply is posted once one
+    // address files it.
+    let several = addrs.len() > 1;
+    let mut filed = 0usize;
+    let mut last = None;
+    for addr in &addrs {
+        match post(&client, &keys, addr, &target.receipt_id, &signed, &dir, io) {
+            Ok(()) => filed += 1,
+            Err(e) if several => note(io, &format!("{addr}: {}", e.message()))?,
+            Err(e) => last = Some(e),
+        }
+    }
+    if let Some(e) = last {
+        return Err(e);
+    }
+    if filed == 0 {
+        return Err(CliError::failure("no address filed the reply (see above)"));
+    }
+    let by = if several {
+        format!("{filed} of {} addresses filed", addrs.len())
+    } else {
+        "the drop filed".to_owned()
+    };
+    note(
+        io,
+        &format!(
+            "{by} the reply under receipt {}; the sender reads it with its receipt phrase",
+            target.receipt_id.to_base32()
+        ),
+    )?;
+    write_out(
+        io,
+        format!("{}\n", sealed.envelope_id.to_base32()).as_bytes(),
+    )
+}
+
+/// Posts the signed reply to one address (H33).
+fn post(
+    client: &Client,
+    keys: &KeyFile,
+    addr: &str,
+    receipt_id: &ReceiptId,
+    signed: &ReplyObject,
+    dir: &Path,
+    io: &mut Io<'_>,
+) -> Result<(), CliError> {
     let request = reply_request(
         keys.owner(),
-        &addr,
-        &target.receipt_id,
-        &signed,
+        addr,
+        receipt_id,
+        signed,
         remote::now()?,
         entropy()?,
     )
@@ -229,18 +290,7 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> Result<(), CliError> {
             "the drop already holds a different reply to this message, and a message takes one reply; this one was not filed (if an earlier run of this command lost its answer, that earlier reply is the one filed)",
         ),
         other => remote::owner_refused("the drop did not take the reply", other, &answer),
-    })?;
-    note(
-        io,
-        &format!(
-            "the drop filed the reply under receipt {}; the sender reads it with its receipt phrase",
-            target.receipt_id.to_base32()
-        ),
-    )?;
-    write_out(
-        io,
-        format!("{}\n", sealed.envelope_id.to_base32()).as_bytes(),
-    )
+    })
 }
 
 /// The error for a reply over the compact cap.

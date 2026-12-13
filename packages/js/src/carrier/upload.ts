@@ -9,6 +9,7 @@
 // and counts. Nothing is written to any storage: progress lives in memory.
 
 import type { Drop } from "../internal/drop.js";
+import { type AddressOptions, addressesOf, eachAddress } from "../internal/drop.js";
 import { NightsideError } from "../internal/errors.js";
 import {
   type CallOptions,
@@ -23,7 +24,13 @@ import { LayoutReader, LayoutWriter } from "../internal/layout.js";
 import { abortError, retryAfterMs, sleep } from "../internal/retry.js";
 import { type SealedChunk, SealStream, safeU64 } from "../internal/seal-stream.js";
 import { senderWasm } from "../internal/sender-wasm.js";
-import { type SendOptions, type SendResult, send, sendAddress } from "./sender.js";
+import {
+  type EnvelopeId,
+  envelopeIdOf,
+  postEnvelope,
+  type SendOptions,
+  type SendResult,
+} from "./sender.js";
 
 const OPEN = 0;
 const CHUNK = 1;
@@ -68,9 +75,9 @@ export interface UploadCallOptions extends CallOptions, RetryOptions {
   onProgress?: (progress: UploadProgress) => void;
 }
 
-export interface UploadOptions extends UploadCallOptions, Pick<SendOptions, "address" | "to"> {}
+export interface UploadOptions extends UploadCallOptions, AddressOptions {}
 
-export interface SendAnyOptions extends UploadOptions {
+export interface SendAnyOptions extends UploadOptions, Pick<SendOptions, "minDrops"> {
   /**
    * `"auto"` (default): compact (`POST {addr}/messages`) when the compact
    * envelope is at most the compact cap C, an upload above it (H23).
@@ -81,7 +88,7 @@ export interface SendAnyOptions extends UploadOptions {
 }
 
 export interface SendAnyResult extends SendResult {
-  /** How the message went. */
+  /** `upload` when it went as an upload to any address. */
   mode: "compact" | "upload";
 }
 
@@ -176,6 +183,9 @@ async function call(
       if (options.fetch !== undefined) {
         init.fetch = options.fetch;
       }
+      if (options.timeout !== undefined) {
+        init.timeout = options.timeout;
+      }
       response = await exchange(request, init, limit);
     } catch (e) {
       if (signal.aborted) {
@@ -228,7 +238,7 @@ export class Upload {
   #exhausted = false;
   #running = false;
   #fatal: unknown;
-  #done: SendResult | undefined;
+  #done: EnvelopeId | undefined;
 
   /** @internal Use `createUpload`. */
   constructor(pieces: Pieces, address: string, options: UploadOptions) {
@@ -269,7 +279,7 @@ export class Upload {
    * 409 `conflict` on a chunk, or a chunk the drop lost that is no longer
    * held), which every later call repeats: seal the message again.
    */
-  async send(options: UploadCallOptions = {}): Promise<SendResult> {
+  async send(options: UploadCallOptions = {}): Promise<EnvelopeId> {
     if (this.#done !== undefined) {
       return this.#done;
     }
@@ -424,7 +434,7 @@ export class Upload {
         if (failure !== undefined || signal.aborted) {
           break;
         }
-        if (missing.has(key(chunk.part, chunk.index))) {
+        if (missing.delete(key(chunk.part, chunk.index))) {
           await room();
           start(chunk);
         }
@@ -484,27 +494,79 @@ export class Upload {
 
 type Message = { envelope: Uint8Array } | Uint8Array | SealStream;
 
-async function pieces(message: Message): Promise<Pieces> {
-  if (message instanceof SealStream) {
-    return streamPieces(message);
+const sizeOf = (m: Message) =>
+  m instanceof SealStream ? m.size : (m instanceof Uint8Array ? m : m.envelope).length;
+
+/** `n` sets of pieces; a stream's chunk is held until every open set took it. */
+async function split(message: Message, n: number): Promise<Pieces[]> {
+  if (!(message instanceof SealStream)) {
+    const bytes = message instanceof Uint8Array ? message : message.envelope;
+    return Promise.all(Array.from({ length: n }, () => envelopePieces(bytes)));
   }
-  return envelopePieces(message instanceof Uint8Array ? message : message.envelope);
+  const stream = message;
+  if (n === 1) {
+    return [streamPieces(stream)];
+  }
+  const chunks: SealedChunk[] = [];
+  const at: number[] = Array(n).fill(0);
+  let base = 0;
+  let open = n;
+  let end = false;
+  let queue: Promise<unknown> = Promise.resolve();
+  let part0: Promise<Uint8Array> | undefined;
+  const trim = () => {
+    const low = Math.min(...at.filter((p) => p >= 0));
+    while (base < low && chunks.length > 0) {
+      chunks.shift();
+      base++;
+    }
+  };
+  return at.map((_, k) => ({
+    ...streamPieces(stream),
+    next: () => {
+      const got = queue.then(async () => {
+        const p = at[k] as number;
+        if (p - base === chunks.length) {
+          const chunk = end ? undefined : await stream.next();
+          if (chunk === undefined) {
+            end = true;
+            return undefined;
+          }
+          chunks.push(chunk);
+        }
+        at[k] = p + 1;
+        const chunk = chunks[p - base];
+        trim();
+        return chunk;
+      });
+      queue = got.catch(() => {});
+      return got;
+    },
+    part0: () => {
+      part0 ??= stream.finish();
+      return part0;
+    },
+    close: () => {
+      if ((at[k] as number) >= 0) {
+        at[k] = -1;
+        trim();
+        if (--open === 0) {
+          stream.close();
+        }
+      }
+    },
+  }));
 }
 
-/** The address and the caps C and M for this descriptor and options (H23). */
-async function target(
-  descriptor: Uint8Array,
-  options: Pick<SendOptions, "address" | "to">,
-): Promise<{ address: string; compact: number; message: number }> {
+/** The caps C and M of one address (H23). */
+async function caps(descriptor: Uint8Array, address: string) {
   const glue = await senderWasm();
-  const r = new LayoutReader(
-    glue.upload_target(descriptor, sendAddress(glue.describe, descriptor, options)),
-  );
-  const address = r.text();
+  const r = new LayoutReader(glue.upload_target(descriptor, address));
+  r.text();
   const compact = r.u64();
   const message = r.u64();
   r.finish();
-  return { address, compact, message };
+  return { compact, message };
 }
 
 function overMessageCap(size: number, cap: number): NightsideError {
@@ -514,22 +576,26 @@ function overMessageCap(size: number, cap: number): NightsideError {
   );
 }
 
+const bytesOf = (drop: Drop | Uint8Array) => (drop instanceof Uint8Array ? drop : drop.bytes);
+
+async function addresses(descriptor: Uint8Array, options: AddressOptions) {
+  return addressesOf((await senderWasm()).describe, descriptor, options);
+}
+
 /**
- * Prepares an upload of a message: a `SealStream` from `sealStream`, or a
- * compact envelope (`seal`'s result, or its bytes). The descriptor is
- * verified again and the address picked as `send` picks it (an onion `to`
- * uses an onion address only, spec/carriers/onion.md O4). A message over
- * the drop's message cap M is refused before anything is sent. Nothing is
- * sent until `send()`.
+ * Prepares an upload of a `SealStream` or a compact envelope to one
+ * address, the first of `dropAddresses`. A message over its message cap M
+ * is refused. Nothing is sent until `send()`.
  */
 export async function createUpload(
   drop: Drop | Uint8Array,
   message: Message,
   options: UploadOptions = {},
 ): Promise<Upload> {
-  const descriptor = drop instanceof Uint8Array ? drop : drop.bytes;
-  const { address, message: cap } = await target(descriptor, options);
-  const p = await pieces(message);
+  const descriptor = bytesOf(drop);
+  const address = (await addresses(descriptor, options))[0] as string;
+  const { message: cap } = await caps(descriptor, address);
+  const [p] = (await split(message, 1)) as [Pieces];
   if (p.size > cap) {
     throw overMessageCap(p.size, cap);
   }
@@ -537,36 +603,81 @@ export async function createUpload(
 }
 
 /**
- * Sends a message of any size the drop takes (H23): compactly when its
- * compact envelope is at most the compact cap C, as an upload above it (or
- * always, with `mode: "upload"`). An upload retries and resumes within the
- * call; for a resume that outlives one call, use `createUpload`. A message
- * over the message cap M is refused before anything is sent.
+ * One upload of the same message per address of `dropAddresses` whose
+ * message cap M takes it (H38). A stream is sealed once: close an upload
+ * you give up on. Rejects with `over-message-cap` when none takes it.
+ */
+export async function createUploads(
+  drop: Drop | Uint8Array,
+  message: Message,
+  options: UploadOptions = {},
+): Promise<Upload[]> {
+  const descriptor = bytesOf(drop);
+  const size = sizeOf(message);
+  const fit: string[] = [];
+  let cap = 0;
+  for (const address of await addresses(descriptor, options)) {
+    cap = (await caps(descriptor, address)).message;
+    if (size <= cap) {
+      fit.push(address);
+    }
+  }
+  if (fit.length === 0) {
+    throw overMessageCap(size, cap);
+  }
+  const all = await split(message, fit.length);
+  return fit.map((address, i) => new Upload(all[i] as Pieces, address, options));
+}
+
+/**
+ * Sends a message of any size to every address at once (H38): compact up
+ * to that address's C, an upload above it (or always, `mode: "upload"`),
+ * nothing over its M (`over-message-cap`). Resolves and rejects as `send`.
  */
 export async function sendMessage(
   drop: Drop | Uint8Array,
   message: Message,
   options: SendAnyOptions = {},
 ): Promise<SendAnyResult> {
-  const descriptor = drop instanceof Uint8Array ? drop : drop.bytes;
-  const caps = await target(descriptor, options);
-  const size =
-    message instanceof SealStream
-      ? message.size
-      : message instanceof Uint8Array
-        ? message.length
-        : message.envelope.length;
-  if (size > caps.message) {
-    throw overMessageCap(size, caps.message);
+  const descriptor = bytesOf(drop);
+  const list = await addresses(descriptor, options);
+  const size = sizeOf(message);
+  const all = await Promise.all(list.map((a) => caps(descriptor, a)));
+  const compact = all.map((c) => options.mode !== "upload" && size <= c.compact);
+  const up = list.filter((_, i) => !compact[i] && size <= (all[i]?.message ?? 0));
+  let m = message;
+  if (m instanceof SealStream && compact.includes(true)) {
+    m = await m.toEnvelope();
   }
-  if (options.mode !== "upload" && size <= caps.compact) {
-    const envelope = message instanceof SealStream ? await message.toEnvelope() : message;
-    return { ...(await send(descriptor, envelope, options)), mode: "compact" };
-  }
-  const upload = new Upload(await pieces(message), caps.address, options);
-  try {
-    return { ...(await upload.send()), mode: "upload" };
-  } finally {
-    upload.close();
-  }
+  const envelope = m instanceof SealStream ? undefined : m instanceof Uint8Array ? m : m.envelope;
+  const pieces = up.length > 0 ? await split(m, up.length) : [];
+  const result = await eachAddress<SendAnyResult>(
+    list,
+    options.minDrops,
+    async (address, i) => {
+      if (compact[i] && envelope !== undefined) {
+        await postEnvelope(descriptor, envelope, address, options);
+        return "compact";
+      }
+      const p = pieces[up.indexOf(address)];
+      if (p === undefined) {
+        throw overMessageCap(size, all[i]?.message ?? 0);
+      }
+      const upload = new Upload(p, address, options);
+      try {
+        await upload.send();
+      } finally {
+        upload.close();
+      }
+      return "upload";
+    },
+    {
+      ...(envelope === undefined
+        ? { id: (m as SealStream).id, idText: (m as SealStream).idText }
+        : await envelopeIdOf(envelope)),
+      mode: "compact",
+    },
+  );
+  result.mode = result.addresses.some((o) => o.mode === "upload") ? "upload" : "compact";
+  return result;
 }

@@ -40,7 +40,7 @@ A visitor writes from your site. Emissary on your Mac collects it and sorts it w
 
 *tip/v1 · archive*
 
-A company runs its legally required reporting channel on several independent drops (planned for 0.6, not built), so a report survives losing all but one of them.
+A company runs its legally required reporting channel on several independent drops (built for 0.6, not released yet), so a report survives losing all but one of them.
 
 ### Webhook inbox for local apps
 
@@ -82,7 +82,7 @@ Another person's agent drops a signed proposal; your Emissary answers through th
 
 *evidence/v1 · archive*
 
-Field teams upload footage over Tor to several independent drops (planned for 0.6, not built), so evidence survives a shutdown of all but one.
+Field teams upload footage over Tor to several independent drops (built for 0.6, not released yet), so evidence survives a shutdown of all but one.
 
 ### Offline handoff
 

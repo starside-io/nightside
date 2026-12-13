@@ -28,6 +28,7 @@ import * as dnsCarrier from "./carriers/dns.mjs";
 import * as fileCarrier from "./carriers/file.mjs";
 import * as folderCarrier from "./carriers/folder.mjs";
 import * as qrCarrier from "./carriers/qr.mjs";
+import * as severalDrops from "./drops/several.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
@@ -81,6 +82,8 @@ const CHECKS = {
   discovery: "10 discovery",
   dropReceipts: "11 drop receipts",
   ...Object.fromEntries(CARRIERS.map((c) => [c.check.key, c.check.title])),
+  // Several drops (0.6), check 16: drops/several.mjs, no vectors.
+  [severalDrops.check.key]: severalDrops.check.title,
 };
 const results = [];
 
@@ -100,9 +103,11 @@ async function attempt(check, bindings, name, fn) {
   }
 }
 
+/** Checks whose cases are pairs: sealer and opener, or client and drop. */
+const PAIRS = ["cross", "carrier", severalDrops.check.key];
+
 /** "a -> b" for a pair (sealer and opener, client and drop), else "a, b". */
-const label = (check, bindings) =>
-  bindings.join(check === "cross" || check === "carrier" ? " -> " : ", ");
+const label = (check, bindings) => bindings.join(PAIRS.includes(check) ? " -> " : ", ");
 
 const oneLine = (e) =>
   String(e?.message ?? e)
@@ -1828,7 +1833,7 @@ function summary(adapters) {
     "\n  Counts are cases: a vector per key or per drop, a message per suite and pair, a step per pair.\n",
   );
 
-  for (const check of ["cross", "carrier"]) {
+  for (const check of PAIRS) {
     process.stdout.write(
       `\n  ${CHECKS[check]}, ${check === "cross" ? "sealer by opener" : "client by drop"}:\n`,
     );
@@ -1842,7 +1847,12 @@ function summary(adapters) {
             (r) => r.check === check && r.bindings[0] === a && r.bindings[1] === b,
           );
           const failed = mine.filter((r) => r.status === "fail").length;
-          return failed > 0 ? `FAILED ${failed}/${mine.length}` : `passed ${mine.length}`;
+          const na = mine.filter((r) => r.status === "na").length;
+          const passed = mine.length - failed - na;
+          return [
+            failed > 0 ? `FAILED ${failed}/${mine.length}` : `passed ${passed}`,
+            ...(na > 0 ? [`n/a ${na}`] : []),
+          ].join(", ");
         }),
       ]);
     }
@@ -1951,6 +1961,7 @@ async function main() {
       section,
     });
   }
+  await severalDrops.run({ adapters: ready, maker, root, record, attempt, rejects, section });
   const failed = summary(adapters);
   process.stdout.write(`\n  ${((Date.now() - started) / 1000).toFixed(1)} s\n`);
   return failed;

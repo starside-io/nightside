@@ -9,12 +9,16 @@
 //!   `seal` writes it. Ciphertext and the public header only: no key, no
 //!   plaintext. It is what a resume uploads from, so a resume never seals
 //!   again.
-//! - `<id>.drop`: three lines of text, a version line, the carrier address
-//!   the message goes to, and the owner fingerprint of the descriptor it
-//!   was sealed for. Both are public facts of the owner's signed
-//!   descriptor, whose recipients' kids are already in the sealed header;
-//!   the only fact they add is which of the descriptor's addresses was
-//!   chosen.
+//! - `<id>.drop`: lines of text, a version line, one line `addr ADDR` for
+//!   each drop address the upload is still pending at (spec/carriers/
+//!   http.md H38: each address gets its own upload, which resumes on its
+//!   own), and the owner fingerprint of the descriptor it was sealed for.
+//!   Both are public facts of the owner's signed descriptor, whose
+//!   recipients' kids are already in the sealed header; the only fact
+//!   they add is which of the descriptor's addresses have not committed
+//!   the message yet. An address that commits is taken off the list, so
+//!   a resume never sends to it again. With one address the file is the
+//!   three lines 0.5 wrote, and a file 0.5 wrote reads as one address.
 //!
 //! `<id>` is the envelope id in its 52-character text form, which is also
 //! in the sealed file (the SHA-256 of its header). While a message is
@@ -24,7 +28,7 @@
 //! that nobody locks was left by an interrupted seal, cannot be resumed
 //! (its content key is gone, as it must be), and is removed.
 //!
-//! Both files are removed once the drop has committed the message.
+//! Both files are removed once no address is left pending.
 
 use std::ffi::OsStr;
 use std::fs::{self, File, TryLockError};
@@ -83,26 +87,66 @@ pub(crate) fn info_path(dir: &Path, id: &EnvelopeId) -> PathBuf {
     dir.join(format!("{}.drop", id.to_base32()))
 }
 
-/// A pending upload: a complete sealed message and where it goes.
+/// A pending upload: a complete sealed message and the addresses it has
+/// still to reach.
 #[derive(Debug)]
 pub(crate) struct Pending {
     pub(crate) id: EnvelopeId,
-    pub(crate) addr: String,
+    pub(crate) addrs: Vec<String>,
     pub(crate) fingerprint: String,
     pub(crate) size: u64,
 }
 
-/// Writes the address file of `id`.
+/// The text of an address file.
+fn info_text(addrs: &[String], fingerprint: &str) -> String {
+    let mut text = format!("{INFO_VERSION}\n");
+    for addr in addrs {
+        text.push_str(&format!("addr {addr}\n"));
+    }
+    text.push_str(&format!("fingerprint {fingerprint}\n"));
+    text
+}
+
+/// Writes the address file of `id`, replacing the one there at once
+/// (written beside it, then renamed), so a crash leaves the old list or
+/// the new one, never neither.
 pub(crate) fn write_info(
     dir: &Path,
     id: &EnvelopeId,
-    addr: &str,
+    addrs: &[String],
     fingerprint: &str,
 ) -> Result<(), CliError> {
     let path = info_path(dir, id);
-    let _ = fs::remove_file(&path);
-    let text = format!("{INFO_VERSION}\naddr {addr}\nfingerprint {fingerprint}\n");
-    create_file(&path, text.as_bytes(), Mode::Private)
+    let next = dir.join(format!("{}.drop-next", id.to_base32()));
+    let _ = fs::remove_file(&next);
+    create_file(
+        &next,
+        info_text(addrs, fingerprint).as_bytes(),
+        Mode::Private,
+    )?;
+    fs::rename(&next, &path).map_err(|e| {
+        let _ = fs::remove_file(&next);
+        CliError::failure(format!("cannot write {}: {e}", path.display()))
+    })
+}
+
+/// Reads an address file: one or more addresses and the fingerprint.
+fn parse_info(text: &str) -> Option<(Vec<String>, String)> {
+    let mut lines = text.lines();
+    if lines.next() != Some(INFO_VERSION) {
+        return None;
+    }
+    let mut addrs = Vec::new();
+    for line in lines.by_ref() {
+        if let Some(addr) = line.strip_prefix("addr ") {
+            addrs.push(addr.to_owned());
+            continue;
+        }
+        let fingerprint = line.strip_prefix("fingerprint ")?;
+        return (!addrs.is_empty() && lines.next().is_none())
+            .then(|| (addrs, fingerprint.to_owned()));
+    }
+    None
 }
 
 /// Reads the pending upload `id`, if its sealed file and address file are
@@ -122,23 +166,12 @@ pub(crate) fn read(dir: &Path, id: &EnvelopeId) -> Result<Option<Pending>, CliEr
     let info = info_path(dir, id);
     let text = fs::read_to_string(&info)
         .map_err(|e| CliError::failure(format!("cannot read {}: {e}", info.display())))?;
-    let mut lines = text.lines();
-    let malformed = || CliError::failure(format!("{} is not an address file", info.display()));
-    if lines.next() != Some(INFO_VERSION) {
-        return Err(malformed());
-    }
-    let addr = lines
-        .next()
-        .and_then(|l| l.strip_prefix("addr "))
-        .ok_or_else(malformed)?;
-    let fingerprint = lines
-        .next()
-        .and_then(|l| l.strip_prefix("fingerprint "))
-        .ok_or_else(malformed)?;
+    let (addrs, fingerprint) = parse_info(&text)
+        .ok_or_else(|| CliError::failure(format!("{} is not an address file", info.display())))?;
     Ok(Some(Pending {
         id: *id,
-        addr: addr.to_owned(),
-        fingerprint: fingerprint.to_owned(),
+        addrs,
+        fingerprint,
         size,
     }))
 }
@@ -209,7 +242,8 @@ pub(crate) fn scan(dir: &Path) -> Result<(Vec<Pending>, Vec<String>), CliError> 
 
 /// Removes the pending upload `id`: its sealed file and its address file.
 pub(crate) fn remove(dir: &Path, id: &EnvelopeId) -> Result<(), CliError> {
-    for path in [sealed_path(dir, id), info_path(dir, id)] {
+    let next = dir.join(format!("{}.drop-next", id.to_base32()));
+    for path in [sealed_path(dir, id), info_path(dir, id), next] {
         match fs::remove_file(&path) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -240,5 +274,34 @@ pub(crate) fn lock(dir: &Path, id: &EnvelopeId) -> Result<File, CliError> {
             "cannot lock {}: {e}",
             path.display()
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn address_files() {
+        let one = vec!["https://a.example/v1".to_owned()];
+        let two = vec![one[0].clone(), "http://exampleabcxyz.onion/v1".to_owned()];
+        // One address: the three lines 0.5 wrote, read either way.
+        let text = info_text(&one, "fp");
+        assert_eq!(
+            text,
+            "nightside pending upload 1\naddr https://a.example/v1\nfingerprint fp\n"
+        );
+        assert_eq!(parse_info(&text), Some((one, "fp".to_owned())));
+        let text = info_text(&two, "fp");
+        assert_eq!(parse_info(&text), Some((two, "fp".to_owned())));
+        for bad in [
+            "",
+            "nightside pending upload 1\nfingerprint fp\n",
+            "nightside pending upload 1\naddr a\n",
+            "nightside pending upload 1\naddr a\nfingerprint fp\naddr b\n",
+            "nightside pending upload 2\naddr a\nfingerprint fp\n",
+        ] {
+            assert_eq!(parse_info(bad), None, "{bad:?}");
+        }
     }
 }
