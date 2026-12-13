@@ -67,7 +67,11 @@ importers:
 
   packages/js: {}
 
-  packages/mcp: {}
+  packages/mcp:
+    dependencies:
+      '@starside-io/nightside':
+        specifier: workspace:*
+        version: link:../js
 
 packages:
 

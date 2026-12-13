@@ -1,24 +1,52 @@
 {
   "name": "@starside-io/nightside-mcp",
-  "version": "0.0.0",
-  "private": true,
-  "description": "Nightside tools for Emissary and agents.",
+  "version": "0.6.0",
+  "description": "Nightside's owner operations as MCP tools: a stdio MCP server, and the same tools as plain data and functions for plugin-seed apps.",
   "license": "Apache-2.0 OR MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/starside-io/nightside.git",
+    "directory": "packages/mcp"
+  },
+  "homepage": "https://github.com/starside-io/nightside",
+  "keywords": [
+    "nightside",
+    "mcp",
+    "agent",
+    "encryption",
+    "post-quantum"
+  ],
   "type": "module",
   "sideEffects": false,
+  "bin": {
+    "nightside-mcp": "dist/bin.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./tools": {
+      "types": "./dist/tools.d.ts",
+      "default": "./dist/tools.js"
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "LICENSE-APACHE",
+    "LICENSE-MIT"
   ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "lint": "biome check .",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test"
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@starside-io/nightside": "workspace:*"
   }
 }
