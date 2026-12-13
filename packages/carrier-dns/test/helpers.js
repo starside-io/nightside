@@ -36,6 +36,21 @@ export function header(reply) {
   return [reply[3] & 0x0f, (reply[6] << 8) | reply[7], (reply[8] << 8) | reply[9]];
 }
 
+/** Whether the TC flag of an answer is set. */
+export function truncated(reply) {
+  return (reply[2] & 0x02) !== 0;
+}
+
+/** The one TXT string of an answer to a frame (its record's owner a pointer). */
+export function txt(reply) {
+  let at = 12;
+  while (reply[at] !== 0) {
+    at += reply[at] + 1;
+  }
+  at += 1 + 4 + 2 + 2 + 2 + 4 + 2;
+  return Buffer.from(reply.subarray(at + 1, at + 1 + reply[at])).toString("latin1");
+}
+
 /** Counts `needle` in the concatenated values of a memory store. */
 export function stored(store, needle) {
   const all = Buffer.concat(store.entries().map((e) => Buffer.from(e.value)));

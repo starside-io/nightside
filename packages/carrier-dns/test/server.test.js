@@ -1,23 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-// The sender and the name server over real sockets on 127.0.0.1 (an
+// The sender and the name server over real sockets on loopback (an
 // unprivileged port the system picks): a send through node:dns to
-// serveDns, committed once by @starside-io/nightside-drop; a repeat is
-// done with one stored copy; the zone's records and other names; and
-// random, truncated and mutated packets that never stop the server.
+// serveDns, committed once by @starside-io/nightside-drop, under the
+// limits of N12; a repeat is done with one stored copy; the zone's records
+// and other names; random, truncated and mutated packets that never stop
+// the server; a flood from one source and the opening limit, with a second
+// source on another loopback address.
+//
+// Where a test claims that the server answers, a UDP query is sent again
+// until it is answered, within a deadline; nothing waits on a sleep.
 
 import assert from "node:assert/strict";
 import { createSocket, Socket } from "node:dgram";
-import { connect, createServer } from "node:net";
+import { connect, createServer, isIPv6 } from "node:net";
 import { test } from "node:test";
 import { frameNames, send } from "@starside-io/nightside-carrier-dns";
 import { serveDns } from "@starside-io/nightside-carrier-dns/server";
 import { createDrop, memoryStore } from "@starside-io/nightside-drop";
-import { header, rawQuery, read, stored } from "./helpers.js";
+import { header, rawQuery, read, stored, truncated, txt } from "./helpers.js";
 
 const ZONE = "in.drop.example.com";
 const NOW = 1_796_637_642;
 
-async function start(lines = []) {
+async function start({ lines = [], host = "127.0.0.1", ...limits } = {}) {
   const store = memoryStore();
   const drop = await createDrop({
     descriptor: read("http/descriptors/drop.cbor"),
@@ -27,32 +32,122 @@ async function start(lines = []) {
   const server = await serveDns({
     drop,
     zones: [{ zone: ZONE, cap: 4096 }],
+    host,
     port: 0,
     now: () => NOW,
     log: (line) => lines.push(line),
+    ...limits,
   });
   return { store, server, servers: [`127.0.0.1:${server.port}`] };
 }
 
-function udp(port, msg, timeout = 1000) {
-  return new Promise((resolve) => {
-    const socket = createSocket("udp4");
+const idOf = (msg) => (msg[0] << 8) | msg[1];
+
+/** A UDP socket bound to `address` (port 0), for the family of `host`. */
+async function bound(host, address) {
+  const socket = createSocket(isIPv6(host) ? "udp6" : "udp4");
+  await new Promise((resolve, reject) => {
+    socket.once("error", reject);
+    socket.bind(0, address ?? (isIPv6(host) ? "::1" : "127.0.0.1"), resolve);
+  });
+  return socket;
+}
+
+/** Resolves once `ready()` holds, checked now and on each datagram `socket` gets; rejects after `ms`. */
+function until(socket, ready, ms = 5000) {
+  return new Promise((resolve, reject) => {
+    if (ready()) {
+      resolve();
+      return;
+    }
+    const check = () => {
+      if (ready()) {
+        clearTimeout(timer);
+        socket.off("message", check);
+        resolve();
+      }
+    };
     const timer = setTimeout(() => {
-      socket.close();
-      resolve(undefined);
-    }, timeout);
-    socket.on("message", (reply) => {
-      clearTimeout(timer);
-      socket.close();
-      resolve(new Uint8Array(reply));
-    });
-    socket.send(msg, port, "127.0.0.1");
+      socket.off("message", check);
+      reject(new Error(`no answer within ${ms} ms`));
+    }, ms);
+    socket.on("message", check);
   });
 }
 
+/**
+ * Asks `msg` over UDP, from `from` when given, and resolves with the
+ * first reply of its ID. Sent again every `wait` ms, at most `tries`
+ * times; `undefined` when none is answered.
+ */
+async function ask(port, msg, { host = "127.0.0.1", from, tries = 5, wait = 1000 } = {}) {
+  const socket = await bound(host, from);
+  let reply;
+  socket.on("message", (m) => {
+    if (idOf(m) === idOf(msg)) {
+      reply ??= new Uint8Array(m);
+    }
+  });
+  try {
+    for (let i = 0; i < tries && reply === undefined; i++) {
+      socket.send(msg, port, host);
+      await until(socket, () => reply !== undefined, wait).catch(() => {});
+    }
+    return reply;
+  } finally {
+    socket.close();
+  }
+}
+
+/** Asks `msg` over TCP, from `from` when given, and resolves with the answer. */
+function askTcp(port, msg, { host = "127.0.0.1", from } = {}) {
+  return new Promise((resolve, reject) => {
+    const s = connect({ port, host, ...(from === undefined ? {} : { localAddress: from }) }, () =>
+      s.write(Uint8Array.from([msg.length >> 8, msg.length & 0xff, ...msg])),
+    );
+    let got = Buffer.alloc(0);
+    s.on("data", (d) => {
+      got = Buffer.concat([got, d]);
+      if (got.length >= 2 && got.length >= 2 + got.readUInt16BE(0)) {
+        s.destroy();
+        resolve(new Uint8Array(got.subarray(2, 2 + got.readUInt16BE(0))));
+      }
+    });
+    s.on("error", reject);
+  });
+}
+
+async function canBind(address) {
+  try {
+    (await bound(address, address)).close();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The server's address and two source addresses on loopback with other
+ * source keys: 127.0.0.1 and 127.0.1.1 where the system binds the second
+ * (Linux), else ::1 and fe80::1%lo0 (macOS); else nothing.
+ */
+async function twoSources() {
+  if (await canBind("127.0.1.1")) {
+    return { host: "127.0.0.1", a: "127.0.0.1", b: "127.0.1.1" };
+  }
+  if ((await canBind("::1")) && (await canBind("fe80::1%lo0"))) {
+    return { host: "::1", a: "::1", b: "fe80::1%lo0" };
+  }
+  return undefined;
+}
+
+const NO_SECOND_SOURCE =
+  "no second loopback source address binds here; shown at the unit level in limit.test.js";
+
 test("send through node:dns to serveDns, then a repeat", async () => {
   const lines = [];
-  const { store, server, servers } = await start(lines);
+  // The limits of N12 are on: this is a real send under them.
+  const { store, server, servers } = await start({ lines });
   try {
     const envelope = read("sealed/xwing-one-recipient.cbor");
     const { frames } = await send(envelope, { zone: ZONE, servers });
@@ -88,15 +183,17 @@ test("a refusal stops the sender", async () => {
 });
 
 test("zone records, other names and hostile packets", async () => {
-  const { server } = await start();
+  // The response rate is off here: this test is about parsing, and the
+  // 2,000 packets below come from one source. The rate has its own test.
+  const { server } = await start({ rate: 0 });
   const port = server.port;
   try {
-    assert.deepEqual(header(await udp(port, rawQuery(ZONE, "SOA", 1))), [0, 1, 0]);
-    assert.deepEqual(header(await udp(port, rawQuery(ZONE, "NS", 2))), [0, 1, 0]);
-    assert.deepEqual(header(await udp(port, rawQuery(ZONE, "TXT", 3))), [0, 0, 1]);
-    assert.equal(header(await udp(port, rawQuery("example.org", "TXT", 4)))[0], 5);
+    assert.deepEqual(header(await ask(port, rawQuery(ZONE, "SOA", 1))), [0, 1, 0]);
+    assert.deepEqual(header(await ask(port, rawQuery(ZONE, "NS", 2))), [0, 1, 0]);
+    assert.deepEqual(header(await ask(port, rawQuery(ZONE, "TXT", 3))), [0, 0, 1]);
+    assert.equal(header(await ask(port, rawQuery("example.org", "TXT", 4)))[0], 5);
     const names = await frameNames(read("sealed/xwing-one-recipient.cbor"), ZONE);
-    assert.deepEqual(header(await udp(port, rawQuery(names[0], "A", 5))), [0, 0, 1]);
+    assert.deepEqual(header(await ask(port, rawQuery(names[0], "A", 5))), [0, 0, 1]);
     // Random bytes, cut and mutated queries, planted pointers.
     const base = rawQuery(names[0], "TXT", 6);
     let seed = 0x1234_5678;
@@ -120,13 +217,28 @@ test("zone records, other names and hostile packets", async () => {
       }
       socket.send(msg, port, "127.0.0.1");
     }
-    await new Promise((r) => setTimeout(r, 200));
     socket.close();
-    // A cut question: FORMERR; a response: no answer.
-    assert.equal(header(await udp(port, base.slice(0, 20)))[0], 1);
+    // A cut question: FORMERR.
+    assert.equal(header(await ask(port, base.slice(0, 20)))[0], 1);
+    // A response gets no answer: a query sent after it from the same
+    // socket is answered, and nothing came for the response before.
     const response = base.slice();
     response[2] |= 0x80;
-    assert.equal(await udp(port, response, 300), undefined);
+    const probe = await bound("127.0.0.1");
+    const ids = [];
+    probe.on("message", (m) => ids.push(idOf(m)));
+    try {
+      probe.send(response, port, "127.0.0.1");
+      const query = rawQuery(ZONE, "SOA", 7);
+      for (let i = 0; i < 5 && !ids.includes(7); i++) {
+        probe.send(query, port, "127.0.0.1");
+        await until(probe, () => ids.includes(7), 1000).catch(() => {});
+      }
+      assert.ok(ids.includes(7));
+      assert.equal(ids.includes(6), false);
+    } finally {
+      probe.close();
+    }
     // TCP garbage and a length past the limit close the connection.
     for (const bytes of [Uint8Array.from([0xff, 0xff, 1]), Uint8Array.from([0, 3, 1, 2, 3])]) {
       await new Promise((resolve) => {
@@ -137,23 +249,106 @@ test("zone records, other names and hostile packets", async () => {
       });
     }
     // Still answering, over UDP and TCP.
-    assert.equal(header(await udp(port, rawQuery(ZONE, "SOA", 7)))[0], 0);
-    const reply = await new Promise((resolve, reject) => {
-      const s = connect(port, "127.0.0.1", () => {
-        const q = rawQuery(ZONE, "SOA", 8);
-        s.write(Uint8Array.from([q.length >> 8, q.length & 0xff, ...q]));
-      });
-      let got = Buffer.alloc(0);
-      s.on("data", (d) => {
-        got = Buffer.concat([got, d]);
-        if (got.length >= 2 && got.length >= 2 + got.readUInt16BE(0)) {
-          s.destroy();
-          resolve(new Uint8Array(got.subarray(2)));
+    assert.equal(header(await ask(port, rawQuery(ZONE, "SOA", 8)))[0], 0);
+    assert.deepEqual(header(await askTcp(port, rawQuery(ZONE, "SOA", 9))), [0, 1, 0]);
+  } finally {
+    await server.close();
+  }
+});
+
+test("a flood from one source: 200 answers, then TC and nothing in turn; another source gets every answer", async (t) => {
+  const two = await twoSources();
+  if (two === undefined) {
+    t.skip(NO_SECOND_SOURCE);
+    return;
+  }
+  // The clock stands still: no token comes back during the flood.
+  const { server } = await start({ host: two.host });
+  const port = server.port;
+  const a = await bound(two.host, two.a);
+  const replies = new Map();
+  a.on("message", (m) => replies.set(idOf(m), new Uint8Array(m)));
+  const kind = (i) => (i <= 200 ? "full" : (i - 200) % 2 === 1 ? "tc" : "none");
+  try {
+    const N = 1000;
+    const BATCH = 50;
+    for (let first = 1; first <= N; first += BATCH) {
+      let want = 0;
+      for (let i = first; i < first + BATCH; i++) {
+        a.send(rawQuery(ZONE, "SOA", i), port, two.host);
+        want += kind(i) === "none" ? 0 : 1;
+      }
+      // Wait for this batch's answers before the next, so no datagram is
+      // lost to a full socket buffer.
+      const got = () => {
+        let n = 0;
+        for (let i = first; i < first + BATCH; i++) {
+          n += replies.has(i) ? 1 : 0;
         }
+        return n >= want;
+      };
+      await until(a, got);
+      // The other source, during the flood: a full answer.
+      const other = await ask(port, rawQuery(ZONE, "SOA", 60_000 + first), {
+        host: two.host,
+        from: two.b,
       });
-      s.on("error", reject);
-    });
-    assert.deepEqual(header(reply), [0, 1, 0]);
+      assert.deepEqual(header(other), [0, 1, 0]);
+      assert.equal(truncated(other), false);
+    }
+    // Query 1,001 is over the rate and gets TC; its answer comes after any
+    // answer to the queries before it.
+    a.send(rawQuery(ZONE, "SOA", N + 1), port, two.host);
+    await until(a, () => replies.has(N + 1));
+    const counts = { full: 0, tc: 0, none: 0 };
+    for (let i = 1; i <= N; i++) {
+      const r = replies.get(i);
+      const got = r === undefined ? "none" : truncated(r) ? "tc" : "full";
+      assert.equal(got, kind(i), `query ${i}`);
+      counts[got] += 1;
+      if (got === "tc") {
+        assert.deepEqual(header(r), [0, 0, 0]);
+      }
+      if (r !== undefined) {
+        assert.ok(r.length <= 4 * rawQuery(ZONE, "SOA", i).length);
+      }
+    }
+    assert.deepEqual(counts, { full: 200, tc: 400, none: 400 });
+    assert.equal(truncated(replies.get(N + 1)), true);
+  } finally {
+    a.close();
+    await server.close();
+  }
+});
+
+test("the 9th opening from one source gets busy, another source opens", async (t) => {
+  const two = await twoSources();
+  if (two === undefined) {
+    t.skip(NO_SECOND_SOURCE);
+    return;
+  }
+  const { server } = await start({ host: two.host });
+  const port = server.port;
+  try {
+    const sets = await Promise.all(
+      Array.from({ length: 11 }, (_, i) => frameNames(new Uint8Array(200).fill(i + 1), ZONE)),
+    );
+    const udpFrame = async (name, from, id) =>
+      txt(await ask(port, rawQuery(name, "TXT", id), { host: two.host, from }));
+    const got = [];
+    for (let i = 0; i < 8; i++) {
+      got.push(await udpFrame(sets[i][0], two.a, i + 1));
+    }
+    // The 9th over TCP, the 10th over UDP: one count for both.
+    got.push(
+      txt(await askTcp(port, rawQuery(sets[8][0], "TXT", 9), { host: two.host, from: two.a })),
+    );
+    got.push(await udpFrame(sets[9][0], two.a, 10));
+    assert.deepEqual(got, [...Array(8).fill("more"), "busy", "busy"]);
+    // Another source key opens.
+    assert.equal(await udpFrame(sets[10][0], two.b, 11), "more");
+    // Frames of an assembly the source holds are not limited.
+    assert.equal(await udpFrame(sets[0][0], two.a, 12), "more");
   } finally {
     await server.close();
   }
@@ -183,7 +378,7 @@ test("port 0 picks again when TCP holds the port UDP got", async () => {
     try {
       assert.equal(first, false);
       assert.notEqual(server.port, taken);
-      assert.equal(header(await udp(server.port, rawQuery(ZONE, "SOA", 1)))[0], 0);
+      assert.equal(header(await ask(server.port, rawQuery(ZONE, "SOA", 1)))[0], 0);
     } finally {
       await server.close();
     }

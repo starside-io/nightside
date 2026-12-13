@@ -42,6 +42,17 @@ const server = await serveDns({
 
 UDP and TCP on one port. At most 64 open assemblies per zone, each at most the cap, living 600 seconds from its first frame, in memory only; at most 16 TCP connections, each closed after 10 idle seconds, 30 seconds in all or 64 queries. The optional `log` gets the hour and the answer text of each frame, nothing else. `NameServer` and `Assembler` are the same rules without sockets.
 
+### Abuse limits
+
+The limits of spec/carriers/dns.md, N12, on by default. Each applies to a source key: the sender's IPv4 address cut to its first 24 bits, or its IPv6 address cut to its first 56 (an IPv4-mapped IPv6 address counts as the IPv4 address).
+
+- **Response rate**, over UDP: at most 50 answers per second per source key, in bursts of up to 200. A query over the rate is not processed; of every two such queries the first gets the question alone with TC set and no records (a resolver then asks again over TCP), and the second gets nothing. TCP is not counted: its own bounds above apply.
+- **Opening**: at most 8 open assemblies per source key per zone, over UDP and TCP together. A first frame beyond that gets `busy`; frames of an assembly the source key already holds go through. An assembly counts for the key of its first frame until it is done or dropped.
+- **Answer size**, over UDP: at most 4 times the query, and at most its UDP limit; a longer answer is sent as the question alone with TC set.
+- Source keys are kept in memory only, at most 600 seconds after their last query, at most 4,096 of them (the key idle longest is forgotten first). Nothing is banned or logged, and no answer says which limit was hit.
+
+`rate`, `burst` and `maxOpenPerSource` change the numbers (50, 200 and 8); `0` turns that limit off. `sourceKey` cuts an address to its key, for a caller of `NameServer.answer`, which applies the limits to the key it is given.
+
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.
