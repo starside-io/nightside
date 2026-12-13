@@ -4,9 +4,16 @@
 
 import { execFile, spawn } from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+/**
+ * NIGHTSIDE_REQUIRE_BINARIES=1 (CI sets it): nothing may be skipped or
+ * declared not applicable because a binary or a build is missing; each
+ * such case is a failure that names what is missing.
+ */
+export const requireBinaries = process.env.NIGHTSIDE_REQUIRE_BINARIES === "1";
 
 export const hex = (text) => new Uint8Array(Buffer.from(text, "hex"));
 export const toHex = (bytes) => Buffer.from(bytes).toString("hex");
@@ -70,29 +77,91 @@ export function run(file, args, options = {}) {
         resolve({ code: error ? error.code : 0, stdout, stderr: stderr.toString("utf8") });
       },
     );
+    // A child that exits before reading closes the pipe: an EPIPE here is
+    // the child's own answer, read from its exit status above.
+    child.stdin?.on("error", () => {});
     child.stdin?.end();
   });
 }
 
-/** A port the OS reports free right now (the server that uses it binds it next). */
-export async function freePort() {
-  const server = createServer();
+/**
+ * A TCP relay on 127.0.0.1, bound to a port the OS picks and held for as
+ * long as the relay lives. A descriptor must name a drop's port before the
+ * drop starts; the relay's port is that port, and the drop itself listens
+ * on a port of its own choosing (port 0, read back from its output). `to`
+ * points the relay at the drop; until then a connection is closed at
+ * once. Bytes pass unchanged in both directions, half-closes included, so
+ * every check sees exactly what the drop sent.
+ */
+export async function tcpRelay() {
+  const sockets = new Set();
+  let target = null;
+  const track = (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  };
+  const server = createServer({ allowHalfOpen: true }, (client) => {
+    track(client);
+    client.on("error", () => {});
+    if (target === null) {
+      client.destroy();
+      return;
+    }
+    const upstream = connect({ port: target, host: "127.0.0.1", allowHalfOpen: true });
+    track(upstream);
+    upstream.on("error", () => client.destroy());
+    client.on("error", () => upstream.destroy());
+    client.on("close", () => upstream.destroy());
+    upstream.on("close", () => client.destroy());
+    client.pipe(upstream);
+    upstream.pipe(client);
+  });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
-  const { port } = server.address();
-  await new Promise((resolve) => server.close(resolve));
-  return port;
+  return {
+    port: server.address().port,
+    to(port) {
+      target = port;
+    },
+    close: () =>
+      new Promise((resolve) => {
+        for (const s of sockets) {
+          s.destroy();
+        }
+        server.close(() => resolve());
+      }),
+  };
 }
 
 /** Every server child still running, stopped by `stopAll`. */
 const children = new Set();
 
 /**
- * Spawns a server and resolves { port, stop } once its output names the
- * port it listens on, or rejects with its output if it exits first or does
- * not listen within 20 seconds.
+ * The port of the first line of `output` that says the server listens on
+ * 127.0.0.1 (a drop's HTTP line; a `dns listening` line is not it).
+ */
+function listeningPort(output) {
+  for (const line of output.split("\n")) {
+    if (line.startsWith("dns ")) {
+      continue;
+    }
+    const m = line.match(/listening\D*127\.0\.0\.1:(\d+)/);
+    if (m && m[1] !== "0") {
+      return Number(m[1]);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Spawns a server and resolves { port, stop, output, waitFor } once its
+ * output names the port it listens on, or rejects with its output if it
+ * exits first or does not listen within 20 seconds. `waitFor(re, ms)`
+ * resolves the first match of `re` in the server's output as soon as it is
+ * printed, and rejects when the server exits first or after `ms` (20
+ * seconds by default): an event, not a poll.
  */
 export function startServer(file, args) {
   const child = spawn(file, args, { stdio: ["ignore", "pipe", "pipe"] });
@@ -106,17 +175,48 @@ export function startServer(file, args) {
     children.delete(child);
   };
   let output = "";
+  let gone;
+  const waiters = new Set();
+  const waitFor = (re, ms = 20_000) =>
+    new Promise((resolve, reject) => {
+      const waiter = {
+        check() {
+          const m = output.match(re);
+          if (m) {
+            clearTimeout(waiter.timer);
+            waiters.delete(waiter);
+            resolve(m);
+          }
+        },
+        fail(why) {
+          clearTimeout(waiter.timer);
+          waiters.delete(waiter);
+          reject(new Error(`${why} before printing ${re}: ${output.trim()}`));
+        },
+      };
+      waiters.add(waiter);
+      waiter.timer = setTimeout(() => waiter.fail(`${ms} ms passed`), ms);
+      waiter.check();
+      if (waiters.has(waiter) && gone !== undefined) {
+        waiter.fail(gone);
+      }
+    });
   return new Promise((resolve, reject) => {
     const timer = setTimeout(async () => {
       await stop();
       reject(new Error(`did not listen within 20 s: ${output.trim()}`));
     }, 20_000);
+    let listening = false;
     const look = (chunk) => {
       output += chunk;
-      const m = output.match(/listening\D*127\.0\.0\.1:(\d+)/);
-      if (m && m[1] !== "0") {
+      for (const w of [...waiters]) {
+        w.check();
+      }
+      const port = listening ? undefined : listeningPort(output);
+      if (port !== undefined) {
+        listening = true;
         clearTimeout(timer);
-        resolve({ port: Number(m[1]), stop, output: () => output });
+        resolve({ port, stop, output: () => output, waitFor });
       }
     };
     child.stdout.on("data", look);
@@ -124,6 +224,10 @@ export function startServer(file, args) {
     exited.then((code) => {
       clearTimeout(timer);
       children.delete(child);
+      gone = `the server exited with ${code}`;
+      for (const w of [...waiters]) {
+        w.fail(gone);
+      }
       reject(new Error(`exited with ${code}: ${output.trim()}`));
     });
   });

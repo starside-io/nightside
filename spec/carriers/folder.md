@@ -151,4 +151,14 @@ The owner answers by number. Taken as defaults for 0.5 under the owner's standin
 | Sticky directories | POSIX.1-2024, Base Definitions, `<sys/stat.h>`, `S_ISVTX` | Description | [pubs.opengroup.org](https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/sys_stat.h.html) |
 | Base32 | RFC 4648 | 6 | [rfc4648](https://www.rfc-editor.org/rfc/rfc4648.html) |
 
-Not re-fetched for this draft: every source above, and the behavior of particular sync tools and cloud drives (conflict copy names, how long they keep deleted files), which is stated from general knowledge and varies by product and plan.
+Fetched on 14 December 2026 and read through a summary of each page, except where said:
+
+- POSIX.1-2024 (IEEE Std 1003.1-2024, Issue 8), `rename`: the DESCRIPTION requires that a directory entry named `new` stay visible to other threads throughout the rename, naming the old or the new file; the RATIONALE says the action must be atomic. The word "atomic" is in the RATIONALE, not the DESCRIPTION.
+- POSIX.1-2024, `link`, ERRORS: `[EEXIST]` when the second path resolves to an existing directory entry.
+- POSIX.1-2024, `<sys/stat.h>`, DESCRIPTION: `S_ISVTX` is "On directories, restricted deletion flag", under the XSI option. The page gives the name only; who may then delete or rename an entry is in the ERRORS of `unlink()` and `rename()`.
+- Linux man-pages, rename(2), DESCRIPTION, `renameat2()`: `RENAME_NOREPLACE` returns an error if the new path exists (`EEXIST` under ERRORS), Linux 3.15 and later, supported per file system (ext4 from 3.15, btrfs, tmpfs and cifs from 3.17, xfs from 4.0, more from 4.9); a file system that does not support a flag gives `EINVAL`.
+- macOS rename(2), read word for word with `man 2 rename` on macOS 26.6.2: `RENAME_EXCL` (with `renamex_np`, under DESCRIPTION) returns `EEXIST` when the destination exists, on file systems that support it (`VOL_CAP_INT_RENAME_EXCL`).
+- Microsoft Learn, MoveFileExW, read word for word: under Parameters, `dwFlags`, `MOVEFILE_REPLACE_EXISTING` (0x1) replaces an existing `lpNewFileName`. The page does not name the error the call gives without that flag when the target exists. Its Remarks describe a directory where a sender can create files but not delete them (no delete and delete child permission), the Windows counterpart of the sticky folder.
+- RFC 4648: section 6, "Base 32 Encoding", upper case alphabet with padding; section 3.2 lets a referring specification leave padding out.
+
+The citations above were found right; none is changed. Not checked: the behavior of particular sync tools and cloud drives (conflict copy names, how long they keep deleted files), which is stated from general knowledge and varies by product and plan.

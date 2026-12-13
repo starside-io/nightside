@@ -77,22 +77,33 @@ function must(ok, what) {
 }
 
 export async function run(ctx) {
-  const { adapters, maker, root, attempt, record, section } = ctx;
+  const { adapters, maker, root, attempt, record, notApplicable, section } = ctx;
   section(check.title);
   const key = check.key;
   const rust = adapters.find((a) => a.name === "rust");
   const jsAdapter = adapters.find((a) => a.name === "js");
-  const dropBindings = adapters.filter((a) => typeof a.startDrop === "function");
-  if (maker === undefined || rust === undefined || jsAdapter === undefined) {
-    for (const a of adapters) {
-      record(
-        key,
-        [a.name],
-        "several drops",
-        "na",
-        "needs both bindings built: the CLI signs the descriptors and the js library reads what each drop holds",
-      );
+  // The clients are the rust CLI and the js library, by name; any binding
+  // with startDrop is a drop binding, one loaded with --adapter included.
+  const dropBindings = [];
+  for (const a of adapters) {
+    if (typeof a.startDrop === "function") {
+      dropBindings.push(a);
+    } else if (a !== rust && a !== jsAdapter) {
+      notApplicable(key, [a.name], "several drops of this binding", { adapter: a, member: "startDrop" });
     }
+  }
+  const missing = ["rust", "js"].find((n) => !adapters.some((a) => a.name === n));
+  if (missing !== undefined) {
+    for (const a of dropBindings) {
+      notApplicable(key, [a.name], "several drops (the CLI signs, the js library observes)", {
+        suite: "needs-rust-and-js",
+        missing,
+      });
+    }
+    return;
+  }
+  if (maker === undefined) {
+    record(key, adapters.map((a) => a.name), "owner keys", "fail", "no binding can make owner keys");
     return;
   }
   const cliPath = process.env.NIGHTSIDE_CLI ?? join(root, "target/debug/nightside");

@@ -2,23 +2,25 @@
 // The Nightside conformance suite: runs every binding in adapters/ against
 // the test vectors and against every other binding (RELEASING.md, step 4).
 //
-//   node conformance/run.mjs [--vectors DIR] [--only NAME[,NAME]]
+//   node conformance/run.mjs [--vectors DIR] [--only NAME[,NAME]] [--adapter PATH]...
 //
 // Built-in Node modules only. Exits 1 if any check fails. See README.md.
 
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createHash, randomBytes } from "node:crypto";
 import { decode, encode } from "./lib/cbor.mjs";
+import { declaredBy, problem, reasonOf } from "./lib/na.mjs";
 import {
-  freePort,
   hex,
   makeTemp,
   removeTemp,
+  requireBinaries,
   sameBytes,
   stopAll,
+  tcpRelay,
   toHex,
   utf8,
 } from "./lib/util.mjs";
@@ -35,14 +37,16 @@ const root = resolve(here, "..");
 
 // ---------------------------------------------------------------- options
 
-const HELP = `Usage: node conformance/run.mjs [--vectors DIR] [--only NAME[,NAME]]
+const HELP = `Usage: node conformance/run.mjs [--vectors DIR] [--only NAME[,NAME]] [--adapter PATH]...
 
   --vectors DIR   Vectors root (default: test-vectors/v1)
   --only NAMES    Run only these bindings (adapter names, comma separated)
+  --adapter PATH  Load one more adapter module from PATH, a file on this
+                  machine (repeatable); see README.md, "Adapters"
 `;
 
 function options(argv) {
-  const out = { vectors: join(root, "test-vectors/v1"), only: undefined };
+  const out = { vectors: join(root, "test-vectors/v1"), only: undefined, adapters: [] };
   for (let i = 0; i < argv.length; i++) {
     const value = argv[i + 1];
     if (argv[i] === "--vectors" && value !== undefined) {
@@ -50,6 +54,9 @@ function options(argv) {
       i++;
     } else if (argv[i] === "--only" && value !== undefined) {
       out.only = value.split(",");
+      i++;
+    } else if (argv[i] === "--adapter" && value !== undefined) {
+      out.adapters.push(resolve(value));
       i++;
     } else if (argv[i] === "-h" || argv[i] === "--help") {
       process.stdout.write(HELP);
@@ -87,11 +94,69 @@ const CHECKS = {
 };
 const results = [];
 
-function record(check, bindings, name, status, detail = "") {
-  results.push({ check, bindings, name, status, detail });
+/** Bindings found but not built, by name; set by main. */
+const unbuilt = [];
+
+/**
+ * Records a case. A not applicable case is recorded through
+ * `notApplicable` only, which carries its reason; "na" here with a bare
+ * string has no declared reason and is recorded as a failure.
+ */
+function record(check, bindings, name, status, detail = "", extra = {}) {
+  if (status === "na" && extra.reason === undefined) {
+    record(check, bindings, name, "fail", `not applicable with no declared reason (${detail || "none"})`);
+    return;
+  }
+  results.push({ check, bindings, name, status, detail, ...extra });
   const tag = { pass: "ok  ", fail: "FAIL", na: "n/a " }[status];
   const who = label(check, bindings).padEnd(12);
   process.stdout.write(`  ${tag}  ${who} ${name}${detail ? `: ${detail}` : ""}\n`);
+}
+
+/**
+ * Records a case as not applicable for the reason `why` (lib/na.mjs):
+ * `{ adapter, member }` when the adapter gives a reason string for the
+ * member the case needs, or `{ suite, ... }` for one of the suite's own
+ * reasons. A case whose reason does not stand (none declared, or the
+ * adapter says it supports what it lacks, or a binding it needs is not
+ * built) is recorded as a failure instead. No case is ever a pass for
+ * want of running.
+ */
+function notApplicable(check, bindings, name, why) {
+  const wrong = problem(why, { requireBinaries, unbuilt });
+  if (wrong !== undefined) {
+    record(check, bindings, name, "fail", `not applicable, and that is not allowed: ${wrong}`);
+    return;
+  }
+  const reason = reasonOf(why);
+  const by = declaredBy(why);
+  record(check, bindings, name, "na", reason, { reason, by });
+}
+
+/** An operation (function) or a group of them (object) is offered. */
+const offers = (adapter, member) => {
+  let value = adapter;
+  for (const key of member.split(".")) {
+    value = value?.[key];
+  }
+  return typeof value === "function" || (typeof value === "object" && value !== null);
+};
+
+/**
+ * The adapters that offer every member of `members`; each other adapter
+ * gets one not applicable case, `what`, for the first member it lacks.
+ */
+function ableFor(adapters, check, members, what) {
+  const able = [];
+  for (const a of adapters) {
+    const lacks = members.find((m) => !offers(a, m));
+    if (lacks === undefined) {
+      able.push(a);
+    } else {
+      notApplicable(check, [a.name], what, { adapter: a, member: lacks });
+    }
+  }
+  return able;
 }
 
 async function attempt(check, bindings, name, fn) {
@@ -297,7 +362,10 @@ async function checkVectors(adapters, v) {
         );
       }
     } else {
-      record("vectors", [a.name], `encoding vectors (${encodingCount})`, "na", a.decode);
+      notApplicable("vectors", [a.name], `encoding vectors (${encodingCount})`, {
+        adapter: a,
+        member: "decode",
+      });
     }
 
     // Signed descriptors: decode, verify, fingerprint.
@@ -339,6 +407,20 @@ async function checkVectors(adapters, v) {
 
     // Drop descriptors: the drop starts or refuses as listed.
     if (typeof a.startDrop !== "function") {
+      notApplicable(
+        "vectors",
+        [a.name],
+        `drop vectors (${v.http.descriptors.length} descriptors, ${v.http.messages.length} messages)`,
+        { adapter: a, member: "startDrop" },
+      );
+      continue;
+    }
+    if (typeof a.dropStarts !== "function") {
+      notApplicable("vectors", [a.name], `drop descriptors (${v.http.descriptors.length})`, {
+        adapter: a,
+        member: "dropStarts",
+      });
+      await dropMessages(a, v);
       continue;
     }
     for (const e of v.http.descriptors) {
@@ -360,11 +442,13 @@ async function dropMessages(a, v) {
     );
     const label = `http message ${m.name}`;
     if (refused) {
-      record("vectors", [a.name], label, "na", `a drop refuses to start with ${m.descriptor}`);
+      notApplicable("vectors", [a.name], `${label} (${m.descriptor})`, {
+        suite: "descriptor-refused",
+      });
     } else if (m.via !== null && typeof a.dropVia === "string") {
-      record("vectors", [a.name], label, "na", a.dropVia);
+      notApplicable("vectors", [a.name], label, { adapter: a, member: "dropVia" });
     } else if (!m.room && typeof a.dropNoRoom === "string") {
-      record("vectors", [a.name], label, "na", a.dropNoRoom);
+      notApplicable("vectors", [a.name], label, { adapter: a, member: "dropNoRoom" });
     } else {
       const key = `${m.descriptorPath} ${m.room}`;
       groups.set(key, [...(groups.get(key) ?? []), m]);
@@ -419,27 +503,98 @@ async function dropMessages(a, v) {
 
 // ---------------------------------------------------------------- check 2
 
-function checkDeterministic(adapters, v) {
+/** 32 bytes of fixed entropy for check 2, from a label; the last byte is 0x01 (see below). */
+const fixedEntropy = (label) => {
+  const bytes = createHash("sha256").update(`nightside conformance check 2 ${label}`).digest();
+  bytes[31] = 0x01;
+  return bytes.toString("hex");
+};
+
+/**
+ * Check 2, deterministic sealing, in two parts.
+ *
+ * - The sealed vectors byte for byte, for a binding with `sealVector`. No
+ *   binding has it: each vector's seed fed nightside-core's HMAC-DRBG,
+ *   which spec/sealing.md S10 leaves to the implementation, and the
+ *   vectors seal to bare recipient keys with `media` on the text part,
+ *   which no binding's seal takes (README.md, "Check 2").
+ * - One message with a receipt, sealed to one owner with the same given
+ *   entropy, for each binding with `deterministicSeal`: the same bytes
+ *   twice, other bytes with other entropy, an envelope its own binding
+ *   opens to the text, and the same bytes from every such binding.
+ *
+ * The entropy's last byte is 0x01 because the Rust binding's entry point
+ * (receipt-tool `seal`) sets that byte to 0x01 itself.
+ */
+async function checkDeterministic(adapters, v, maker, vectorsRoot) {
   section(CHECKS.deterministic);
-  for (const a of adapters) {
-    if (typeof a.deterministicSeal === "string") {
-      record(
-        "deterministic",
-        [a.name],
-        `sealed vectors (${v.sealed.valid.length})`,
-        "na",
-        a.deterministicSeal,
+  for (const a of ableFor(
+    adapters,
+    "deterministic",
+    ["sealVector"],
+    `sealed vectors (${v.sealed.valid.length}) byte for byte`,
+  )) {
+    for (const e of v.sealed.valid) {
+      await attempt("deterministic", [a.name], `sealed/${e.file} byte for byte`, async () =>
+        sameBytes("envelope", await a.sealVector(e.sidecar), new Uint8Array(readFileSync(e.path))),
       );
     }
+  }
+  const able = ableFor(
+    adapters,
+    "deterministic",
+    ["deterministicSeal"],
+    "one message sealed with given entropy, byte for byte",
+  );
+  if (able.length === 0 || maker === undefined) {
+    return;
+  }
+  const owner = await maker.makeOwner("https://drop.example.test/v1");
+  const phraseHex = Buffer.from(readJson(join(vectorsRoot, "reply/xwing/vector.json")).phrase).toString("hex");
+  const text = "Meet at the north gate at nine. Write back.";
+  const input = (label) => ({ phraseHex, text, entropyHex: fixedEntropy(label) });
+  const sealed = new Map();
+  for (const a of able) {
+    await attempt("deterministic", [a.name], "same message and entropy, same bytes; other entropy, other bytes", async () => {
+      const first = await a.deterministicSeal(owner, input("first"));
+      sameBytes("sealed again with the same entropy", await a.deterministicSeal(owner, input("first")), first);
+      const other = await a.deterministicSeal(owner, input("second"));
+      if (Buffer.from(other).equals(Buffer.from(first))) {
+        throw new Error("other entropy gave the same envelope: the given entropy is not what seals");
+      }
+      if (typeof a.open === "function") {
+        const opened = await a.open(first, owner.keys);
+        if (opened.type !== "tip/v1" || opened.parts.length !== 1) {
+          throw new Error(`opens to ${opened.type} with ${opened.parts.length} parts`);
+        }
+        sameBytes("opened text", opened.parts[0].bytes, utf8(text));
+      }
+      sealed.set(a.name, first);
+      return `${first.length} bytes`;
+    });
+  }
+  if (able.length > 1) {
+    const names = able.map((a) => a.name);
+    await attempt("deterministic", names, "same bytes from every binding", () => {
+      if (sealed.size !== able.length) {
+        throw new Error("a binding gave no envelope");
+      }
+      const [[firstName, first], ...rest] = [...sealed.entries()];
+      for (const [name, bytes] of rest) {
+        sameBytes(`${name} against ${firstName}`, bytes, first);
+      }
+    });
   }
 }
 
 // ---------------------------------------------------------------- check 3
 
-async function checkCross(adapters, maker) {
+async function checkCross(all, maker) {
   section(CHECKS.cross);
   const owner = await maker.makeOwner("https://drop.example.test/v1");
-  for (const sealer of adapters) {
+  const sealers = ableFor(all, "cross", ["seal"], "seal for every opener");
+  const adapters = ableFor(all, "cross", ["open"], "open what every sealer sealed");
+  for (const sealer of sealers) {
     for (const suite of SUITES) {
       for (const message of MESSAGES) {
         let envelope;
@@ -473,34 +628,55 @@ async function checkCross(adapters, maker) {
 
 // ---------------------------------------------------------------- check 4
 
-async function checkCarrier(adapters, maker) {
+/**
+ * Starts a drop of `host` for a fresh owner whose descriptor names the
+ * port of a relay already bound (lib/util.mjs, `tcpRelay`): the drop binds
+ * a port of its own and the relay forwards to it, so no port is picked
+ * and then bound later by another process. Resolves `{ server, relay,
+ * owner, address, port, close }`, `port` being the relay's, the one every
+ * request goes to.
+ */
+async function dropBehindRelay(host, maker, { form, ...options }) {
+  const relay = await tcpRelay();
+  try {
+    const port = relay.port;
+    const address = `https://127.0.0.1:${port}/v1`;
+    const owner = await maker.makeOwner(address, form === undefined ? {} : { form });
+    const server = await host.startDrop(owner.descriptorPath, options);
+    relay.to(server.port);
+    const close = async () => {
+      await server.stop();
+      await relay.close();
+    };
+    return { server, relay, owner, address, port, close };
+  } catch (e) {
+    await relay.close();
+    throw e;
+  }
+}
+
+async function checkCarrier(all, maker) {
   section(CHECKS.carrier);
+  const adapters = ableFor(
+    ableFor(all, "carrier", ["client"], "owner client against every drop"),
+    "carrier",
+    ["startDrop"],
+    "drop for every client",
+  );
   const message = MESSAGES[2];
   const withFrom = { ...message, name: "carrier", from: "Ada, ada@example.com" };
   for (const client of adapters) {
     for (const host of adapters) {
       const who = [client.name, host.name];
       const step = (name, fn) => attempt("carrier", who, name, fn);
-      let server;
-      let owner;
-      let address;
-      // The descriptor names the drop's port, so the port is picked first;
-      // if another process takes it in between, try once more.
-      for (let tries = 0; tries < 2 && server === undefined; tries++) {
-        const port = await freePort();
-        address = `https://127.0.0.1:${port}/v1`;
-        owner = await maker.makeOwner(address);
-        try {
-          server = await host.startDrop(owner.descriptorPath, { port, dir: makeTemp("carrier") });
-        } catch (e) {
-          if (tries === 1) {
-            record("carrier", who, "drop starts", "fail", oneLine(e));
-          }
-        }
-      }
-      if (server === undefined) {
+      let started;
+      try {
+        started = await dropBehindRelay(host, maker, { dir: makeTemp("carrier") });
+      } catch (e) {
+        record("carrier", who, "drop starts", "fail", oneLine(e));
         continue;
       }
+      const { owner, address } = started;
       try {
         const session = await client.client.session(owner, address);
         const steps = client.client.steps;
@@ -545,7 +721,7 @@ async function checkCarrier(adapters, maker) {
           }
         });
       } finally {
-        await server.stop();
+        await started.close();
       }
     }
   }
@@ -587,14 +763,7 @@ function sameResults(results) {
  */
 async function checkArmor(adapters, v) {
   section(CHECKS.armor);
-  const able = [];
-  for (const a of adapters) {
-    if (typeof a.armor === "object") {
-      able.push(a);
-    } else {
-      record("armor", [a.name], "armor vectors", "na", a.armor ?? "no armor operations");
-    }
-  }
+  const able = ableFor(adapters, "armor", ["armor"], "armor vectors");
   const names = able.map((a) => a.name);
 
   for (const s of v.sealed.valid) {
@@ -659,19 +828,6 @@ async function checkArmor(adapters, v) {
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 const sha256 = (bytes) => new Uint8Array(createHash("sha256").update(bytes).digest());
 
-/** The bindings with `member` as an object; the others get one n/a record. */
-function ableFor(adapters, check, member, what) {
-  const able = [];
-  for (const a of adapters) {
-    if (typeof a[member] === "object") {
-      able.push(a);
-    } else {
-      record(check, [a.name], what, "na", a[member] ?? `no ${member} operations`);
-    }
-  }
-  return able;
-}
-
 /** Each named field of `got` equals the same field of `want`. */
 function sameValues(got, want, keys) {
   for (const key of keys) {
@@ -719,7 +875,7 @@ const DERIVED = [
  */
 async function checkReceipts(adapters, v) {
   section(CHECKS.receipts);
-  for (const a of ableFor(adapters, "receipts", "receipts", "receipt vectors")) {
+  for (const a of ableFor(adapters, "receipts", ["receipts"], "receipt vectors")) {
     for (const d of v.receipt.derive) {
       await attempt("receipts", [a.name], `derive receipt/${d.name}`, async () => {
         const want = readJson(d.path);
@@ -761,7 +917,7 @@ const replyKeys = (vector) => ({
  */
 async function checkReplies(adapters, v) {
   section(CHECKS.replies);
-  for (const a of ableFor(adapters, "replies", "replies", "reply vectors")) {
+  for (const a of ableFor(adapters, "replies", ["replies"], "reply vectors")) {
     for (const r of v.reply.valid) {
       const sidecar = readJson(r.paths.vector);
       const keys = replyKeys(sidecar);
@@ -835,7 +991,7 @@ async function checkDiscovery(adapters, v) {
   section(CHECKS.discovery);
   const d = v.discovery;
   const or = (x) => (x === null || x === undefined ? "-" : String(x));
-  for (const a of ableFor(adapters, "discovery", "discovery", "discovery vectors")) {
+  for (const a of ableFor(adapters, "discovery", ["discovery"], "discovery vectors")) {
     if (d.addresses !== undefined) {
       for (const c of readJson(d.addresses.path).cases) {
         await attempt("discovery", [a.name], `address ${c.name}`, async () => {
@@ -990,7 +1146,7 @@ const sameFields = (what, got, want) => {
  */
 async function checkNoScript(adapters, v, maker) {
   section(CHECKS.noscript);
-  const drops = adapters.filter((a) => typeof a.startDrop === "function");
+  const drops = ableFor(adapters, "noscript", ["startDrop"], "no-script vectors and the drop of the cross cases");
   const answers = new Map();
   for (const a of drops) {
     const mine = new Map();
@@ -999,9 +1155,9 @@ async function checkNoScript(adapters, v, maker) {
     for (const r of v.noscript.requests) {
       const label = `no-script ${r.name}`;
       if (r.via !== null && typeof a.dropVia === "string") {
-        record("noscript", [a.name], label, "na", a.dropVia);
+        notApplicable("noscript", [a.name], label, { adapter: a, member: "dropVia" });
       } else if (!r.room && typeof a.dropNoRoom === "string") {
-        record("noscript", [a.name], label, "na", a.dropNoRoom);
+        notApplicable("noscript", [a.name], label, { adapter: a, member: "dropNoRoom" });
       } else {
         const key = `${r.descriptorPath} ${r.room} ${r.no_script}`;
         groups.set(key, [...(groups.get(key) ?? []), r]);
@@ -1097,31 +1253,17 @@ async function checkNoScript(adapters, v, maker) {
   const sent = new Uint8Array(
     readFileSync(v.noscript.pages.find((p) => p.name === "sent")?.path ?? ""),
   );
-  const sealers = adapters.filter((a) => typeof a.seal === "function" && typeof a.armor === "object");
-  const owners = adapters.filter((a) => a.client !== undefined);
+  const sealers = ableFor(adapters, "noscript", ["seal", "armor"], "sealed and handed to every drop by paste and by file");
+  const owners = ableFor(adapters, "noscript", ["client"], "owner client of what was pasted or uploaded");
   for (const host of drops) {
-    let server;
-    let owner;
-    let address;
-    for (let tries = 0; tries < 2 && server === undefined; tries++) {
-      const port = await freePort();
-      address = `https://127.0.0.1:${port}/v1`;
-      owner = await maker.makeOwner(address);
-      try {
-        server = await host.startDrop(owner.descriptorPath, {
-          port,
-          dir: makeTemp("noscript-cross"),
-          noScript: true,
-        });
-      } catch (e) {
-        if (tries === 1) {
-          record("noscript", [host.name], "drop starts with --no-script", "fail", oneLine(e));
-        }
-      }
-    }
-    if (server === undefined) {
+    let started;
+    try {
+      started = await dropBehindRelay(host, maker, { dir: makeTemp("noscript-cross"), noScript: true });
+    } catch (e) {
+      record("noscript", [host.name], "drop starts with --no-script", "fail", oneLine(e));
       continue;
     }
+    const { owner, address, port } = started;
     try {
       for (const sealer of sealers) {
         let envelope;
@@ -1159,10 +1301,10 @@ async function checkNoScript(adapters, v, maker) {
               `sealed by ${sealer.name}, ${way} to ${host.name}, read by ${client.name}`,
               async () => {
                 const got = await exchange(
-                  server.port,
+                  port,
                   "POST",
                   path,
-                  { Host: `127.0.0.1:${server.port}`, "Content-Type": FORM_TYPE },
+                  { Host: `127.0.0.1:${port}`, "Content-Type": FORM_TYPE },
                   body,
                 );
                 if (got.status !== 200) {
@@ -1189,7 +1331,7 @@ async function checkNoScript(adapters, v, maker) {
         }
       }
     } finally {
-      await server.stop();
+      await started.close();
     }
   }
 }
@@ -1309,9 +1451,7 @@ function firstBitmap(body) {
  */
 async function checkUploads(adapters, v, root) {
   section(CHECKS.uploads);
-  const drops = adapters.filter(
-    (a) => typeof a.startDrop === "function" && typeof a.chunkFiles === "function",
-  );
+  const drops = ableFor(adapters, "uploads", ["startDrop", "chunkFiles"], "upload scenarios");
   const answers = new Map();
   for (const a of drops) {
     const mine = new Map();
@@ -1453,6 +1593,7 @@ async function checkUploads(adapters, v, root) {
  */
 async function checkFormBundle(adapters, maker) {
   const dist = join(root, "packages/form/dist");
+  // A binding without startDrop has its not applicable case in checkNoScript.
   const drops = adapters.filter((a) => typeof a.startDrop === "function");
   let pins;
   try {
@@ -1478,10 +1619,13 @@ async function checkFormBundle(adapters, maker) {
   const answers = new Map();
   for (const a of drops) {
     await attempt("noscript", [a.name], "form bundle with its on-demand modules (decision 78)", async () => {
-      const port = await freePort();
-      const address = `https://127.0.0.1:${port}/v1`;
-      const owner = await maker.makeOwner(address, { form: pins.sha256 });
-      const server = await a.startDrop(owner.descriptorPath, { port, dir: makeTemp("bundle"), formBundle: bundle });
+      const started = await dropBehindRelay(a, maker, {
+        form: pins.sha256,
+        dir: makeTemp("bundle"),
+        formBundle: bundle,
+      });
+      const { address, port } = started;
+      const server = { stop: started.close };
       const mine = [];
       try {
         const scriptUrl = new URL(`${address}/${pins.script}`);
@@ -1608,9 +1752,7 @@ function checkReceiptStore(entries, s) {
  */
 async function checkDropReceipts(adapters, v, root, maker) {
   section(CHECKS.dropReceipts);
-  const drops = adapters.filter(
-    (a) => typeof a.startDrop === "function" && typeof a.storeEntries === "function",
-  );
+  const drops = ableFor(adapters, "dropReceipts", ["startDrop", "storeEntries"], "receipt scenarios on the drop");
   const answers = new Map();
   for (const a of drops) {
     const mine = new Map();
@@ -1678,30 +1820,25 @@ async function checkDropReceipts(adapters, v, root, maker) {
   }
 
   // The round trip.
-  const tools = adapters.filter((a) => typeof a.receipts?.seal === "function");
-  for (const a of adapters.filter((a) => typeof a.receipts?.seal !== "function")) {
-    record(
-      "dropReceipts",
-      [a.name],
-      "seal with a receipt, reply and open the reply",
-      "na",
-      typeof a.receipts === "string" ? a.receipts : "no receipt sealing in this binding",
-    );
-  }
+  const tools = ableFor(
+    adapters,
+    "dropReceipts",
+    ["receipts", "receipts.seal", "receipts.reply", "replies"],
+    "seal with a receipt, reply and open the reply",
+  );
+  const clients = ableFor(adapters, "dropReceipts", ["client"], "owner client of the round trip");
   if (maker === undefined) {
     return;
   }
   const phraseHex = Buffer.from(readJson(join(root, "reply/xwing/vector.json")).phrase).toString("hex");
-  const clients = adapters.filter((a) => a.client !== undefined);
   for (const tool of tools) {
     for (const host of drops) {
       for (const client of clients) {
         const who = [tool.name, client.name, host.name];
         await attempt("dropReceipts", who, "round trip: receipt held, acknowledged, replied, opened", async () => {
-          const port = await freePort();
-          const address = `https://127.0.0.1:${port}/v1`;
-          const owner = await maker.makeOwner(address);
-          const server = await host.startDrop(owner.descriptorPath, { port, dir: makeTemp("round") });
+          const started = await dropBehindRelay(host, maker, { dir: makeTemp("round") });
+          const { owner, address, port } = started;
+          const server = { stop: started.close };
           const headers = { Host: `127.0.0.1:${port}` };
           try {
             const text = "Meet at the north gate at nine. Write back.";
@@ -1863,17 +2000,26 @@ function summary(adapters) {
   }
 
   const na = results.filter((r) => r.status === "na");
+  process.stdout.write("\n  Not applicable, per binding (cases, in how many checks):\n");
+  for (const n of names) {
+    const mine = na.filter((r) => r.bindings.includes(n));
+    const checks = new Set(mine.map((r) => r.check));
+    process.stdout.write(
+      `    ${n}: ${mine.length} case${mine.length === 1 ? "" : "s"} in ${checks.size} check${checks.size === 1 ? "" : "s"}` +
+        `${checks.size === 0 ? "" : ` (${[...checks].map((c) => CHECKS[c].split(" ")[0]).join(", ")})`}\n`,
+    );
+  }
   if (na.length > 0) {
-    process.stdout.write("\n  Not applicable:\n");
+    process.stdout.write("\n  Not applicable, with the reason and who declared it:\n");
     const seen = new Set();
     for (const r of na) {
-      const key = `${r.bindings.join(",")} ${r.check} ${r.detail}`;
+      const key = `${r.bindings.join(",")} ${r.check} ${r.reason}`;
       if (!seen.has(key)) {
         seen.add(key);
-        const n = na.filter((x) => `${x.bindings.join(",")} ${x.check} ${x.detail}` === key);
+        const n = na.filter((x) => `${x.bindings.join(",")} ${x.check} ${x.reason}` === key);
         const what = n.length === 1 ? r.name : `${n.length} cases`;
         process.stdout.write(
-          `    ${r.bindings.join(",")}, ${CHECKS[r.check]}, ${what}: ${r.detail}\n`,
+          `    ${r.bindings.join(",")}, ${CHECKS[r.check]}, ${what}: ${r.reason} [${r.by}]\n`,
         );
       }
     }
@@ -1890,21 +2036,68 @@ function summary(adapters) {
 
 // ---------------------------------------------------------------- main
 
+/**
+ * The built-in adapters (every .mjs file of adapters/), then each module
+ * given with --adapter, in order. A module given with --adapter is read
+ * from that path on this machine only: nothing is fetched. Each must
+ * export `create(root)`, and every adapter's `name` must be its own.
+ */
+async function loadAdapters(paths) {
+  const adapterDir = join(here, "adapters");
+  const modules = readdirSync(adapterDir)
+    .filter((f) => f.endsWith(".mjs"))
+    .sort()
+    .map((f) => join(adapterDir, f));
+  for (const path of paths) {
+    if (!existsSync(path)) {
+      throw new Error(`--adapter ${path}: no such file`);
+    }
+    modules.push(path);
+  }
+  const all = [];
+  for (const path of modules) {
+    const module = await import(pathToFileURL(path).href);
+    if (typeof module.create !== "function") {
+      throw new Error(`${path}: an adapter module must export create(root)`);
+    }
+    const a = module.create(root);
+    if (typeof a?.name !== "string" || !/^[a-z0-9-]+$/.test(a.name)) {
+      throw new Error(`${path}: create(root) must return an object whose name is lower-case letters, digits or hyphens`);
+    }
+    if (all.some((b) => b.name === a.name)) {
+      throw new Error(`${path}: another adapter is already named ${a.name}`);
+    }
+    if (typeof a.available !== "function") {
+      throw new Error(`${path}: the ${a.name} adapter has no available()`);
+    }
+    if (a.supports !== undefined && !(Array.isArray(a.supports) && a.supports.every((s) => typeof s === "string"))) {
+      throw new Error(`${path}: supports must be an array of member names`);
+    }
+    all.push(a);
+  }
+  return all;
+}
+
 async function main() {
   const started = Date.now();
   const opts = options(process.argv.slice(2));
-  const adapterDir = join(here, "adapters");
-  const all = [];
-  for (const file of readdirSync(adapterDir)
-    .filter((f) => f.endsWith(".mjs"))
-    .sort()) {
-    all.push((await import(pathToFileURL(join(adapterDir, file)).href)).create(root));
-  }
+  const all = await loadAdapters(opts.adapters);
   const adapters = all.filter((a) => opts.only === undefined || opts.only.includes(a.name));
   process.stdout.write(`Nightside conformance: ${adapters.map((a) => a.name).join(", ")}\n`);
   process.stdout.write(`vectors: ${opts.vectors}\n`);
+  if (opts.adapters.length > 0) {
+    process.stdout.write(`adapters loaded with --adapter: ${opts.adapters.join(", ")}\n`);
+  }
+  if (requireBinaries) {
+    process.stdout.write("NIGHTSIDE_REQUIRE_BINARIES=1: a binding that is not built fails every check\n");
+  }
 
   const ready = [];
+  for (const a of all) {
+    if (a.available() !== null) {
+      unbuilt.push(a.name);
+    }
+  }
   for (const a of adapters) {
     const missing = a.available();
     if (missing === null) {
@@ -1918,10 +2111,10 @@ async function main() {
 
   const v = loadVectors(opts.vectors, CARRIERS);
   await checkVectors(ready, v);
-  checkDeterministic(ready, v);
   // Owner keys and descriptors come from the first built binding that can
   // make them, even one --only leaves out.
   const maker = all.find((a) => typeof a.makeOwner === "function" && a.available() === null);
+  await checkDeterministic(ready, v, maker, opts.vectors);
   if (maker === undefined) {
     record(
       "cross",
@@ -1933,10 +2126,7 @@ async function main() {
   } else {
     process.stdout.write(`\nowner keys and descriptors for checks 3 and 4: ${maker.name}\n`);
     await checkCross(ready, maker);
-    await checkCarrier(
-      ready.filter((a) => a.client !== undefined && a.startDrop),
-      maker,
-    );
+    await checkCarrier(ready, maker);
   }
   await checkArmor(ready, v);
   if (maker !== undefined) {
@@ -1956,12 +2146,22 @@ async function main() {
       vectorsRoot: opts.vectors,
       root,
       record,
+      notApplicable,
       attempt,
       rejects,
       section,
     });
   }
-  await severalDrops.run({ adapters: ready, maker, root, record, attempt, rejects, section });
+  await severalDrops.run({
+    adapters: ready,
+    maker,
+    root,
+    record,
+    notApplicable,
+    attempt,
+    rejects,
+    section,
+  });
   const failed = summary(adapters);
   process.stdout.write(`\n  ${((Date.now() - started) / 1000).toFixed(1)} s\n`);
   return failed;

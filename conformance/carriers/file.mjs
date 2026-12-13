@@ -18,7 +18,11 @@
 //   descriptors, or undefined), `vectors`, `vectorsRoot`, `root` (the
 //   repository), and `record`, `attempt`, `rejects` and `section` as
 //   run.mjs defines them; record and attempt take `check.key` as their
-//   check. A binding's glue for this carrier lives in this file, not in
+//   check. `notApplicable(check, bindings, name, why)` records a case that
+//   does not apply, with a reason lib/na.mjs accepts (a bare "na" through
+//   `record` is a failure). Every binding in `adapters` gets cases or a
+//   not applicable case with its reason: nothing is skipped silently.
+//   A binding's glue for this carrier lives in this file, not in
 //   adapters/.
 //
 // The glue of each binding:
@@ -324,12 +328,16 @@ function jsGlue(root, adapter) {
 const GLUE = { rust: rustGlue, js: jsGlue };
 
 export async function run(ctx) {
-  const { adapters, vectors, record, attempt, section } = ctx;
+  const { adapters, vectors, notApplicable, attempt, section } = ctx;
   section(check.title);
   const able = [];
   for (const a of adapters) {
     if (GLUE[a.name] === undefined) {
-      record(check.key, [a.name], "file carrier vectors", "na", "no glue for this binding");
+      notApplicable(check.key, [a.name], "file carrier vectors", {
+        suite: "glue-by-name",
+        adapter: a,
+        need: "glue:file",
+      });
     } else {
       able.push({ name: a.name, glue: GLUE[a.name](ctx.root, a) });
     }
