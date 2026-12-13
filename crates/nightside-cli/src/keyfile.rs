@@ -1,29 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 //! The key file: the owner's private keys, in one plain file.
 //!
-//! This is a CLI-private format, not a wire object, and not part of the
-//! protocol. It is deterministic CBOR written and read with the core codec
-//! (`nightside_core::cbor`), with the same strictness as every wire
-//! object: unknown keys, missing keys and trailing bytes are rejected.
-//!
-//! ```text
-//! key-file = {
-//!   1 => 1,                                ; version of this format
-//!   2 => { -19 => bstr .size 32,           ; owner Ed25519 seed
-//!          -50 => bstr .size 32 },         ; owner ML-DSA-87 seed (xi)
-//!   3 => [+ device],                       ; device (recipient) keys
-//! }
-//! device = {
-//!   1 => bstr .size (1..16),               ; kid
-//!   2 => { + suite-id => bstr .size 32 },  ; private KEM seed per suite
-//!   3 => { + suite-id => bstr },           ; public key per suite
-//! }
-//! ```
-//!
-//! The owner public key is derived from the two seeds. Device public keys
-//! are stored next to their private seeds, because `nightside-core` has no
-//! call that derives a recipient public key from its private key. Kids are
-//! unique, and keys 2 and 3 of a device hold the same suites.
+//! The format, its decoder and its encoder are
+//! `nightside_core::key_file`, which the owner WebAssembly build behind
+//! `@starside-io/nightside` uses too, so the file has one decoder. This
+//! module adds what needs the operating system: generating keys from OS
+//! entropy, and reading and writing the file.
 //!
 //! The file is created with mode 0600 and never overwritten; a key file
 //! that group or others can access is refused on unix. There is no
@@ -31,21 +13,18 @@
 
 use std::fs::File;
 use std::io::Read;
+use std::ops::Deref;
 use std::path::Path;
 
-use nightside_core::cbor::{self, Decoder};
+pub use nightside_core::key_file::{Device, KEY_FILE_VERSION, SuiteKey};
 use nightside_core::{
-    Error, Fingerprint, Kid, OwnerKey, OwnerPrivateKey, PrivateKey, RecipientKey, SigAlg, SuiteId,
-    generate_key_pair, generate_owner_keys, public_key_len,
+    Error, Fingerprint, Kid, SuiteId, generate_key_pair, generate_owner_keys, key_file,
 };
 use zeroize::Zeroizing;
 
 use crate::entropy::{entropy, public_bytes};
 use crate::error::CliError;
 use crate::files::{Mode, create_file};
-
-/// The version of the key file format this crate reads and writes.
-pub const KEY_FILE_VERSION: u64 = 1;
 
 /// The key file name inside the key directory.
 pub const KEY_FILE_NAME: &str = "key.cbor";
@@ -59,38 +38,16 @@ pub const NEW_KID_LEN: usize = 8;
 /// The largest key file read, in bytes. A real one is about 3 KiB.
 const MAX_KEY_FILE_LEN: u64 = 1 << 20;
 
-/// One device key for one suite.
+/// A decoded key file ([`key_file::KeyFile`]), with the CLI's errors.
 #[derive(Debug)]
-pub struct SuiteKey {
-    /// The suite.
-    pub suite: SuiteId,
-    /// The private key, wiped on drop.
-    pub private_key: PrivateKey,
-    /// The public key, as published in a descriptor recipient's `keys`.
-    pub public_key: Vec<u8>,
-}
+pub struct KeyFile(key_file::KeyFile);
 
-/// One device (a descriptor recipient): its kid and its keys.
-#[derive(Debug)]
-pub struct Device {
-    /// The kid published in the descriptor.
-    pub kid: Kid,
-    /// One key per suite, in encoded suite order.
-    pub keys: Vec<SuiteKey>,
-}
+impl Deref for KeyFile {
+    type Target = key_file::KeyFile;
 
-impl Device {
-    /// The key for `suite`, if this device has one.
-    pub fn key(&self, suite: SuiteId) -> Option<&SuiteKey> {
-        self.keys.iter().find(|k| k.suite == suite)
+    fn deref(&self) -> &key_file::KeyFile {
+        &self.0
     }
-}
-
-/// A decoded key file.
-#[derive(Debug)]
-pub struct KeyFile {
-    owner: OwnerPrivateKey,
-    devices: Vec<Device>,
 }
 
 impl KeyFile {
@@ -109,142 +66,29 @@ impl KeyFile {
                 public_key: pair.public_key,
             });
         }
-        let file = Self {
-            owner: owner.private,
-            devices: vec![Device { kid, keys }],
-        };
-        file.validate().map_err(CliError::failure)?;
-        Ok(file)
-    }
-
-    /// The owner private key.
-    pub fn owner(&self) -> &OwnerPrivateKey {
-        &self.owner
-    }
-
-    /// The owner public key, derived from the seeds.
-    pub fn owner_public(&self) -> OwnerKey {
-        self.owner.public_key()
+        key_file::KeyFile::new(owner.private, vec![Device { kid, keys }])
+            .map(Self)
+            .map_err(|e| CliError::failure(e.to_string()))
     }
 
     /// The owner fingerprint.
     pub fn fingerprint(&self) -> Result<Fingerprint, CliError> {
-        Fingerprint::of(&self.owner_public()).map_err(core("cannot compute the fingerprint"))
-    }
-
-    /// The devices, in file order.
-    pub fn devices(&self) -> &[Device] {
-        &self.devices
-    }
-
-    /// Every device key, in the form `nightside_core::open` takes.
-    pub fn recipient_keys(&self) -> Vec<RecipientKey<'_>> {
-        self.devices
-            .iter()
-            .flat_map(|d| {
-                d.keys.iter().map(|k| RecipientKey {
-                    kid: d.kid.clone(),
-                    private_key: &k.private_key,
-                })
-            })
-            .collect()
+        self.0
+            .fingerprint()
+            .map_err(core("cannot compute the fingerprint"))
     }
 
     /// The deterministic CBOR of this key file. The buffer is wiped on
     /// drop.
     pub fn encode(&self) -> Result<Zeroizing<Vec<u8>>, CliError> {
-        let bytes = cbor::encode(|e| {
-            e.map(|m| {
-                m.uint(1, KEY_FILE_VERSION)?;
-                m.entry(2, |e| {
-                    e.map(|m| {
-                        m.bytes(SigAlg::Ed25519.to_wire(), self.owner.ed25519_bytes())?;
-                        m.bytes(SigAlg::MlDsa87.to_wire(), self.owner.ml_dsa_87_bytes())
-                    })
-                })?;
-                m.entry(3, |e| {
-                    e.array(|e| {
-                        for device in &self.devices {
-                            e.map(|m| {
-                                m.bytes(1, device.kid.as_bytes())?;
-                                m.entry(2, |e| {
-                                    e.map(|m| {
-                                        for k in &device.keys {
-                                            m.bytes(k.suite.into(), k.private_key.as_bytes())?;
-                                        }
-                                        Ok(())
-                                    })
-                                })?;
-                                m.entry(3, |e| {
-                                    e.map(|m| {
-                                        for k in &device.keys {
-                                            m.bytes(k.suite.into(), &k.public_key)?;
-                                        }
-                                        Ok(())
-                                    })
-                                })
-                            })?;
-                        }
-                        Ok(())
-                    })
-                })
-            })
-        });
-        bytes
-            .map(Zeroizing::new)
-            .map_err(core("cannot encode the key file"))
+        self.0.encode().map_err(core("cannot encode the key file"))
     }
 
     /// Strictly decodes a key file.
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
-        let raw = cbor::decode(bytes, read_key_file).map_err(|e| e.to_string())?;
-        let mut devices = Vec::new();
-        for (kid, private, public) in raw.devices {
-            if private.len() != public.len()
-                || private.iter().zip(&public).any(|(a, b)| a.suite() != b.0)
-            {
-                return Err("a device's private and public keys name different suites".into());
-            }
-            let keys = private
-                .into_iter()
-                .zip(public)
-                .map(|(private_key, (suite, public_key))| SuiteKey {
-                    suite,
-                    private_key,
-                    public_key,
-                })
-                .collect();
-            devices.push(Device { kid, keys });
-        }
-        let file = Self {
-            owner: raw.owner,
-            devices,
-        };
-        file.validate()?;
-        Ok(file)
-    }
-
-    /// The rules decoding and encoding share.
-    fn validate(&self) -> Result<(), String> {
-        if self.devices.is_empty() {
-            return Err("no device keys".into());
-        }
-        for (i, device) in self.devices.iter().enumerate() {
-            if self.devices.iter().skip(i + 1).any(|d| d.kid == device.kid) {
-                return Err(Error::DuplicateKid.to_string());
-            }
-            if device.keys.is_empty() {
-                return Err(Error::Empty.to_string());
-            }
-            if device
-                .keys
-                .iter()
-                .any(|k| k.public_key.len() != public_key_len(k.suite))
-            {
-                return Err(Error::InvalidLength.to_string());
-            }
-        }
-        Ok(())
+        key_file::KeyFile::decode(bytes)
+            .map(Self)
+            .map_err(|e| e.to_string())
     }
 
     /// Writes this key file to a new file at `path`, mode 0600 on unix.
@@ -312,59 +156,6 @@ pub fn check_permissions(_path: &Path, _meta: &std::fs::Metadata) -> Result<(), 
 /// Maps a core error to a failure with context.
 fn core(context: &'static str) -> impl Fn(Error) -> CliError {
     move |e| CliError::failure(format!("{context}: {e}"))
-}
-
-type RawDevice = (Kid, Vec<PrivateKey>, Vec<(SuiteId, Vec<u8>)>);
-
-struct RawKeyFile {
-    owner: OwnerPrivateKey,
-    devices: Vec<RawDevice>,
-}
-
-fn read_key_file(d: &mut Decoder<'_>) -> Result<RawKeyFile, Error> {
-    d.map(|m| {
-        if m.required(1, |d| d.uint())? != KEY_FILE_VERSION {
-            return Err(Error::UnsupportedVersion);
-        }
-        let owner = m.required(2, |d| {
-            d.map(|m| {
-                let ed25519 = m.required(SigAlg::Ed25519.to_wire(), |d| d.bytes())?;
-                let ml_dsa_87 = m.required(SigAlg::MlDsa87.to_wire(), |d| d.bytes())?;
-                OwnerPrivateKey::from_bytes(ed25519, ml_dsa_87)
-            })
-        })?;
-        let devices = m.required(3, |d| d.array_of(read_device))?;
-        Ok(RawKeyFile { owner, devices })
-    })
-}
-
-fn read_device(d: &mut Decoder<'_>) -> Result<RawDevice, Error> {
-    d.map(|m| {
-        let kid = m.required(1, |d| Kid::new(d.bytes()?))?;
-        let private = m.required(2, |d| {
-            d.map(|m| {
-                let mut keys = Vec::new();
-                while let Some(key) = m.next_entry(|key, d| {
-                    PrivateKey::from_bytes(SuiteId::try_from(key)?, d.bytes()?)
-                })? {
-                    keys.push(key);
-                }
-                Ok(keys)
-            })
-        })?;
-        let public = m.required(3, |d| {
-            d.map(|m| {
-                let mut keys = Vec::new();
-                while let Some(key) =
-                    m.next_entry(|key, d| Ok((SuiteId::try_from(key)?, d.bytes()?.to_vec())))?
-                {
-                    keys.push(key);
-                }
-                Ok(keys)
-            })
-        })?;
-        Ok((kid, private, public))
-    })
 }
 
 #[cfg(test)]

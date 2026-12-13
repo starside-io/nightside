@@ -12,7 +12,8 @@
 //! head and the compact envelope length ([`envelope_head`]), base64url
 //! ([`base64url`]) and the owner request objects of
 //! spec/carriers/http.md H7 ([`owner_request`]), without signing or
-//! verifying. It has no dependency.
+//! verifying, and the CLI's `reply-to` file ([`reply_file`]). It has no
+//! dependency.
 //!
 //! - `seal`: whole-message sealing (`sealing::seal`, spec/sealing.md
 //!   S7), sealing by streaming, part by part and chunk by chunk
@@ -29,7 +30,8 @@
 //!   S15, H28, H30), recipient key pairs, and the
 //!   primitives it uses: the envelope id, part keys, opening one chunk,
 //!   and unwrapping a content key. Also owner key generation, signing a
-//!   descriptor, and everything `seal` offers for descriptors.
+//!   descriptor, everything `seal` offers for descriptors, and the CLI's
+//!   key file as bytes (`key_file`).
 //! - `archive-suites`: reserved for the reserved suites (FrodoKEM, HQC).
 //!   It currently enables no code.
 //! - `hazmat`: exports secret key material as bytes (`as_bytes` on the
@@ -114,6 +116,8 @@ pub mod error;
 pub mod fingerprint;
 pub mod header;
 pub mod ids;
+#[cfg(feature = "open")]
+pub mod key_file;
 pub mod manifest;
 #[cfg(feature = "open")]
 pub mod opener;
@@ -133,6 +137,7 @@ pub mod receipt_key;
 #[cfg(feature = "open")]
 pub mod recipient_key;
 pub mod reply;
+pub mod reply_file;
 #[cfg(feature = "seal")]
 pub mod sealer;
 #[cfg(feature = "seal")]
