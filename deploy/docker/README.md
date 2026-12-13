@@ -23,6 +23,8 @@ Several drops for one owner (0.6) are this image run more than once, each with i
 
 The descriptor is the owner's signed descriptor, mounted read-only. Every option of [the drop](../../crates/nightside-drop/README.md#running-it) can be given after the image name, which replaces the default arguments, so repeat `--descriptor`, `--store` and `--listen` when you add one.
 
+The drop refuses a store directory that group or others can access. A new, empty named volume takes the owner and mode of the image's `/var/lib/nightside`, so it needs nothing. Images up to and including 0.7.0-rc.1 gave that directory mode 0755, so a named volume first created from one of them makes the drop exit with "accessible by group or others": remove that volume (the drop never started, so it holds nothing) and let the current image create it again. A host directory mounted in its place keeps its own owner and mode: make it owned by 65532 with mode 0700 (`chown 65532:65532 DIR && chmod 700 DIR`).
+
 The drop handles `SIGTERM` itself: `docker stop` makes it stop accepting, gives requests in flight up to 5 seconds, and exit with 0. No init is needed.
 
 The example adds `--no-script`, which serves the page for senders whose browser runs no script at `{addr}/paste` (see [the drop's README](../../crates/nightside-drop/README.md#no-script-paths)); leave it out to answer 404 there.

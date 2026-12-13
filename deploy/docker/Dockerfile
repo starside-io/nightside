@@ -64,7 +64,7 @@ RUN set -eu; \
     env "CARGO_TARGET_$(echo "$target" | tr 'a-z-' 'A-Z_')_LINKER=rust-lld" \
       RUSTFLAGS="--remap-path-prefix=$CARGO_HOME=/cargo --remap-path-prefix=/src=/src -C target-feature=+crt-static" \
       cargo build --locked --release -p nightside-drop --bin nightside-drop --features dns --target "$target"; \
-    mkdir -p /out/var/lib/nightside /out/etc/nightside; \
+    mkdir -p /out/var/lib/nightside /out/etc/nightside /out/empty; \
     cp "target/$target/release/nightside-drop" /out/nightside-drop
 
 FROM scratch
@@ -79,9 +79,12 @@ LABEL org.opencontainers.image.title="nightside-drop" \
 
 # The store directory is owned by the drop's user with mode 0700: a new
 # named volume takes both from the image, and the drop refuses a store
-# that group or others can access. --chmod is needed: COPY does not keep
-# the source directory's mode.
-COPY --from=build --chown=65532:65532 --chmod=0700 /out/var/lib/nightside /var/lib/nightside
+# that group or others can access. COPY of a directory copies what is in
+# it and creates the destination itself with mode 0755, whatever --chmod
+# says; so /var/lib is made first, owned by root, and the store directory
+# is copied as an entry of /out/var/lib, which --chown and --chmod do set.
+COPY --from=build /out/empty /var/lib
+COPY --from=build --chown=65532:65532 --chmod=0700 /out/var/lib/ /var/lib/
 COPY --from=build /out/etc/nightside /etc/nightside
 COPY --from=build /out/nightside-drop /nightside-drop
 
