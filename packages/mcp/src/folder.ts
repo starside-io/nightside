@@ -9,7 +9,13 @@
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readdir, rename, rm, rmdir } from "node:fs/promises";
 import { join } from "node:path";
-import { Lock } from "./lock.js";
+import { ID_PATTERN, isObject, LABEL } from "./schema.js";
+
+declare module "node:fs/promises" {
+  interface Stats {
+    readonly mtimeMs: number;
+  }
+}
 
 /** The kinds of a part (spec/schema.md). */
 export type Kind = "text" | "json" | "file" | "secret" | "ref";
@@ -48,7 +54,8 @@ export interface Stored {
   results: StoredResult[];
 }
 
-const ID = /^[a-z2-7]{52}$/;
+const ID = new RegExp(ID_PATTERN);
+const WORK = /^[a-z2-7]{52}\.collect-[\da-f]{16}$/;
 export const REPLY_FILE = "reply-to";
 const MESSAGE_FILE = "message.json";
 const RESULTS_FILE = "results.json";
@@ -65,8 +72,6 @@ export const isId = (id: unknown): id is string => typeof id === "string" && ID.
 
 const notFound = (e: unknown) => (e as { code?: unknown } | null)?.code === "ENOENT";
 
-const isObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
 const isCount = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 const optString = (v: unknown) => v === undefined || typeof v === "string";
@@ -99,8 +104,6 @@ function readMessageFile(id: string, v: unknown): MessageFile | undefined {
   return ok ? (v as unknown as MessageFile) : undefined;
 }
 
-const LABEL = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-
 function readResults(v: unknown): StoredResult[] {
   if (!isObject(v) || v.v !== 1 || !Array.isArray(v.results)) {
     return [];
@@ -128,6 +131,21 @@ function readResults(v: unknown): StoredResult[] {
     out.push(entry);
   }
   return out;
+}
+
+/** One holder at a time, in the order asked (P15, rule 10). */
+export class Lock {
+  #tail: Promise<void> = Promise.resolve();
+
+  /** Runs `work` once every earlier holder is done. */
+  run<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.#tail.then(work);
+    this.#tail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
 }
 
 /** The messages folder at `root`. */
@@ -298,31 +316,37 @@ export class Folder {
   }
 
   /**
-   * Writes message `id` into `{id}.partial` with `write`, then renames it to
-   * `{id}` (P10). Returns false, keeping nothing, when `{id}` was stored
-   * meanwhile.
+   * Writes message `id` with `write` into `{id}.collect-{r}`, then renames
+   * it to `{id}` (P10, rules 1 to 3); never touches `{id}.partial`.
+   * Returns false, keeping nothing, when another writer stored `{id}` first.
    */
   async store(id: string, write: (dir: string) => Promise<void>): Promise<boolean> {
     const dir = this.dirOf(id);
-    const partial = `${dir}.partial`;
+    const work = `${dir}.collect-${crypto.randomUUID().replace(/-/g, "").slice(-16)}`;
     await this.ensure();
-    await this.#remove(partial);
-    await mkdir(partial, { mode: 0o700 });
+    await mkdir(work, { mode: 0o700 });
     try {
-      await write(partial);
-      if (await this.isStored(id)) {
-        await this.#remove(partial);
-        return false;
-      }
-      if (await this.#isDir(dir)) {
-        // An empty directory, as a failed write leaves.
-        await rmdir(dir);
-      }
-      await rename(partial, dir);
+      await write(work);
+      // An empty directory, as a failed write leaves.
+      await rmdir(dir).catch(() => undefined);
+      await rename(work, dir);
       return true;
     } catch (e) {
-      await this.#remove(partial);
+      await this.#remove(work);
+      if (await this.isStored(id)) {
+        return false;
+      }
       throw e;
+    }
+  }
+
+  /** P10, rule 4: removes each `{id}.collect-{r}` older than a day. */
+  async sweep(): Promise<void> {
+    for (const name of (await readdir(this.root)).filter((n) => WORK.test(n))) {
+      const path = join(this.root, name);
+      if (Date.now() - (await lstat(path)).mtimeMs > 864e5) {
+        await this.#remove(path);
+      }
     }
   }
 

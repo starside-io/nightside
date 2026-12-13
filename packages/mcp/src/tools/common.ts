@@ -5,8 +5,7 @@
 
 import { describeDrop } from "@starside-io/nightside/open";
 import { MESSAGES, NightsideToolError } from "../errors.js";
-import { Folder, refOf, type Stored } from "../folder.js";
-import { Lock } from "../lock.js";
+import { Folder, Lock, refOf, type Stored } from "../folder.js";
 import type { Schema } from "../schema.js";
 import { type Settings, shown } from "../settings.js";
 
@@ -117,6 +116,19 @@ export async function knownAddresses(ctx: Context): Promise<number> {
 
 const unique = <T>(list: Iterable<T>) => [...new Set(list)];
 
+/**
+ * `members` without the ones that are undefined: a result leaves out a
+ * member it has no value for, rather than giving it as undefined.
+ */
+export function present<T extends Record<string, unknown>>(members: T): T {
+  for (const key of Object.keys(members)) {
+    if (members[key] === undefined) {
+      delete members[key];
+    }
+  }
+  return members;
+}
+
 /** The checked facts of a stored message (P9 `Entry`), and its sender data when shown. */
 export function entry(ctx: Context, st: Stored) {
   const meta = st.meta;
@@ -137,11 +149,7 @@ export function entry(ctx: Context, st: Stored) {
     shown: show,
   };
   if (show && meta !== undefined) {
-    const untrusted: Record<string, unknown> = { notice: NOTICE, type: meta.type };
-    if (meta.from !== undefined) {
-      untrusted.from = meta.from;
-    }
-    out.untrusted = untrusted;
+    out.untrusted = present({ notice: NOTICE, type: meta.type, from: meta.from });
   }
   return out;
 }

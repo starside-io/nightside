@@ -96,7 +96,7 @@ export const plainFetch = (url, init) => fetch(String(url).replace(/^https:/, "h
  * http://127.0.0.1:PORT"); resolves the port it bound, or fails with what
  * the drop printed.
  */
-function listeningPort(child, name) {
+export function listeningPort(child, name) {
   return new Promise((resolve, reject) => {
     let output = "";
     const timer = setTimeout(

@@ -5,6 +5,7 @@
 // A processor never decides what is kept or acknowledged.
 
 import type { StoredResult } from "./folder.js";
+import { LABEL } from "./schema.js";
 
 /** One part of a stored message, as a processor sees it (P2). */
 export interface ProcessorPart {
@@ -60,7 +61,6 @@ export interface Processor {
   run(input: ProcessorInput, signal: AbortSignal): ProcessorResult | Promise<ProcessorResult>;
 }
 
-const LABEL = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const MEMBERS = new Set(["labels", "note", "advice"]);
 
 /** The stored form of a well-formed result, or undefined for a malformed one. */

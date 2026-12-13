@@ -27,6 +27,8 @@ export interface Schema {
 export const ID_PATTERN = "^[a-z2-7]{52}$";
 const ID = { type: "string", pattern: ID_PATTERN } as const satisfies Schema;
 const LABEL_PATTERN = "^[a-z0-9][a-z0-9._-]{0,63}$";
+/** A label of a processor or the agent (P2, P9). */
+export const LABEL = new RegExp(LABEL_PATTERN);
 
 const NONE = { type: "object", additionalProperties: false } as const satisfies Schema;
 
@@ -92,7 +94,8 @@ export const SCHEMAS = {
 
 const own = (o: object, k: string) => Object.hasOwn(o, k);
 
-function isObject(value: unknown): value is Record<string, unknown> {
+/** Whether `value` is a JSON object: not null, not an array. */
+export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
