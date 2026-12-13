@@ -28,6 +28,7 @@ const dists = {
   "@starside-io/nightside-carrier-qr": new URL("packages/carrier-qr/dist/", root),
   "@starside-io/nightside-carrier-dns": new URL("packages/carrier-dns/dist/", root),
   "@starside-io/nightside-carrier-folder": new URL("packages/carrier-folder/dist/", root),
+  "@starside-io/nightside-mcp": new URL("packages/mcp/dist/", root),
 };
 const wasmBuilds = {
   sender: new URL("wasm/sender/nightside_wasm_bg.wasm", dists["@starside-io/nightside"]),

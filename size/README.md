@@ -7,6 +7,7 @@ Entries and sections for 0.3 and 0.4 (marked "from 0.3" or "from 0.4" where they
 - `@starside-io/nightside`, `@starside-io/nightside/seal`, `@starside-io/nightside/open`, `@starside-io/nightside/carrier`, `@starside-io/nightside/upload`, `@starside-io/nightside/armor`
 - `@starside-io/nightside-carrier-http`, `@starside-io/nightside-carrier-http/upload`, `@starside-io/nightside-drop`, `@starside-io/nightside-drop/file-store`
 - `@starside-io/nightside-form` (the library entry, for bundlers) and `@starside-io/nightside-form/nightside-form` (the one-file form script, `dist/nightside-form.js`)
+- From 0.7, `@starside-io/nightside-mcp` (the stdio MCP server, `serve`) and `@starside-io/nightside-mcp/tools` (the same tools without the server, for plugin-seed apps)
 - `nightside-wasm/sender` (sealing and sending, no opening or signing), `nightside-wasm/owner` (also opens and signs owner requests), `nightside-wasm/drop` (the drop's request handler: verification only) and `nightside-wasm/form` (the copy of the sender module that the one-file form script loads, `packages/form/dist/nightside-form.wasm`)
 - From 0.4, `nightside-wasm/form-reply` and `nightside-wasm/form-discovery`: the copies of the reply and discovery modules that the one-file form script loads on demand (`packages/form/dist/nightside-form-reply.wasm`, `packages/form/dist/nightside-form-discovery.wasm`)
 
@@ -214,3 +215,13 @@ On 2026-12-13, for stage A of 0.7 (what `@starside-io/nightside-mcp` needs from 
 - `nightside-wasm/owner` grew by 8,469 bytes: the strict key file decoder (its CBOR map and array readers, about 5.1 KB of it, measured each binding alone), the `reply-to` reader and writer (about 2.5 KB and 0.6 KB), the full descriptor reader (about 1.1 KB) and the profile in the open layouts.
 - `/open` and the root entry grew by 1,007 bytes: 924 of JavaScript in `open.js` and `internal/open-stream.js`, and 83 of glue. It lives in `open.js` rather than in a module of its own: a separate file, gzipped on its own, cost about 600 bytes more.
 - Within their budgets, by the 83 bytes of glue: `/carrier` 29,673, `/armor` 15,728, `@starside-io/nightside-carrier-http` 29,987, `@starside-io/nightside-form` 74,672 (of 74,752), `@starside-io/nightside-carrier-file` 18,285, `@starside-io/nightside-carrier-folder` 21,225. `nightside-wasm/sender` 257,440 (+64), `nightside-wasm/discovery` 28,304 (+35) and `nightside-wasm/reply` 204,443 (-23) moved with code generation only: no code of theirs changed.
+
+On 2026-12-13, for stage B of 0.7 (the new package `@starside-io/nightside-mcp`, spec/plugins.md P6 to P17; built on the 0.7 branch, not released), with Rust 1.94: its two entry points got budgets, each its measured size rounded up to the next 1,024 bytes, and `measure.mjs` now knows the package's `dist`. No other entry changed. Bytes, gzip (raw in parentheses):
+
+| id | measured | budget |
+|---|---:|---:|
+| `@starside-io/nightside-mcp` | 70944 (268690) | 71680 |
+| `@starside-io/nightside-mcp/tools` | 67505 (258654) | 67584 |
+
+- Both graphs count the same 37,237 bytes of `@starside-io/nightside`: `/open`, `/discovery` (for `resolve`) and `/armor` (for the reply's envelope id), with their glue. The package's own files are 33,707 bytes for the root entry and 30,268 for `/tools`, unminified, doc comments counted.
+- `/tools` is the root entry without the stdio transport (`server.js`, `jsonrpc.js`, `index.js`, 4,873 bytes): importing it loads none of the server. The binary's own `bin.js` and `args.js` (1,524 bytes) are in neither entry.
