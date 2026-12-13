@@ -6,16 +6,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { frameNames } from "@starside-io/nightside-carrier-dns";
+import { NameServer, sourceKey } from "@starside-io/nightside-carrier-dns/server";
 import {
   DEFAULT_BURST,
   DEFAULT_MAX_OPEN_PER_SOURCE,
   DEFAULT_RATE,
   MAX_SOURCES,
-  NameServer,
   SOURCE_IDLE,
-  sourceKey,
-} from "@starside-io/nightside-carrier-dns/server";
-import { Sources } from "../dist/limit.js";
+  Sources,
+} from "../dist/limit.js";
 import { header, rawQuery, truncated, txt } from "./helpers.js";
 
 const ZONE = "in.drop.example.com";

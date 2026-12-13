@@ -1,20 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
-// Zones, the cap and frame names (spec/carriers/dns.md, N2, N3 and N7), the
-// same arithmetic as crates/nightside-carriers/src/dns/name.rs, so the
-// frames of an envelope and a zone are the same byte for byte.
-
-import { decodeBase32, encodeBase32 } from "./base32.js";
+// Zones, base32, tags and reading frame names (spec/carriers/dns.md, N2,
+// N3 and N4 step 2), what the sender and the name server share, the same
+// rules as crates/nightside-carriers/src/dns/name.rs. Making the frame
+// names of an envelope, which only the sender does, is in index.ts.
 
 /** The largest envelope the DNS carrier carries (N7). */
 export const CAP_MAX = 4096;
 /** The longest zone, in characters (N2). */
 export const ZONE_MAX_LEN = 100;
-const NAME_MAX = 253;
-const COUNT_MAX = 99;
-const LABEL_MAX = 63;
+/** The longest label of a DNS name. */
+export const LABEL_MAX = 63;
 const TAG_LEN = 10;
-/** `99-99` and the 16-character tag, each with its dot. */
-const FIXED = 6 + 17;
 
 /** Whether `zone` is a zone of N2: lowercase A-label labels, at most 100 characters, no trailing dot. */
 export function isZone(zone: string): boolean {
@@ -24,26 +20,64 @@ export function isZone(zone: string): boolean {
   return zone.split(".").every((l) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l));
 }
 
-/**
- * The bytes one frame carries for a zone of `zoneLength` characters (N3
- * step 2): 125 for 19 characters, 75 for 100.
- */
-export function frameBytes(zoneLength: number): number {
-  if (zoneLength < 1 || zoneLength > ZONE_MAX_LEN) {
-    throw new RangeError("a zone is 1 to 100 characters");
+// Base32 (RFC 4648, section 6) in lower case without padding, decoded
+// strictly: the text form of spec/carriers/http.md H3, which frame names
+// and tags use (N3).
+
+const ALPHABET = "abcdefghijklmnopqrstuvwxyz234567";
+
+/** Lowercase base32 of `bytes`, without padding. */
+export function encodeBase32(bytes: Uint8Array): string {
+  let out = "";
+  let buffer = 0;
+  let bits = 0;
+  for (const byte of bytes) {
+    buffer = ((buffer << 8) | byte) & 0xffff;
+    bits += 8;
+    while (bits >= 5) {
+      bits -= 5;
+      out += ALPHABET[(buffer >> bits) & 0x1f];
+    }
   }
-  const room = NAME_MAX - zoneLength - 1 - FIXED;
-  let chars = room - Math.ceil(room / (LABEL_MAX + 1));
-  chars -= chars % 8;
-  return (chars * 5) / 8;
+  if (bits > 0) {
+    out += ALPHABET[(buffer << (5 - bits)) & 0x1f];
+  }
+  return out;
 }
 
 /**
- * The cap `C` (N7): the smallest of 4,096, the descriptor's
- * `limits.compact` and the `dns` carrier entry's `max`, each when given.
+ * Strictly decodes lowercase unpadded base32; `undefined` for a character
+ * outside the alphabet, a length no byte string encodes to (1, 3 or 6
+ * past a multiple of 8), or non-zero pad bits.
  */
-export function dnsCap(compact?: number, max?: number): number {
-  return Math.min(CAP_MAX, compact ?? CAP_MAX, max ?? CAP_MAX);
+export function decodeBase32(text: string): Uint8Array | undefined {
+  const rem = text.length % 8;
+  if (rem === 1 || rem === 3 || rem === 6) {
+    return undefined;
+  }
+  const out = new Uint8Array(Math.floor((text.length * 5) / 8));
+  let buffer = 0;
+  let bits = 0;
+  let at = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    let v: number;
+    if (c >= 0x61 && c <= 0x7a) {
+      v = c - 0x61;
+    } else if (c >= 0x32 && c <= 0x37) {
+      v = c - 0x32 + 26;
+    } else {
+      return undefined;
+    }
+    buffer = ((buffer << 5) | v) & 0xffff;
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      out[at++] = (buffer >> bits) & 0xff;
+    }
+    buffer &= (1 << bits) - 1;
+  }
+  return buffer === 0 ? out : undefined;
 }
 
 /** SHA-256 of `bytes`, through Web Crypto. */
@@ -54,40 +88,6 @@ async function sha256(bytes: Uint8Array): Promise<Uint8Array> {
 /** The tag of an envelope: the first 10 bytes of SHA-256 of it, as 16 characters of base32 (N3 step 1). */
 export async function tagOf(envelope: Uint8Array): Promise<string> {
   return encodeBase32((await sha256(envelope)).subarray(0, TAG_LEN));
-}
-
-/**
- * The frame names of `envelope` for `zone` (N3), frame 1 first, with the
- * tag `tag` (default: the envelope's own). Throws a RangeError for a zone
- * N2 does not allow, an empty envelope, or more than 99 frames.
- */
-export async function frameNames(
-  envelope: Uint8Array,
-  zone: string,
-  tag?: string,
-): Promise<string[]> {
-  if (!isZone(zone)) {
-    throw new RangeError(`not a zone of spec/carriers/dns.md N2: ${zone}`);
-  }
-  if (envelope.length === 0) {
-    throw new RangeError("the envelope is empty");
-  }
-  const b = frameBytes(zone.length);
-  const count = Math.ceil(envelope.length / b);
-  if (count > COUNT_MAX) {
-    throw new RangeError("the envelope needs more than 99 frames");
-  }
-  const t = tag ?? (await tagOf(envelope));
-  const names: string[] = [];
-  for (let i = 0; i < count; i++) {
-    const data = encodeBase32(envelope.subarray(i * b, Math.min((i + 1) * b, envelope.length)));
-    const labels: string[] = [];
-    for (let at = 0; at < data.length; at += LABEL_MAX) {
-      labels.push(data.slice(at, at + LABEL_MAX));
-    }
-    names.push(`${labels.join(".")}.${i + 1}-${count}.${t}.${zone}`);
-  }
-  return names;
 }
 
 /** One frame, read from its name. */
@@ -151,9 +151,4 @@ export function classify(labels: readonly string[], zone: readonly string[]): Cl
     return { kind: "malformed" };
   }
   return { kind: "frame", frame: { index: Number(index), count: Number(count), tag, data } };
-}
-
-/** `classify` for a name and a zone in presentation form. */
-export function classifyName(name: string, zone: string): Classified {
-  return classify(name.split("."), zone.split("."));
 }

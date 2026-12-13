@@ -9,26 +9,33 @@
 // the whole sealed message (N10, N11).
 
 import { type Answer, parseAnswer } from "./answer.js";
-import { decodeTxtResponse, encodeQuery } from "./codec.js";
-import { CAP_MAX, dnsCap, frameNames, isZone } from "./frames.js";
+import {
+  CAP_MAX,
+  type Classified,
+  classify,
+  encodeBase32,
+  isZone,
+  LABEL_MAX,
+  tagOf,
+  ZONE_MAX_LEN,
+} from "./frames.js";
+import { decodeTxtResponse, encodeQuery } from "./lookup.js";
 import { RESEND_AFTER_MS, Sender, WINDOW_MAX } from "./sender.js";
 
 export { type Answer, ERROR_CODES, type ErrorCode, parseAnswer } from "./answer.js";
-export { decodeBase32, encodeBase32 } from "./base32.js";
-export { DnsMessageError, decodeTxtResponse, encodeQuery } from "./codec.js";
+export { DnsMessageError } from "./codec.js";
 export {
   CAP_MAX,
   type Classified,
   classify,
-  classifyName,
-  dnsCap,
+  decodeBase32,
+  encodeBase32,
   type Frame,
-  frameBytes,
-  frameNames,
   isZone,
   tagOf,
   ZONE_MAX_LEN,
 } from "./frames.js";
+export { decodeTxtResponse, encodeQuery } from "./lookup.js";
 export {
   BUSY_WAIT_MS,
   MAX_RESENDS,
@@ -38,6 +45,76 @@ export {
   type Step,
   WINDOW_MAX,
 } from "./sender.js";
+
+// The frame names of an envelope (N3 and N7), the same arithmetic as
+// crates/nightside-carriers/src/dns/name.rs, so the frames of an envelope
+// and a zone are the same byte for byte.
+
+const NAME_MAX = 253;
+const COUNT_MAX = 99;
+/** `99-99` and the 16-character tag, each with its dot. */
+const FIXED = 6 + 17;
+
+/**
+ * The bytes one frame carries for a zone of `zoneLength` characters (N3
+ * step 2): 125 for 19 characters, 75 for 100.
+ */
+export function frameBytes(zoneLength: number): number {
+  if (zoneLength < 1 || zoneLength > ZONE_MAX_LEN) {
+    throw new RangeError("a zone is 1 to 100 characters");
+  }
+  const room = NAME_MAX - zoneLength - 1 - FIXED;
+  let chars = room - Math.ceil(room / (LABEL_MAX + 1));
+  chars -= chars % 8;
+  return (chars * 5) / 8;
+}
+
+/** `classify` for a name and a zone in presentation form. */
+export function classifyName(name: string, zone: string): Classified {
+  return classify(name.split("."), zone.split("."));
+}
+
+/**
+ * The cap `C` (N7): the smallest of 4,096, the descriptor's
+ * `limits.compact` and the `dns` carrier entry's `max`, each when given.
+ */
+export function dnsCap(compact?: number, max?: number): number {
+  return Math.min(CAP_MAX, compact ?? CAP_MAX, max ?? CAP_MAX);
+}
+
+/**
+ * The frame names of `envelope` for `zone` (N3), frame 1 first, with the
+ * tag `tag` (default: the envelope's own). Throws a RangeError for a zone
+ * N2 does not allow, an empty envelope, or more than 99 frames.
+ */
+export async function frameNames(
+  envelope: Uint8Array,
+  zone: string,
+  tag?: string,
+): Promise<string[]> {
+  if (!isZone(zone)) {
+    throw new RangeError(`not a zone of spec/carriers/dns.md N2: ${zone}`);
+  }
+  if (envelope.length === 0) {
+    throw new RangeError("the envelope is empty");
+  }
+  const b = frameBytes(zone.length);
+  const count = Math.ceil(envelope.length / b);
+  if (count > COUNT_MAX) {
+    throw new RangeError("the envelope needs more than 99 frames");
+  }
+  const t = tag ?? (await tagOf(envelope));
+  const names: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const data = encodeBase32(envelope.subarray(i * b, Math.min((i + 1) * b, envelope.length)));
+    const labels: string[] = [];
+    for (let at = 0; at < data.length; at += LABEL_MAX) {
+      labels.push(data.slice(at, at + LABEL_MAX));
+    }
+    names.push(`${labels.join(".")}.${i + 1}-${count}.${t}.${zone}`);
+  }
+  return names;
+}
 
 /** A failed DNS send. */
 export class DnsSendError extends Error {

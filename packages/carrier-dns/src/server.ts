@@ -6,56 +6,300 @@
 // hands each complete envelope to a drop's commit function (`commit` of
 // @starside-io/nightside-drop, which runs H6 steps 3 to 11 and stores it).
 //
-// The limits of N12 (limit.ts) apply to the source key the listener gives.
+// The abuse limits of N12 (limit.ts) sit in NameServer and Assembler,
+// given the source key and the time by the listener.
+//
 // Assemblies live in memory only, 600 seconds from their first frame, and
-// source keys 600 seconds from their last query. The listener keeps an
-// address only to answer it and cut it to its key, and its optional log
-// gets the hour and the answer text of each frame, nothing else (N6, H14).
+// source keys at most 600 seconds after their last query. The listener
+// keeps a client's address only to answer it and to cut it to its source
+// key, and its optional log gets the hour and the answer text of each
+// frame, nothing else (N6, N12, H14).
 
 import { createSocket, type Socket as UdpSocket } from "node:dgram";
 import { createServer, isIPv6, type Server, type Socket } from "node:net";
 import { type Answer, answerOfCommit } from "./answer.js";
 import {
+  ascii,
   CLASS_IN,
-  encodeResponse,
-  MESSAGE_MAX,
-  parseQuery,
-  type Query,
-  RCODE_NOERROR,
-  RCODE_REFUSED,
-  type ResourceRecord,
-  TYPE_NS,
-  TYPE_SOA,
+  EDNS_PAYLOAD_SIZE,
+  lower,
+  QR,
+  RD,
+  readName,
+  readRr,
+  TC,
+  TYPE_OPT,
   TYPE_TXT,
-  tcpFrame,
-  udpMax,
+  u16,
 } from "./codec.js";
-import { CAP_MAX, classify, type Frame, isZone, tagOf } from "./frames.js";
-import {
-  ANSWER_FACTOR,
-  DEFAULT_BURST,
-  DEFAULT_MAX_OPEN_PER_SOURCE,
-  DEFAULT_RATE,
-  Sources,
-  sourceKey,
-} from "./limit.js";
+import { CAP_MAX, type Classified, classify, type Frame, isZone, tagOf } from "./frames.js";
+import { ANSWER_FACTOR, DEFAULT_MAX_OPEN_PER_SOURCE, Sources, sourceKey } from "./limit.js";
 
-export {
-  ANSWER_FACTOR,
-  DEFAULT_BURST,
-  DEFAULT_MAX_OPEN_PER_SOURCE,
-  DEFAULT_RATE,
-  MAX_SOURCES,
-  SOURCE_IDLE,
-  sourceKey,
-} from "./limit.js";
+export { sourceKey } from "./limit.js";
+
+// The DNS messages a name server reads and writes (codec.ts holds the
+// reader it shares with the sender): a query read strictly, and an answer
+// written with TXT, NS and SOA records, cut to the question with TC set
+// when it is over the transport's limit.
+
+const TYPE_NS = 2;
+const TYPE_SOA = 6;
+const RCODE_NOERROR = 0;
+const RCODE_FORMERR = 1;
+const RCODE_NOTIMP = 4;
+const RCODE_REFUSED = 5;
+const QUERY_ADDITIONAL_MAX = 4;
+const AA = 0x0400;
+/** The largest DNS message over UDP without EDNS. */
+const UDP_PLAIN_MAX = 512;
+/** The largest DNS message. */
+const MESSAGE_MAX = 65535;
+
+/** A query as a name server reads it. */
+interface Query {
+  readonly id: number;
+  readonly rd: boolean;
+  /** The question name's labels, as sent (DNS 0x20). */
+  readonly labels: Uint8Array[];
+  readonly qtype: number;
+  readonly qclass: number;
+  /** The UDP payload size of the query's OPT record, when it has one. Its options are not kept. */
+  readonly edns?: number;
+}
+
+/** What `parseQuery` makes of a message: a query, nothing to answer, or a header-only error answer. */
+type Parsed =
+  | { readonly query: Query }
+  | { readonly ignored: true }
+  | { readonly reply: Uint8Array };
+
+/** The largest answer over UDP for `query`. */
+function udpMax(query: Query): number {
+  return query.edns === undefined
+    ? UDP_PLAIN_MAX
+    : Math.min(Math.max(query.edns, UDP_PLAIN_MAX), EDNS_PAYLOAD_SIZE);
+}
+
+/**
+ * Reads a query strictly: a header with QR clear and opcode QUERY (else
+ * NOTIMP), one question, no answer or authority record, at most four
+ * additional records with at most one OPT (else FORMERR). A message under
+ * 12 bytes or over 65,535, or a response, is ignored.
+ */
+function parseQuery(msg: Uint8Array): Parsed {
+  if (msg.length < 12 || msg.length > MESSAGE_MAX) {
+    return { ignored: true };
+  }
+  const id = u16(msg, 0);
+  const flags = u16(msg, 2);
+  if (flags & QR) {
+    return { ignored: true };
+  }
+  const opcode = (flags >> 11) & 0x0f;
+  const rd = (flags & RD) !== 0;
+  const refuse = (rcode: number): Parsed => {
+    const f = QR | (opcode << 11) | (rd ? RD : 0) | rcode;
+    return {
+      reply: Uint8Array.from([id >> 8, id & 0xff, f >> 8, f & 0xff, 0, 0, 0, 0, 0, 0, 0, 0]),
+    };
+  };
+  if (opcode !== 0) {
+    return refuse(RCODE_NOTIMP);
+  }
+  try {
+    const qd = u16(msg, 4);
+    const an = u16(msg, 6);
+    const ns = u16(msg, 8);
+    const ar = u16(msg, 10);
+    if (qd !== 1 || an !== 0 || ns !== 0 || ar > QUERY_ADDITIONAL_MAX) {
+      return refuse(RCODE_FORMERR);
+    }
+    const [labels, next] = readName(msg, 12);
+    const qtype = u16(msg, next);
+    const qclass = u16(msg, next + 2);
+    let pos = next + 4;
+    let edns: number | undefined;
+    for (let i = 0; i < ar; i++) {
+      const rr = readRr(msg, pos);
+      if (rr.type === TYPE_OPT) {
+        if (edns !== undefined || rr.name.length !== 0) {
+          return refuse(RCODE_FORMERR);
+        }
+        edns = rr.klass;
+      }
+      pos = rr.end;
+    }
+    if (pos !== msg.length) {
+      return refuse(RCODE_FORMERR);
+    }
+    const query: Query =
+      edns === undefined
+        ? { id, rd, labels, qtype, qclass }
+        : { id, rd, labels, qtype, qclass, edns };
+    return { query };
+  } catch {
+    return refuse(RCODE_FORMERR);
+  }
+}
+
+/** A name in an answer: the question's (a pointer to it), or a presentation name. */
+type Name = { readonly question: true } | { readonly text: string };
+
+/** A record of class IN in an answer. */
+type ResourceRecord =
+  | { readonly owner: Name; readonly ttl: number; readonly txt: readonly string[] }
+  | { readonly owner: Name; readonly ttl: number; readonly ns: string }
+  | {
+      readonly owner: Name;
+      readonly ttl: number;
+      readonly soa: {
+        readonly mname: string;
+        readonly rname: string;
+        readonly serial: number;
+        readonly refresh: number;
+        readonly retry: number;
+        readonly expire: number;
+        readonly minimum: number;
+      };
+    };
+
+const ANSWER_OPT = [
+  0,
+  0,
+  TYPE_OPT,
+  EDNS_PAYLOAD_SIZE >> 8,
+  EDNS_PAYLOAD_SIZE & 0xff,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+];
+
+/**
+ * Writes the authoritative answer to `query` (ID and RD echoed, QR and AA
+ * set), the question exactly as sent, the records (names compressed only
+ * against the question), and an OPT record with no option when the query
+ * had one (no Client Subnet echoed). Over `maxLen`, it is cut to the
+ * header and question with TC set.
+ */
+function encodeResponse(
+  query: Query,
+  rcode: number,
+  answers: readonly ResourceRecord[],
+  authority: readonly ResourceRecord[],
+  maxLen: number,
+): Uint8Array {
+  const flags = QR | AA | (query.rd ? RD : 0) | (rcode & 0x0f);
+  const ar = query.edns === undefined ? 0 : 1;
+  const out: number[] = [
+    query.id >> 8,
+    query.id & 0xff,
+    flags >> 8,
+    flags & 0xff,
+    0,
+    1,
+    answers.length >> 8,
+    answers.length & 0xff,
+    authority.length >> 8,
+    authority.length & 0xff,
+    0,
+    ar,
+  ];
+  const qlabels = query.labels.map(lower);
+  const offsets: number[] = [];
+  for (const l of query.labels) {
+    offsets.push(out.length);
+    out.push(l.length, ...l);
+  }
+  out.push(0, query.qtype >> 8, query.qtype & 0xff, query.qclass >> 8, query.qclass & 0xff);
+  const questionEnd = out.length;
+  const writeName = (name: Name) => {
+    if ("question" in name) {
+      const at = offsets[0];
+      if (at === undefined) {
+        out.push(0);
+      } else {
+        out.push(0xc0 | (at >> 8), at & 0xff);
+      }
+      return;
+    }
+    const labels = name.text === "" ? [] : name.text.split(".");
+    for (let i = 0; i < labels.length; i++) {
+      const suffix = labels.slice(i).map((l) => l.toLowerCase());
+      const start = qlabels.length - suffix.length;
+      if (start >= 0 && suffix.every((l, j) => l === qlabels[start + j])) {
+        const at = offsets[start] as number;
+        out.push(0xc0 | (at >> 8), at & 0xff);
+        return;
+      }
+      const l = labels[i] as string;
+      out.push(l.length);
+      for (let j = 0; j < l.length; j++) {
+        out.push(l.charCodeAt(j));
+      }
+    }
+    out.push(0);
+  };
+  for (const rr of [...answers, ...authority]) {
+    writeName(rr.owner);
+    const type = "txt" in rr ? TYPE_TXT : "ns" in rr ? TYPE_NS : TYPE_SOA;
+    out.push(type >> 8, type & 0xff, 0, CLASS_IN);
+    out.push((rr.ttl >>> 24) & 0xff, (rr.ttl >>> 16) & 0xff, (rr.ttl >>> 8) & 0xff, rr.ttl & 0xff);
+    const lenAt = out.length;
+    out.push(0, 0);
+    if ("txt" in rr) {
+      for (const s of rr.txt) {
+        out.push(s.length);
+        for (let j = 0; j < s.length; j++) {
+          out.push(s.charCodeAt(j));
+        }
+      }
+    } else if ("ns" in rr) {
+      writeName({ text: rr.ns });
+    } else {
+      writeName({ text: rr.soa.mname });
+      writeName({ text: rr.soa.rname });
+      for (const v of [
+        rr.soa.serial,
+        rr.soa.refresh,
+        rr.soa.retry,
+        rr.soa.expire,
+        rr.soa.minimum,
+      ]) {
+        out.push((v >>> 24) & 0xff, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff);
+      }
+    }
+    const rdlen = out.length - lenAt - 2;
+    out[lenAt] = rdlen >> 8;
+    out[lenAt + 1] = rdlen & 0xff;
+  }
+  if (ar) {
+    out.push(...ANSWER_OPT);
+  }
+  if (out.length > Math.min(maxLen, MESSAGE_MAX)) {
+    out.length = questionEnd;
+    out[2] = (flags | TC) >> 8;
+    out.fill(0, 6, 10);
+    if (ar) {
+      out.push(...ANSWER_OPT);
+    }
+  }
+  return Uint8Array.from(out);
+}
+
+/** `msg` with the two-byte length prefix of DNS over TCP. */
+function tcpFrame(msg: Uint8Array): Uint8Array {
+  const out = new Uint8Array(msg.length + 2);
+  out[0] = msg.length >> 8;
+  out[1] = msg.length & 0xff;
+  out.set(msg, 2);
+  return out;
+}
 
 /** How long an assembly lives from its first frame, seconds (N4). */
-export const LIFETIME = 600;
-/** The most open assemblies per zone unless told otherwise. */
-export const DEFAULT_MAX_OPEN = 64;
-/** The most done assemblies kept per zone unless told otherwise. */
-export const DEFAULT_MAX_DONE = 4096;
+const LIFETIME = 600;
 
 /** What commits a joined envelope: `Drop.commit` of @starside-io/nightside-drop. */
 export interface Committer {
@@ -87,37 +331,24 @@ const equal = (a: Uint8Array, b: Uint8Array) =>
 export class Assembler {
   readonly #open = new Map<string, Open>();
   readonly #done = new Map<string, { started: number; answer: Promise<Answer> }>();
-  readonly #bySource = new Map<string, number>();
+  /** How many open assemblies each source key holds (`undefined`: frames given no key). */
+  readonly #bySource = new Map<string | undefined, number>();
 
   constructor(
     readonly cap: number,
-    readonly maxOpen = DEFAULT_MAX_OPEN,
-    readonly maxDone = DEFAULT_MAX_DONE,
+    readonly maxOpen = 64,
+    readonly maxDone = 4096,
     readonly maxOpenPerSource = DEFAULT_MAX_OPEN_PER_SOURCE,
   ) {}
 
-  get openCount(): number {
-    return this.#open.size;
-  }
-
-  get doneCount(): number {
-    return this.#done.size;
-  }
-
-  /** How many open assemblies the source key `source` holds. */
-  openBy(source: string): number {
-    return this.#bySource.get(source) ?? 0;
-  }
-
+  /** Forgets an open assembly, which no longer counts for its source key. */
   #drop(tag: string, open: Open): void {
     this.#open.delete(tag);
-    if (open.source !== undefined) {
-      const n = this.openBy(open.source) - 1;
-      if (n > 0) {
-        this.#bySource.set(open.source, n);
-      } else {
-        this.#bySource.delete(open.source);
-      }
+    const held = (this.#bySource.get(open.source) ?? 1) - 1;
+    if (held > 0) {
+      this.#bySource.set(open.source, held);
+    } else {
+      this.#bySource.delete(open.source);
     }
   }
 
@@ -140,7 +371,7 @@ export class Assembler {
    * `source` (or none, for no per-source limit), gets. `commit` gets the
    * joined envelope once complete and matching its tag.
    */
-  frame(
+  async frame(
     now: number,
     frame: Frame,
     commit: (envelope: Uint8Array) => Promise<Answer>,
@@ -152,48 +383,35 @@ export class Assembler {
       return done.answer;
     }
     let open = this.#open.get(frame.tag);
-    if (open !== undefined && open.count !== frame.count) {
-      this.#drop(frame.tag, open);
-      return Promise.resolve("malformed");
-    }
     if (open === undefined) {
-      // N4 step 1 under N12 rule 4, then step 4.
-      if (
-        source !== undefined &&
-        this.maxOpenPerSource > 0 &&
-        this.openBy(source) >= this.maxOpenPerSource
-      ) {
-        return Promise.resolve("busy");
+      // A first frame: N4 step 1, where N12 rule 4 lets a source key hold
+      // at most `maxOpenPerSource` open assemblies, then the bound of step 4.
+      const held = this.#bySource.get(source) ?? 0;
+      const overSource =
+        source !== undefined && this.maxOpenPerSource > 0 && held >= this.maxOpenPerSource;
+      if (overSource || this.#open.size >= this.maxOpen) {
+        return "busy";
       }
-      if (this.#open.size >= this.maxOpen) {
-        return Promise.resolve("busy");
-      }
-      open = {
-        started: now,
-        count: frame.count,
-        slots: Array(frame.count),
-        stored: 0,
-        filled: 0,
-        source,
-      };
+      open = { started: now, count: frame.count, slots: [], stored: 0, filled: 0, source };
       this.#open.set(frame.tag, open);
-      if (source !== undefined) {
-        this.#bySource.set(source, this.openBy(source) + 1);
-      }
+      this.#bySource.set(source, held + 1);
+    } else if (open.count !== frame.count) {
+      this.#drop(frame.tag, open);
+      return "malformed";
     }
     const held = open.slots[frame.index - 1];
     if (held !== undefined) {
-      return Promise.resolve(equal(held, frame.data) ? "more" : "conflict");
+      return equal(held, frame.data) ? "more" : "conflict";
     }
     open.slots[frame.index - 1] = frame.data;
     open.stored += frame.data.length;
     open.filled += 1;
     if (open.stored > this.cap) {
       this.#drop(frame.tag, open);
-      return Promise.resolve("too-large");
+      return "too-large";
     }
     if (open.filled < open.count) {
-      return Promise.resolve("more");
+      return "more";
     }
     this.#drop(frame.tag, open);
     const joined = new Uint8Array(open.stored);
@@ -246,19 +464,17 @@ export interface Exchange {
   readonly frame?: Answer;
 }
 
-const ascii = new TextDecoder("latin1");
-
-/** A name server's bounds: N12's three take 0 to turn them off. */
+/** The bounds of a name server; each left out takes its default. */
 export interface Limits {
   /** Open assemblies per zone. Default 64. */
   maxOpen?: number;
   /** Done assemblies kept per zone. Default 4,096. */
   maxDone?: number;
-  /** Answers per second per source key over UDP. Default 50. */
+  /** Answers per second per source key over UDP (N12 rule 3). Default 50; 0 turns the rate off. */
   rate?: number;
-  /** The burst of those answers. Default 200. */
+  /** The largest burst of answers per source key over UDP. Default 200; 0 turns the rate off. */
   burst?: number;
-  /** Open assemblies per source key per zone. Default 8. */
+  /** Open assemblies per source key per zone (N12 rule 4). Default 8; 0 turns it off. */
   maxOpenPerSource?: number;
 }
 
@@ -274,7 +490,7 @@ export class NameServer {
   readonly #sources: Sources;
 
   constructor(zones: readonly ZoneOptions[], options: Limits = {}) {
-    this.#sources = new Sources(options.rate ?? DEFAULT_RATE, options.burst ?? DEFAULT_BURST);
+    this.#sources = new Sources(options.rate, options.burst);
     if (zones.length === 0) {
       throw new RangeError("a DNS drop needs a zone: the descriptor lists no dns carrier");
     }
@@ -338,24 +554,22 @@ export class NameServer {
     if ("reply" in parsed) {
       return { reply: parsed.reply };
     }
-    const q: Query = parsed.query;
-    // N12 rule 2: over UDP, at most ANSWER_FACTOR times the query.
-    const limit = Math.min(maxLen ?? Math.min(udpMax(q), ANSWER_FACTOR * msg.length), MESSAGE_MAX);
+    const q = parsed.query;
+    // N12 rule 2: over UDP, at most the query's own limit and 4 times the query.
+    const limit = maxLen ?? Math.min(udpMax(q), ANSWER_FACTOR * msg.length);
     const labels = q.labels.map((l) => ascii.decode(l));
-    let found: [Zone, ReturnType<typeof classify>] | undefined;
-    if (q.qclass === CLASS_IN) {
-      for (const zone of this.#zones) {
-        const c = classify(labels, zone.labels);
-        if (c.kind !== "out-of-zone") {
-          found = [zone, c];
-          break;
-        }
+    let zone: Zone | undefined;
+    let c: Classified = { kind: "out-of-zone" };
+    for (const z of this.#zones) {
+      c = classify(labels, z.labels);
+      if (c.kind !== "out-of-zone") {
+        zone = z;
+        break;
       }
     }
-    if (found === undefined) {
+    if (zone === undefined || q.qclass !== CLASS_IN) {
       return { reply: encodeResponse(q, RCODE_REFUSED, [], [], limit) };
     }
-    const [zone, c] = found;
     let frame: Answer | undefined;
     if (q.qtype === TYPE_TXT && c.kind === "frame") {
       const cap = zone.assembler.cap;
@@ -416,14 +630,14 @@ export interface DnsServer {
 }
 
 /** The most TCP connections at once. */
-export const MAX_CONNECTIONS = 16;
+const MAX_CONNECTIONS = 16;
 /** The most queries one TCP connection carries. */
-export const MAX_QUERIES = 64;
+const MAX_QUERIES = 64;
 /** The longest query read, bytes. */
-export const QUERY_MAX = 4096;
+const QUERY_MAX = 4096;
 /** Idle timeout of a TCP connection, and its whole life, milliseconds. */
-export const IO_TIMEOUT_MS = 10_000;
-export const CONNECTION_DEADLINE_MS = 30_000;
+const IO_TIMEOUT_MS = 10_000;
+const CONNECTION_DEADLINE_MS = 30_000;
 
 function hour(now: number): string {
   return `${new Date((now - (now % 3600)) * 1000).toISOString().slice(0, 19)}Z`;
