@@ -2,7 +2,7 @@
 
 A protocol for sealed drops: a sender encrypts a message to an owner's keys before it leaves the device, any carrier moves the sealed bytes (HTTP drops, onion services, DNS, a file, a QR code), and only the owner opens it.
 
-Status: version 0.6.0, built on specification draft 2. It adds several drops for one inbox to 0.5.0, which added the file, QR, DNS and folder carriers to 0.4.0, which carried the 0.3 work (multi-part messages) and the 0.4 work (receipts, replies and discovery) together: there was no 0.3.0 release. Nothing has been audited: do not rely on it to protect sources yet ([SECURITY.md](SECURITY.md)).
+Status: version 0.7.0, built on specification draft 2. It adds tools for an agent on the owner's machine (`@starside-io/nightside-mcp`) to 0.6.0, which added several drops for one inbox to 0.5.0, which added the file, QR, DNS and folder carriers to 0.4.0, which carried the 0.3 work (multi-part messages) and the 0.4 work (receipts, replies and discovery) together: there was no 0.3.0 release. Nothing has been audited: do not rely on it to protect sources yet ([SECURITY.md](SECURITY.md)).
 
 ## Install
 
@@ -14,7 +14,7 @@ cargo install nightside-cli        # needs Rust 1.94 or newer
 
 Every channel, what each one checks, and the GitHub release archives: [docs/install.md](docs/install.md).
 
-Libraries on npm, version 0.6.0:
+Libraries on npm, version 0.7.0:
 
 - `@starside-io/nightside`: seal, send, list, fetch, open and acknowledge from a browser or Node, through WebAssembly, and the armor text block (`@starside-io/nightside/armor`).
 - `@starside-io/nightside-carrier-http`: the HTTP carrier on its own (`getDescriptor`, `send`, `inbox`, `fetchMessage`, `ack`).
