@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 //! `SIGTERM` and `SIGINT` as a clean stop, on Unix.
 //!
-//! The standard library has no signal API, so this module calls three
-//! POSIX functions through `libc` (already in the dependency tree): it
-//! blocks both signals in the main thread before any other thread starts,
+//! The standard library has no signal API, so this module calls POSIX
+//! functions through `libc` (already in the dependency tree): it sets both
+//! signals to their default action (an inherited "ignored" would discard
+//! them) and blocks them in the main thread before any other thread starts,
 //! so every thread inherits the mask and none is interrupted, and one
 //! thread waits for them with `sigwait`. No signal handler runs, so there
 //! is nothing async-signal-unsafe to get wrong.
@@ -19,10 +20,24 @@ pub struct Signals {
 }
 
 impl Signals {
-    /// Blocks `SIGTERM` and `SIGINT` in the calling thread. Call it before
-    /// starting any thread. `None` if the mask cannot be set, in which
-    /// case the signals keep their default action (the process ends).
+    /// Sets `SIGTERM` and `SIGINT` to their default action, then blocks
+    /// both in the calling thread. The reset matters for a signal ignored
+    /// when the drop was executed (a background job of a non-interactive
+    /// shell has `SIGINT` ignored): an ignored signal is discarded rather
+    /// than left pending, so `sigwait` would never see it. Blocked, the
+    /// default action never runs. Call it before starting any thread.
+    /// `None` if the action or the mask cannot be set, in which case the
+    /// signals are not blocked and keep their action.
     pub fn block() -> Option<Self> {
+        // SAFETY: setting the default action of a valid signal installs no
+        // handler and touches no memory of this process.
+        let reset = unsafe {
+            libc::signal(libc::SIGTERM, libc::SIG_DFL) != libc::SIG_ERR
+                && libc::signal(libc::SIGINT, libc::SIG_DFL) != libc::SIG_ERR
+        };
+        if !reset {
+            return None;
+        }
         // SAFETY: `sigset_t` is a plain C struct for which all-zero bytes
         // are a valid value; `sigemptyset` then initialises it.
         let mut set: libc::sigset_t = unsafe { core::mem::zeroed() };

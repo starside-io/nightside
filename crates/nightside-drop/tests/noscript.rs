@@ -476,6 +476,26 @@ fn sigterm_and_sigint_stop_cleanly() {
     assert_eq!(server.wait_exit(support::PATIENCE), Some(0));
 }
 
+/// A signal ignored when the drop was executed (a background job of a
+/// non-interactive shell has `SIGINT` ignored) still stops it cleanly.
+#[cfg(unix)]
+#[test]
+fn inherited_ignored_signals_still_stop_cleanly() {
+    for name in ["INT", "TERM"] {
+        let scratch = Scratch::new("signal-ignored");
+        let mut server = Server::start_ignoring(
+            name,
+            &v1().join("http/descriptors/drop.cbor"),
+            &scratch.path("store"),
+            &[],
+        );
+        signal(&server, name);
+        assert_eq!(server.wait_exit(support::PATIENCE), Some(0), "SIG{name}");
+        let output = server.output_at_exit();
+        assert!(output.ends_with("stopping\n"), "SIG{name}: {output:?}");
+    }
+}
+
 /// The modules the form loads on demand (H21, decision 78): served with
 /// the bundle, each on its own, as the main module; 404 when not given;
 /// refused without the bundle.

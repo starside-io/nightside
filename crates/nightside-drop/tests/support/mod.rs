@@ -72,7 +72,25 @@ impl Server {
     /// Starts `nightside-drop` on 127.0.0.1 with an OS-assigned port and
     /// waits for its two start lines.
     pub fn start(descriptor: &Path, store: &Path, extra: &[&str]) -> Self {
-        let mut child = Command::new(BIN)
+        Self::spawn(Command::new(BIN), descriptor, store, extra)
+    }
+
+    /// As [`Server::start`], with `signal` (`INT`, `TERM`) ignored when the
+    /// drop is executed, as a non-interactive shell leaves `SIGINT` for a
+    /// background job: `sh` sets it to ignored, then `exec`s the drop, so
+    /// the process id is the drop's own.
+    #[cfg(unix)]
+    pub fn start_ignoring(signal: &str, descriptor: &Path, store: &Path, extra: &[&str]) -> Self {
+        let mut command = Command::new("sh");
+        command
+            .arg("-c")
+            .arg(format!("trap '' {signal}; exec \"$0\" \"$@\""))
+            .arg(BIN);
+        Self::spawn(command, descriptor, store, extra)
+    }
+
+    fn spawn(mut command: Command, descriptor: &Path, store: &Path, extra: &[&str]) -> Self {
+        let mut child = command
             .arg("--descriptor")
             .arg(descriptor)
             .arg("--store")
