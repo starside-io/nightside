@@ -555,13 +555,11 @@ Only five specs have such a list: spec/armor.md, spec/carriers/file.md, spec/car
 | qr.md, Test vectors, Reader valid: xwing-one-recipient-f1000 with repeats | qr/index.json, reader | xwing-one-recipient-f1000-repeats |
 | qr.md, Test vectors, Reader valid: xwing-one-recipient-f1000 interleaved with another set | qr/index.json, reader | interleaved-two-sets |
 | qr.md, Test vectors, Reader valid: xwing-one-recipient-f2667 in order, in reverse, shuffled | qr/index.json, reader | xwing-one-recipient-f2667-in-order (one frame: every order is the same scan) |
-| qr.md, Test vectors, Reader valid: xwing-one-recipient-f2667 with repeats | qr/index.json, reader | xwing-one-recipient-f2667-in-order (one frame: the set completes on its first scan, so no repeat comes before completion; see below) |
 | qr.md, Test vectors, Reader valid: xwing-one-recipient-f2667 interleaved with another set | qr/index.json, reader | xwing-one-recipient-f2667-interleaved |
 | qr.md, Test vectors, Reader valid: minimal-descriptor-f1000 in order, in reverse, shuffled | qr/index.json, reader | minimal-descriptor-f1000-in-order, minimal-descriptor-f1000-reverse, minimal-descriptor-f1000-shuffled |
 | qr.md, Test vectors, Reader valid: minimal-descriptor-f1000 with repeats | qr/index.json, reader | minimal-descriptor-f1000-repeats |
 | qr.md, Test vectors, Reader valid: minimal-descriptor-f1000 interleaved with another set | qr/index.json, reader | interleaved-two-sets |
 | qr.md, Test vectors, Reader valid: base32-remainder-0, 2, 4, 5 and 7 in order, in reverse, shuffled | qr/index.json, reader | base32-remainder-0-in-order, base32-remainder-2-in-order, base32-remainder-4-in-order, base32-remainder-5-in-order, base32-remainder-7-in-order (one frame each: every order is the same scan) |
-| qr.md, Test vectors, Reader valid: base32-remainder-0, 2, 4, 5 and 7 with repeats | qr/index.json, reader | base32-remainder-0-in-order, base32-remainder-2-in-order, base32-remainder-4-in-order, base32-remainder-5-in-order, base32-remainder-7-in-order (one frame each: no repeat comes before completion; see below) |
 | qr.md, Test vectors, Reader valid: base32-remainder-0, 2, 4, 5 and 7 interleaved with another set | qr/index.json, reader | base32-remainder-0-interleaved, base32-remainder-2-interleaved, base32-remainder-4-interleaved, base32-remainder-5-interleaved, base32-remainder-7-interleaved |
 | qr.md, Test vectors, Reader valid: max-payload-f2667 in order, in reverse, shuffled | qr/index.json, reader | max-payload-f2667-in-order, max-payload-f2667-reverse, max-payload-f2667-shuffled |
 | qr.md, Test vectors, Reader valid: max-payload-f2667 with repeats | qr/index.json, reader | max-payload-f2667-repeats |
@@ -635,4 +633,4 @@ The DNS sender cases for the base32 remainders and for 4,096 and 4,097 bytes are
 
 None. Every bullet of the five specs has a vector.
 
-A writer vector of one frame (`xwing-one-recipient-f2667` and the five `base32-remainder-*`) has no "with repeats" entry: its set completes on the first scan, so a repeat comes after completion and starts a new set that a reader MAY ignore by its tag (spec/carriers/qr.md, Q4), and no vector can fix either result. The rule of the multi-frame `-repeats` entries, each frame twice and the last once, gives for one frame the single scan of its `-in-order` entry.
+A writer vector of one frame (`xwing-one-recipient-f2667` and the five `base32-remainder-*`) has no "with repeats" entry, and spec/carriers/qr.md, "Test vectors", asks for repeats only for a writer vector of more than one frame (its decision 9): a one-frame set completes on the first scan, so a repeat comes after completion and starts a new set that a reader MAY ignore by its tag (spec/carriers/qr.md, Q4), and no vector can fix either result. The rule of the multi-frame `-repeats` entries, each frame twice and the last once, gives for one frame the single scan of its `-in-order` entry.

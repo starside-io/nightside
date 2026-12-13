@@ -126,7 +126,7 @@ Writer, byte for byte:
 
 Reader, valid:
 
-- The frames of each writer vector in order, in reverse, shuffled, with repeats, and interleaved with the frames of another set.
+- The frames of each writer vector in order, in reverse, shuffled, and interleaved with the frames of another set; for a writer vector of more than one frame, also with repeats.
 - Frames in lowercase; with leading and trailing whitespace.
 - A set whose slices have unequal lengths that the writer rule would not produce.
 - A plain key address text (spec/discovery.md, D2), passed through as an address.
@@ -140,7 +140,7 @@ Reader, invalid:
 
 ## Decisions
 
-The owner answers by number. Taken as defaults for 0.5 under the owner's standing instruction; each can be overturned by number.
+The owner answers by number. Taken as defaults for 0.5 under the owner's standing instruction; each can be overturned by number. Decision 9 was taken the same way for 0.8, as a default under the owner's standing instruction, not confirmed by the owner.
 
 | # | Decision | Draft proposes | Alternatives | Why |
 |---|---|---|---|---|
@@ -152,6 +152,7 @@ The owner answers by number. Taken as defaults for 0.5 under the owner's standin
 | 6 | Size limit | 32,768 bytes and 99 frames | No limit; one code only | Covers a descriptor with several recipients and short messages; a set past it is not something people will scan, and larger messages have other carriers |
 | 7 | Receipts on QR | Not set unless the person asks | The H35 default (on for `tip` and `contact`) | No drop can be asked, and the reply key alone adds one or two codes |
 | 8 | QR rendering | The project's own QR encoder, alphanumeric mode only, in Rust and in JavaScript, with no dependency | A QR library in each language | Frames use one mode only, so the encoder stays small, and the no-dependency rule holds |
+| 9 | Repeats in the reader vectors | Repeats only for a writer vector of more than one frame | Repeats for every writer vector | A one-frame set completes on its first scan, so a repeat comes after completion and starts a new set that a reader MAY ignore by its tag (Q4): no vector can pin either result |
 
 ## Sources
 
