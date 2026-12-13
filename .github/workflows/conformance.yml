@@ -67,6 +67,15 @@ jobs:
       - name: Build the discovery tool
         run: cargo build -p nightside-discovery --example discovery-tool
 
+      # Check 12 runs target/debug/examples/file-vectors, and check 14 runs
+      # the dns-vectors example with `cargo run`; both built here, with the
+      # features conformance/carriers/file.mjs and dns.mjs use, so the suite
+      # does not compile them during the run.
+      - name: Build the carrier vector tools
+        run: |
+          cargo build -p nightside-carriers --example file-vectors --features file,drop
+          cargo build -p nightside-carriers --example dns-vectors --features dns,drop,test-util
+
       # No version input: the action reads "packageManager" (pnpm@10.32.1)
       # from package.json, so the version lives in one place.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -87,3 +96,8 @@ jobs:
       # Built-in Node modules only; exits non-zero on any failure.
       - name: Conformance
         run: node conformance/run.mjs
+
+      # The suite's own tests: an adapter loaded by path (--adapter) and
+      # the not applicable rules (conformance/test/).
+      - name: Conformance suite tests
+        run: node --test conformance/test/
