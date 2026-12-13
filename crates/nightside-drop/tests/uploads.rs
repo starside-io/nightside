@@ -9,7 +9,7 @@ mod support;
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use nightside_core::{CHUNK, Envelope, EnvelopeId, FULL, Header};
 use support::{Scratch, Server, read_v1, request, v1};
@@ -78,7 +78,6 @@ fn chunks_in_parallel_next_to_a_slow_connection() {
     slow.write_all(&vec![4u8; FULL / 2]).unwrap();
 
     // Four PUTs at once finish while it waits.
-    let started = Instant::now();
     let port = server.port;
     let threads: Vec<_> = (0..4u64)
         .map(|n| {
@@ -88,7 +87,16 @@ fn chunks_in_parallel_next_to_a_slow_connection() {
         .collect();
     let statuses: Vec<u16> = threads.into_iter().map(|t| t.join().unwrap()).collect();
     assert_eq!(statuses, [204; 4]);
-    assert!(started.elapsed() < Duration::from_secs(8));
+    // While the slow request is still open and unanswered: no byte and no
+    // end of stream on its connection yet.
+    slow.set_nonblocking(true).unwrap();
+    let mut peek = [0u8; 1];
+    let waiting = slow.peek(&mut peek);
+    assert!(
+        matches!(&waiting, Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "{waiting:?}"
+    );
+    slow.set_nonblocking(false).unwrap();
 
     // The slow client completes its body and is answered too.
     slow.write_all(&vec![4u8; FULL - FULL / 2]).unwrap();

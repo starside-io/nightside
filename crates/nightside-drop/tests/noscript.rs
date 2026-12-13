@@ -201,7 +201,9 @@ fn log_lines() {
     assert_eq!(bad.status, 415);
     let page = request(server.port, "GET", "/v1/paste", &[], b"");
     assert_eq!(page.status, 200);
-    let output = String::from_utf8(server.output()).unwrap();
+    // Two start lines and three request lines, the last maybe still on its
+    // way when the last response arrived.
+    let output = server.output_lines(2 + 3);
     let lines: Vec<&str> = output.lines().skip(2).collect();
     assert_eq!(
         lines,
@@ -388,9 +390,20 @@ fn signal(server: &Server, name: &str) {
     assert!(status.success());
 }
 
+/// Returns once the server has accepted every connection opened before
+/// this call: its accept loop is one thread taking connections in order,
+/// so a later request that is answered means the earlier ones were taken.
+#[cfg(unix)]
+fn accepted_so_far(server: &Server) {
+    let reply = request(server.port, "GET", "/.well-known/nightside", &[], b"");
+    assert_eq!(reply.status, 200);
+}
+
 #[cfg(unix)]
 #[test]
 fn sigterm_and_sigint_stop_cleanly() {
+    // The drain bound of the server (src/server.rs, DRAIN).
+    const DRAIN: Duration = Duration::from_secs(5);
     for name in ["TERM", "INT"] {
         let scratch = Scratch::new("signal");
         let mut server = Server::start(
@@ -398,20 +411,19 @@ fn sigterm_and_sigint_stop_cleanly() {
             &scratch.path("store"),
             &["--no-script"],
         );
-        // An idle server stops at once.
+        // An idle server stops without waiting out the drain bound.
         let started = Instant::now();
         signal(&server, name);
-        assert_eq!(
-            server.wait_exit(Duration::from_secs(3)),
-            Some(0),
-            "SIG{name}"
-        );
-        assert!(started.elapsed() < Duration::from_secs(3));
-        let output = String::from_utf8(server.output()).unwrap();
+        assert_eq!(server.wait_exit(support::PATIENCE), Some(0), "SIG{name}");
+        let took = started.elapsed();
+        assert!(took < DRAIN, "SIG{name}: {took:?}");
+        let output = server.output_at_exit();
         assert!(output.ends_with("stopping\n"), "{output:?}");
     }
     // A request in flight is given the drain bound (5 seconds), then the
-    // server exits 0 anyway.
+    // server exits 0 anyway. The client keeps sending one byte of its head
+    // at a time, so that only the drain bound can end its request before
+    // the 60 second request deadline.
     let scratch = Scratch::new("signal-drain");
     let mut server = Server::start(
         &v1().join("http/descriptors/drop.cbor"),
@@ -419,18 +431,30 @@ fn sigterm_and_sigint_stop_cleanly() {
         &[],
     );
     let mut slow = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
-    slow.write_all(b"GET /.well-known/nightside HTTP/1.1\r\n")
+    slow.write_all(b"GET /.well-known/nightside HTTP/1.1\r\nX-Slow: ")
         .unwrap();
-    std::thread::sleep(Duration::from_millis(200));
+    let trickle = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(50);
+        while Instant::now() < deadline {
+            if slow.write_all(b"a").is_err() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    });
+    accepted_so_far(&server);
     let started = Instant::now();
     signal(&server, "TERM");
-    assert_eq!(server.wait_exit(Duration::from_secs(8)), Some(0));
+    assert_eq!(server.wait_exit(support::PATIENCE), Some(0));
     let took = started.elapsed();
+    // Well under the request deadline, and not before the drain bound.
     assert!(
-        took >= Duration::from_secs(4) && took < Duration::from_secs(7),
+        took >= Duration::from_secs(4) && took < Duration::from_secs(30),
         "{took:?}"
     );
-    // A request that completes within the bound is answered.
+    trickle.join().unwrap();
+    // A request that completes within the bound is answered: its head is
+    // finished only once the server has said it is stopping.
     let scratch = Scratch::new("signal-finish");
     let mut server = Server::start(
         &v1().join("http/descriptors/drop.cbor"),
@@ -441,15 +465,15 @@ fn sigterm_and_sigint_stop_cleanly() {
     stream
         .write_all(b"GET /.well-known/nightside HTTP/1.1\r\nHost: a\r\n")
         .unwrap();
-    std::thread::sleep(Duration::from_millis(200));
+    accepted_so_far(&server);
     signal(&server, "TERM");
-    std::thread::sleep(Duration::from_millis(300));
+    server.output_when("the stopping line", |o| o.contains("\nstopping\n"));
     stream.write_all(b"\r\n").unwrap();
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut stream, &mut bytes).unwrap();
     let reply = support::parse_reply(&bytes, 0);
     assert_eq!(reply.status, 200);
-    assert_eq!(server.wait_exit(Duration::from_secs(3)), Some(0));
+    assert_eq!(server.wait_exit(support::PATIENCE), Some(0));
 }
 
 /// The modules the form loads on demand (H21, decision 78): served with

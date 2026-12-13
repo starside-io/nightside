@@ -53,12 +53,19 @@ impl Drop for Scratch {
     }
 }
 
+/// How long a test waits for something a server is about to do (a log
+/// line, its exit) before it fails. Generous on purpose: it bounds a hung
+/// test, and a loaded CI runner must never reach it.
+pub const PATIENCE: Duration = Duration::from_secs(30);
+
 /// The server binary, started by this test and stopped by its handle.
 pub struct Server {
     child: Child,
     pub port: u16,
     /// Everything the server wrote to standard output and error.
     output: Arc<Mutex<Vec<u8>>>,
+    /// How many of the two output streams have reached their end.
+    closed: Arc<AtomicU32>,
 }
 
 impl Server {
@@ -78,13 +85,16 @@ impl Server {
             .spawn()
             .unwrap();
         let output = Arc::new(Mutex::new(Vec::new()));
+        let closed = Arc::new(AtomicU32::new(0));
         let stderr = child.stderr.take().unwrap();
         let err_sink = Arc::clone(&output);
+        let err_closed = Arc::clone(&closed);
         std::thread::spawn(move || {
             let mut stderr = stderr;
             let mut buf = Vec::new();
             let _ = stderr.read_to_end(&mut buf);
             err_sink.lock().unwrap().extend_from_slice(&buf);
+            err_closed.fetch_add(1, Ordering::SeqCst);
         });
         let mut stdout = BufReader::new(child.stdout.take().unwrap());
         let mut port = None;
@@ -104,6 +114,7 @@ impl Server {
             )
         });
         let out_sink = Arc::clone(&output);
+        let out_closed = Arc::clone(&closed);
         std::thread::spawn(move || {
             let mut line = Vec::new();
             loop {
@@ -113,18 +124,64 @@ impl Server {
                     Ok(_) => out_sink.lock().unwrap().extend_from_slice(&line),
                 }
             }
+            out_closed.fetch_add(1, Ordering::SeqCst);
         });
         Self {
             child,
             port,
             output,
+            closed,
         }
     }
 
     /// The output so far, after a moment for the log lines to arrive.
+    ///
+    /// Kept only for `dns_server.rs`, whose start loop relies on the pause;
+    /// every other test waits for what it needs with [`Server::output_when`]
+    /// or [`Server::output_lines`].
     pub fn output(&self) -> Vec<u8> {
         std::thread::sleep(Duration::from_millis(200));
         self.output.lock().unwrap().clone()
+    }
+
+    /// The output once `done` holds for it. Fails the test, with the
+    /// output so far, if that takes longer than [`PATIENCE`].
+    #[track_caller]
+    pub fn output_when(&self, what: &str, done: impl Fn(&str) -> bool) -> String {
+        let deadline = std::time::Instant::now() + PATIENCE;
+        loop {
+            let text = String::from_utf8(self.output.lock().unwrap().clone()).unwrap();
+            if done(&text) {
+                return text;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for {what}; the output so far: {text:?}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The output once it holds at least `lines` whole lines: the two
+    /// start lines and one line per logged request. A request is logged
+    /// right after its response is written, so its line can arrive after
+    /// the client has the response.
+    #[track_caller]
+    pub fn output_lines(&self, lines: usize) -> String {
+        self.output_when(&format!("{lines} output lines"), |text| {
+            text.matches('\n').count() >= lines
+        })
+    }
+
+    /// The whole output once the process has ended and both of its
+    /// output streams are closed.
+    #[track_caller]
+    pub fn output_at_exit(&self) -> String {
+        self.output_when("the server's output to end", |_| {
+            self.closed.load(Ordering::SeqCst) == 2
+        });
+        // Read again: the snapshot the wait looked at may predate the end.
+        String::from_utf8(self.output.lock().unwrap().clone()).unwrap()
     }
 
     pub fn alive(&mut self) -> bool {
