@@ -78,7 +78,7 @@ async function writeLargePart(dir: string, head: OpenedHead, n: number): Promise
   }
 }
 
-/** Stores one opened copy in the folder (P10). Undefined when the folder took it meanwhile. */
+/** Stores one opened copy in the folder (P10). Undefined when another writer stored it first. */
 async function store(
   folder: Folder,
   message: Opened | OpenedHead,
@@ -206,6 +206,7 @@ export const collect: ToolDef = {
         ctx.lastAddresses = drop.http.length;
         try {
           await folder.ensure();
+          await folder.sweep();
         } catch {
           throw new NightsideToolError("unavailable", MESSAGES.dirUnwritable);
         }

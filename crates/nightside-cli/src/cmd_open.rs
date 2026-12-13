@@ -143,7 +143,10 @@ pub(crate) fn write_parts(dir: &Path, parts: &[Zeroizing<Vec<u8>>]) -> Result<()
             let file = create_new(&path, Mode::Private)?;
             created.push((path, file));
         }
-        for ((path, file), part) in created.iter_mut().zip(parts) {
+        for (n, ((path, file), part)) in created.iter_mut().zip(parts).enumerate() {
+            if n > 0 {
+                pause_between_parts();
+            }
             file.write_all(part)
                 .and_then(|()| file.sync_all())
                 .map_err(|e| CliError::failure(format!("cannot write {}: {e}", path.display())))?;
@@ -158,6 +161,31 @@ pub(crate) fn write_parts(dir: &Path, parts: &[Zeroizing<Vec<u8>>]) -> Result<()
     }
     result
 }
+
+/// Test only, and only in a debug build: when the environment variable
+/// `NIGHTSIDE_TEST_PAUSE_BETWEEN_PARTS` names a path, [`write_parts`]
+/// creates that file after its first part is written and waits, for at
+/// most a minute, until the file is gone, so that a test can kill the
+/// process between two part writes (spec/plugins.md, P10, "How it is
+/// shown"). A release build reads no such variable.
+#[cfg(debug_assertions)]
+fn pause_between_parts() {
+    use std::time::{Duration, Instant};
+    let Some(marker) = std::env::var_os("NIGHTSIDE_TEST_PAUSE_BETWEEN_PARTS") else {
+        return;
+    };
+    let marker = PathBuf::from(marker);
+    if fs::write(&marker, b"").is_err() {
+        return;
+    }
+    let start = Instant::now();
+    while marker.exists() && start.elapsed() < Duration::from_secs(60) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn pause_between_parts() {}
 
 /// Whether `path` is a regular file that starts with a CBOR array head:
 /// a binary envelope, read in chunks (spec/armor.md, A5: anything else is

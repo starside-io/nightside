@@ -417,6 +417,9 @@ pub(crate) fn already_stored(dir: &Path) -> Result<bool, CliError> {
 enum Copy {
     /// It opened and is in DIR/<id>: what to print.
     Stored(String),
+    /// It opened, but another writer gave DIR/<id> a whole message first
+    /// (P10, rule 3): the id is taken, as if DIR/<id> had been there.
+    Taken,
     /// Its id check failed, or it did not open (H39, "A copy that
     /// fails"): discarded, and another address's copy is tried.
     Failed(String),
@@ -475,6 +478,7 @@ fn try_copy(
                     out.push_str(&manifest);
                     Copy::Stored(out)
                 }
+                Large::Taken => Copy::Taken,
                 Large::Rejected(e) => Copy::Failed(e),
                 Large::NotForKeys(e) => Copy::NotForKeys(e),
                 Large::Later(e) => Copy::Later(format!(
@@ -488,13 +492,69 @@ fn try_copy(
         Ok(opened) => opened,
         Err(copy) => return Ok(copy),
     };
-    let dir = out_dir.join(&text);
-    write_parts(&dir, &opened.parts)?;
-    replyfile::write(&dir, opened.reply.as_ref())?;
+    // P10, rule 2: written whole into the CLI's working directory, then
+    // given its name by one rename. What an earlier run left there (the
+    // chunk cache of a copy read in pieces) is not needed for a message
+    // already opened whole.
+    let work = out_dir.join(format!("{text}.partial"));
+    remove_work(&work)?;
+    let written = write_parts(&work, &opened.parts)
+        .and_then(|()| replyfile::write(&work, opened.reply.as_ref()));
+    if let Err(e) = written {
+        let _ = fs::remove_dir_all(&work);
+        return Err(e);
+    }
+    if !settle(&work, &out_dir.join(&text))? {
+        return Ok(Copy::Taken);
+    }
     let mut out = diag::comment(&message_comment(&text, opened.reply.is_some()));
     out.push('\n');
     out.push_str(&opened.manifest);
     Ok(Copy::Stored(out))
+}
+
+/// Removes the CLI's working directory `work` (DIR/<id>.partial) and
+/// everything in it, if it is there.
+fn remove_work(work: &Path) -> Result<(), CliError> {
+    match fs::remove_dir_all(work) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(CliError::failure(format!(
+            "cannot remove {}: {e}",
+            work.display()
+        ))),
+    }
+}
+
+/// Gives the whole message in the working directory `work` its name
+/// `final_dir` (DIR/<id>) by one rename (spec/plugins.md, P10, rules 2
+/// and 3). An empty `final_dir`, as a failed write of an older version
+/// leaves, is replaced. Returns false when the rename lost: another
+/// writer (`nightside.collect`) stored the message first, so `work` is
+/// removed and the id is taken.
+fn settle(work: &Path, final_dir: &Path) -> Result<bool, CliError> {
+    let _ = fs::remove_dir(final_dir);
+    match fs::rename(work, final_dir) {
+        Ok(()) => Ok(true),
+        Err(e) => {
+            if already_stored(final_dir)? {
+                remove_work(work)?;
+                return Ok(false);
+            }
+            Err(CliError::failure(format!(
+                "cannot rename {}: {e}",
+                work.display()
+            )))
+        }
+    }
+}
+
+/// The line for a message another writer stored first.
+fn taken_line(text: &str, dir: &Path) -> String {
+    format!(
+        "message {text} is already in {}; another writer stored it first, and this copy is not kept",
+        dir.display()
+    )
 }
 
 /// Fetches, opens and writes one copy of every listed id, then
@@ -545,6 +605,9 @@ fn receive(
                     dir.display()
                 ),
             )?;
+            // A working directory an interrupted run left for this id is
+            // not needed any more (P10, rule 4).
+            let _ = fs::remove_dir_all(out_dir.join(format!("{text}.partial")));
             everywhere(&mut acks);
             continue;
         }
@@ -556,6 +619,11 @@ fn receive(
             match try_copy(session, descriptor, addr, &id, size, out_dir, io)? {
                 Copy::Stored(out) => {
                     write_out(io, out.as_bytes())?;
+                    stored = true;
+                    break;
+                }
+                Copy::Taken => {
+                    note(io, &taken_line(&text, &dir))?;
                     stored = true;
                     break;
                 }
@@ -637,6 +705,9 @@ enum Large {
     /// Every part is accepted and in DIR/<id>; the manifest to print,
     /// and whether a reply-to file was written.
     Stored(String, bool),
+    /// Every part is accepted, but another writer gave DIR/<id> a whole
+    /// message first (P10, rule 3): DIR/<id>.partial is removed.
+    Taken,
     /// The message did not open or a part did not verify: nothing kept.
     Rejected(String),
     /// A network or file problem: what was verified is kept for the next
@@ -847,11 +918,9 @@ fn receive_large(
     let reply = replyfile::target(opened.header(), opened.manifest());
     let _ = fs::remove_file(work.join(replyfile::REPLY_FILE));
     replyfile::write(&work, reply.as_ref())?;
-    let final_dir = out_dir.join(&text);
-    // An empty directory left by an earlier failed write is replaced.
-    let _ = fs::remove_dir(&final_dir);
-    fs::rename(&work, &final_dir)
-        .map_err(|e| CliError::failure(format!("cannot rename {}: {e}", work.display())))?;
+    if !settle(&work, &out_dir.join(&text))? {
+        return Ok(Large::Taken);
+    }
     Ok(Large::Stored(
         diag::render(&diag::manifest(opened.manifest()), false),
         reply.is_some(),
