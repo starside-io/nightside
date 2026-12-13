@@ -5,17 +5,29 @@
 //! drop's store.
 //!
 //! Every rule is in `nightside_carriers::dns::NameServer`; this module
-//! only moves bytes. It never reads or keeps the address a query came
-//! from beyond sending the answer back to it, and with `--log` it writes
-//! one line per frame, the hour and the answer text, as N6 and H14 allow
+//! only moves bytes, cuts the address a query came from to its source
+//! key (spec/carriers/dns.md N12, rule 1) and gives the name server that
+//! key and the time. The address itself is used to send the answer back
+//! and dropped; the key lives in the name server's memory only, at most
+//! 600 seconds after its last query. With `--log` it writes one line per
+//! frame, the hour and the answer text, as N6 and H14 allow
 //! (`2026-12-07T10:00:00Z dns more`): never a query name, a resolver
-//! address, a tag or any part of a frame. Assemblies live in memory only.
+//! address or key, a tag or any part of a frame. Assemblies live in
+//! memory only.
 //!
 //! # Resource limits
 //!
 //! - Assemblies: at most [`MAX_OPEN`] open, each at most the zone's cap
 //!   `C` (4,096 bytes or less) of data, and at most [`MAX_DONE`] done,
-//!   per zone; each lives 600 seconds.
+//!   per zone; each lives 600 seconds. One source key opens at most
+//!   `--dns-open-per-source` (8) of them per zone, over UDP and TCP
+//!   together; a first frame past that gets `busy` (N12, rule 4).
+//! - Answers over UDP: at most `--dns-rate` (50) per second per source
+//!   key, in bursts of at most `--dns-burst` (200). A query over that is
+//!   not processed, and of two in turn the first gets the question alone
+//!   with TC set and the second nothing (N12, rule 3). An answer over
+//!   UDP is at most 4 times its query (rule 2). At most 4,096 source keys
+//!   are kept; past that, the one idle longest is forgotten.
 //! - UDP: one thread, one datagram at a time, at most [`QUERY_MAX`]
 //!   bytes read; anything longer is dropped unanswered.
 //! - TCP: at most [`MAX_CONNECTIONS`] connections at once, one thread
@@ -33,8 +45,10 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use nightside_carriers::dns::codec::{MESSAGE_MAX, tcp_frame, tcp_length};
-use nightside_carriers::dns::{Answer, DEFAULT_MAX_DONE, DEFAULT_MAX_OPEN, NameServer};
+use nightside_carriers::dns::codec::{tcp_frame, tcp_length};
+use nightside_carriers::dns::{
+    Answer, DEFAULT_MAX_DONE, DEFAULT_MAX_OPEN, Limits, NameServer, SourceKey, Transport,
+};
 
 use crate::Failure;
 use crate::log::Log;
@@ -64,19 +78,39 @@ struct Shared {
     server: Mutex<NameServer>,
     context: Arc<Context>,
     connections: AtomicUsize,
+    /// The start of the response rate's clock, which never goes back
+    /// (the drop's own clock may be fixed for tests, and a system clock
+    /// may step).
+    started: Instant,
 }
 
 impl Shared {
-    /// Answers one DNS message; logs the frame's answer and the hour.
-    fn answer(&self, msg: &[u8], max_len: Option<usize>) -> Option<Vec<u8>> {
+    /// Milliseconds since the name server started.
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    fn server(&self) -> std::sync::MutexGuard<'_, NameServer> {
+        self.server
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Forgets the source keys idle for 600 seconds.
+    fn expire(&self) {
+        let now_ms = self.now_ms();
+        self.server().expire_sources(now_ms);
+    }
+
+    /// Answers one DNS message from `source` over `transport`; logs the
+    /// frame's answer and the hour.
+    fn answer(&self, msg: &[u8], source: SourceKey, transport: Transport) -> Option<Vec<u8>> {
         let context = &self.context;
         let now = context.clock.now();
+        let now_ms = self.now_ms();
         let exchange = {
-            let mut server = self
-                .server
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            server.answer(msg, now, max_len, |envelope, cap| {
+            let mut server = self.server();
+            server.answer_from(msg, now, source, now_ms, transport, |envelope, cap| {
                 let response = context.drop.commit_envelope_sync(
                     now,
                     cap,
@@ -94,7 +128,8 @@ impl Shared {
 }
 
 /// Starts the name server on `addr`, UDP and TCP, answering from
-/// `context` (its descriptor, handler, store and clock), and returns its
+/// `context` (its descriptor, handler, store and clock) under `limits`
+/// (spec/carriers/dns.md N12), and returns its
 /// threads, which end once `stop` is set. Called by `run_server` before
 /// the HTTP server starts, when `--dns-listen` is given. With port 0, the
 /// TCP listener takes the port the system gave the UDP socket. Writes
@@ -107,11 +142,13 @@ impl Shared {
 pub fn spawn(
     addr: SocketAddr,
     context: &Arc<Context>,
+    limits: Limits,
     out: &Log,
     stop: &Arc<AtomicBool>,
 ) -> Result<Vec<JoinHandle<()>>, Failure> {
     let server = NameServer::from_descriptor(context.drop.descriptor(), MAX_OPEN, MAX_DONE)
-        .map_err(|e| Failure::Start(format!("refusing to answer DNS: {e}")))?;
+        .map_err(|e| Failure::Start(format!("refusing to answer DNS: {e}")))?
+        .with_limits(limits);
     let (udp, tcp) = bind(addr)?;
     let local = udp
         .local_addr()
@@ -123,6 +160,7 @@ pub fn spawn(
         server: Mutex::new(server),
         context: Arc::clone(context),
         connections: AtomicUsize::new(0),
+        started: Instant::now(),
     });
     let udp_thread = {
         let shared = Arc::clone(&shared);
@@ -172,8 +210,8 @@ fn bind(addr: SocketAddr) -> Result<(UdpSocket, TcpListener), Failure> {
     ))
 }
 
-/// Answers datagrams until `stop` is set. The sender's address is used
-/// to answer and dropped.
+/// Answers datagrams until `stop` is set. The sender's address is cut to
+/// its source key, used to answer, and dropped.
 fn serve_udp(socket: &UdpSocket, shared: &Shared, stop: &AtomicBool) {
     let mut buf = vec![0u8; QUERY_MAX + 1];
     while !stop.load(Ordering::Relaxed) {
@@ -182,15 +220,20 @@ fn serve_udp(socket: &UdpSocket, shared: &Shared, stop: &AtomicBool) {
                 let Some(msg) = buf.get(..len).filter(|m| m.len() <= QUERY_MAX) else {
                     continue;
                 };
-                if let Some(reply) = shared.answer(msg, None) {
+                let source = SourceKey::of(from.ip());
+                if let Some(reply) = shared.answer(msg, source, Transport::Udp) {
                     let _ = socket.send_to(&reply, from);
                 }
             }
+            // No datagram for a while: forget the idle source keys.
             Err(e)
                 if matches!(
                     e.kind(),
                     io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) => {}
+                ) =>
+            {
+                shared.expire();
+            }
             // An ICMP error reported on the socket, or another passing
             // error: go on, without spinning.
             Err(_) => std::thread::sleep(Duration::from_millis(10)),
@@ -209,11 +252,11 @@ impl Drop for Slot {
 }
 
 /// Accepts connections until `stop` is set, each on its own thread. The
-/// client's address is dropped at once.
+/// client's address is cut to its source key at once and dropped.
 fn serve_tcp(listener: &TcpListener, shared: &Arc<Shared>, stop: &Arc<AtomicBool>) {
     while !stop.load(Ordering::Relaxed) {
-        let stream = match listener.accept() {
-            Ok((stream, _)) => stream,
+        let (stream, source) = match listener.accept() {
+            Ok((stream, from)) => (stream, SourceKey::of(from.ip())),
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                 std::thread::sleep(POLL);
                 continue;
@@ -235,7 +278,7 @@ fn serve_tcp(listener: &TcpListener, shared: &Arc<Shared>, stop: &Arc<AtomicBool
         let _ = std::thread::Builder::new()
             .name("nightside-drop-dns-conn".into())
             .spawn(move || {
-                connection(stream, &slot.0, &stop);
+                connection(stream, source, &slot.0, &stop);
                 drop(slot);
             });
     }
@@ -243,7 +286,7 @@ fn serve_tcp(listener: &TcpListener, shared: &Arc<Shared>, stop: &Arc<AtomicBool
 
 /// Serves one TCP connection: length-prefixed queries, each answered in
 /// turn, until the client closes, a limit is reached or `stop` is set.
-fn connection(mut stream: TcpStream, shared: &Shared, stop: &AtomicBool) {
+fn connection(mut stream: TcpStream, source: SourceKey, shared: &Shared, stop: &AtomicBool) {
     let deadline = Instant::now() + CONNECTION_DEADLINE;
     if stream.set_nonblocking(false).is_err() || stream.set_write_timeout(Some(IO_TIMEOUT)).is_err()
     {
@@ -265,7 +308,7 @@ fn connection(mut stream: TcpStream, shared: &Shared, stop: &AtomicBool) {
         if read_full(&mut stream, body, deadline).is_err() {
             return;
         }
-        let Some(reply) = shared.answer(body, Some(MESSAGE_MAX)) else {
+        let Some(reply) = shared.answer(body, source, Transport::Tcp) else {
             return;
         };
         let Ok(framed) = tcp_frame(&reply) else {

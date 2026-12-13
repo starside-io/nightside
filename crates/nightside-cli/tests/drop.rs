@@ -18,7 +18,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use nightside_cli::keyfile::KeyFile;
 use nightside_core::{Entropy, Envelope, EnvelopeId};
@@ -29,6 +29,10 @@ use nightside_drop::{Options, prepare, run_server};
 #[path = "support/fake_tor.rs"]
 mod fake_tor;
 use fake_tor::{FakeTor, Mode};
+
+#[path = "support/sync.rs"]
+mod sync;
+use sync::{dead_port, wait_for};
 
 const BIN: &str = env!("CARGO_BIN_EXE_nightside");
 const SWITCH: &str = "--insecure-plain-http-loopback";
@@ -176,24 +180,37 @@ impl DropServer {
         }
     }
 
-    fn output(&self) -> String {
-        std::thread::sleep(Duration::from_millis(100));
+    fn output_now(&self) -> String {
         String::from_utf8(self.output.0.lock().unwrap().clone()).unwrap()
     }
 
-    /// The per-request log lines, after the two start lines.
-    fn log_lines(&self) -> Vec<String> {
-        self.output().lines().skip(2).map(str::to_owned).collect()
+    /// Stops the drop and returns its per-request log lines, after the two
+    /// start lines. Stopping waits for every connection in flight, and a
+    /// request is logged before its connection ends, so every request the
+    /// drop took is in the list.
+    fn finish(&mut self) -> Vec<String> {
+        self.halt();
+        request_lines(&self.output_now())
     }
-}
 
-impl Drop for DropServer {
-    fn drop(&mut self) {
+    fn halt(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         let _ = TcpStream::connect(("127.0.0.1", self.port));
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+    }
+}
+
+/// The per-request log lines of a drop's output, after the two start
+/// lines.
+fn request_lines(output: &str) -> Vec<String> {
+    output.lines().skip(2).map(str::to_owned).collect()
+}
+
+impl Drop for DropServer {
+    fn drop(&mut self) {
+        self.halt();
     }
 }
 
@@ -322,7 +339,7 @@ fn send_list_receive_ack() {
     let listener = bind();
     let port = listener.local_addr().unwrap().port();
     descriptor(&dir, &mut log, &key, "d.cbor", port, "262144");
-    let server = DropServer::start(listener, &dir.0.join("d.cbor"), dir.0.join("store"));
+    let mut server = DropServer::start(listener, &dir.0.join("d.cbor"), dir.0.join("store"));
     let base = format!("https://127.0.0.1:{port}/v1");
     let fp = run(&dir, &mut log, &["fingerprint", &dir.s("d.cbor")])
         .ok()
@@ -337,6 +354,7 @@ fn send_list_receive_ack() {
     fs::write(dir.0.join("b.bin"), &file_b).unwrap();
 
     // Send to the address, with the pinned fingerprint and --out.
+    let first_send = now();
     let out = run(
         &dir,
         &mut log,
@@ -405,15 +423,15 @@ fn send_list_receive_ack() {
     let second = out.stdout.trim().to_owned();
     assert_eq!(second.len(), 52);
 
-    // The listing: two entries, the hour of the commit.
-    let before = now();
+    // The listing: two entries, the hour of the commit, which falls
+    // between the first send and the end of the listing.
     let out = run(
         &dir,
         &mut log,
         &["inbox", "--at", &base, "--key", &key, "--list", SWITCH],
     )
     .ok();
-    let hours = [rfc3339_hour(before - 60), rfc3339_hour(now())];
+    let (earliest, latest) = (rfc3339_hour(first_send), rfc3339_hour(now()));
     let lines: Vec<&str> = out.stdout.lines().collect();
     assert_eq!(lines.len(), 2, "{}", out.stdout);
     // Within one hour the order is the drop's (here, by id).
@@ -425,7 +443,11 @@ fn send_list_receive_ack() {
         .collect();
     assert_eq!(first[0], id);
     assert_eq!(first[1], saved.len().to_string());
-    assert!(hours.contains(&first[2].to_owned()), "{}", first[2]);
+    assert!(
+        earliest.as_str() <= first[2] && first[2] <= latest.as_str(),
+        "{} is not within {earliest} to {latest}",
+        first[2]
+    );
     assert!(lines.iter().any(|l| l.starts_with(&second)));
 
     // Receive: identical bytes, 0600, manifests, ack.
@@ -500,8 +522,9 @@ fn send_list_receive_ack() {
             seeds.push(k.private_key.as_bytes().to_vec());
         }
     }
-    let server_out = server.output();
-    let request_lines = server.log_lines().join("\n");
+    let logged = server.finish();
+    let server_out = server.output_now();
+    let request_lines = logged.join("\n");
     let store = tree_bytes(&server.store);
     for seed in &seeds {
         for window in seed.windows(8) {
@@ -516,7 +539,7 @@ fn send_list_receive_ack() {
     assert!(!contains(&store, &message), "plaintext in the store");
     assert!(!contains(&store, b"127.0.0.1"));
     assert!(!contains(&store, b"a.bin"));
-    for line in server.log_lines() {
+    for line in &logged {
         let parts: Vec<&str> = line.split(' ').collect();
         assert!(parts.len() == 3 || parts.len() == 4, "{line}");
         assert!(parts[0].ends_with(":00:00Z"), "{line}");
@@ -540,7 +563,7 @@ fn other_key_gets_401() {
     let listener = bind();
     let port = listener.local_addr().unwrap().port();
     descriptor(&dir, &mut log, &key, "d.cbor", port, "262144");
-    let server = DropServer::start(listener, &dir.0.join("d.cbor"), dir.0.join("store"));
+    let mut server = DropServer::start(listener, &dir.0.join("d.cbor"), dir.0.join("store"));
     let base = format!("https://127.0.0.1:{port}/v1");
 
     // The CLI refuses before signing anything.
@@ -556,21 +579,26 @@ fn other_key_gets_401() {
     );
     // A request signed by the other key file reaches the drop: 401.
     let keys = KeyFile::load(Path::new(&other)).unwrap();
+    let before = now();
     let request = nightside_carriers::http::inbox_request(
         keys.owner(),
         &base,
         None,
-        now(),
+        before,
         Entropy::new([7; 32]),
     )
     .unwrap();
     let auth = request.headers[0].1.as_str();
     let (status, body) = raw_http(port, "GET", "/v1/inbox", &[("Authorization", auth)], &[]);
+    let after = now();
     assert_eq!((status, body), (401, vec![0xa1, 0x01, 0x09]));
+    // Logged in the hour the drop handled it: the hour of `before` or of
+    // `after`, whichever side of an hour boundary the request fell on.
+    let logged = server.finish();
+    let line = |t: u64| format!("{} inbox 401 auth", rfc3339_hour(t));
     assert!(
-        server
-            .log_lines()
-            .contains(&format!("{} inbox 401 auth", rfc3339_hour(now())))
+        logged.contains(&line(before)) || logged.contains(&line(after)),
+        "{logged:?}"
     );
 }
 
@@ -596,6 +624,18 @@ fn fake_drop(bytes: Vec<u8>) -> (u16, Arc<AtomicUsize>) {
         }
     });
     (port, count)
+}
+
+/// One request of this test's own to a [`fake_drop`], answered. The fake
+/// takes its connections one at a time, in order, and counts each before
+/// answering it: once this one is answered, every connection made before
+/// it is counted, and this one adds one to the count.
+fn settle(port: u16) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream.write_all(b"GET / HTTP/1.0\r\n\r\n").unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).unwrap();
+    assert!(answer.starts_with(b"HTTP/1.1 200 "));
 }
 
 #[test]
@@ -636,11 +676,11 @@ fn tampered_descriptor_is_refused_before_sealing() {
     );
     assert!(!dir.0.join("e.nightside").exists());
     assert!(out.stdout.is_empty());
-    std::thread::sleep(Duration::from_millis(100));
+    settle(fake);
     assert_eq!(
         count.load(Ordering::Relaxed),
-        1,
-        "only the descriptor was fetched"
+        1 + 1,
+        "only the descriptor was fetched (and this test's own request)"
     );
 
     // A redirect is not followed.
@@ -671,7 +711,8 @@ fn tampered_descriptor_is_refused_before_sealing() {
     )
     .failed();
     assert!(out.last_error().contains("status 302"), "{}", out.stderr);
-    assert_eq!(count.load(Ordering::Relaxed), before);
+    settle(fake);
+    assert_eq!(count.load(Ordering::Relaxed), before + 1, "not followed");
 }
 
 #[test]
@@ -684,7 +725,7 @@ fn wrong_fingerprint_and_oversize_send_nothing() {
     let listener = bind();
     let port = listener.local_addr().unwrap().port();
     descriptor(&dir, &mut log, &key, "d.cbor", port, "4096");
-    let server = DropServer::start(listener, &dir.0.join("d.cbor"), dir.0.join("store"));
+    let mut server = DropServer::start(listener, &dir.0.join("d.cbor"), dir.0.join("store"));
     let base = format!("https://127.0.0.1:{port}/v1");
     fs::write(dir.0.join("m.txt"), b"hello").unwrap();
     // Over the message cap (1,000,000 bytes), not only the compact cap.
@@ -732,10 +773,6 @@ fn wrong_fingerprint_and_oversize_send_nothing() {
         out.stderr
     );
     assert!(!dir.0.join("big.nightside").exists());
-    // The drop saw descriptor fetches only.
-    let lines = server.log_lines();
-    assert_eq!(lines.len(), 2, "{lines:?}");
-    assert!(lines.iter().all(|l| l.ends_with(" descriptor 200")));
 
     // Within the cap it goes through.
     run(
@@ -744,12 +781,24 @@ fn wrong_fingerprint_and_oversize_send_nothing() {
         &["send", "--to", &base, "--message", "m.txt", SWITCH],
     )
     .ok();
-    assert!(
-        server
-            .log_lines()
-            .last()
-            .unwrap()
-            .ends_with(" messages 204")
+    // The drop saw descriptor fetches only from the two refused sends,
+    // then the third send's fetch and post. Read once the drop has
+    // stopped, so that no line of the refused sends can still be on its
+    // way.
+    let lines = server.finish();
+    let ends: Vec<&str> = lines
+        .iter()
+        .map(|l| l.split_once(' ').map_or("", |(_, rest)| rest))
+        .collect();
+    assert_eq!(
+        ends,
+        [
+            "descriptor 200",
+            "descriptor 200",
+            "descriptor 200",
+            "messages 204"
+        ],
+        "{lines:?}"
     );
 }
 
@@ -905,7 +954,7 @@ fn onion_without_a_proxy_sends_nothing() {
     let listener = bind();
     let port = listener.local_addr().unwrap().port();
     descriptor(&dir, &mut log, &key, "both.cbor", port, "262144");
-    let server = DropServer::start(listener, &dir.0.join("both.cbor"), dir.0.join("store"));
+    let mut server = DropServer::start(listener, &dir.0.join("both.cbor"), dir.0.join("store"));
     descriptor_with(
         &dir,
         &mut log,
@@ -982,7 +1031,7 @@ fn onion_without_a_proxy_sends_nothing() {
         ],
     );
     assert_eq!(out.code, 2);
-    assert!(server.log_lines().is_empty(), "the drop got nothing");
+    assert!(server.finish().is_empty(), "the drop got nothing");
 }
 
 #[test]
@@ -993,7 +1042,7 @@ fn send_and_inbox_through_tor() {
     let listener = bind();
     let port = listener.local_addr().unwrap().port();
     descriptor(&dir, &mut log, &key, "d.cbor", port, "262144");
-    let server = DropServer::start(listener, &dir.0.join("d.cbor"), dir.0.join("store"));
+    let mut server = DropServer::start(listener, &dir.0.join("d.cbor"), dir.0.join("store"));
     let tor = FakeTor::start(Mode::Forward(port));
     let proxy = tor.arg();
     fs::write(dir.0.join("m.txt"), b"over tor").unwrap();
@@ -1112,7 +1161,7 @@ fn send_and_inbox_through_tor() {
     assert_eq!(parts, 2);
 
     // Every request the drop got came through the proxy: none around it.
-    assert_eq!(server.log_lines().len(), tor.seen().len());
+    assert_eq!(server.finish().len(), tor.seen().len());
 }
 
 #[test]
@@ -1161,7 +1210,7 @@ fn via_chooses_the_address_and_never_falls_back() {
     let listener = bind();
     let port = listener.local_addr().unwrap().port();
     descriptor(&dir, &mut log, &key, "both.cbor", port, "262144");
-    let server = DropServer::start(listener, &dir.0.join("both.cbor"), dir.0.join("store"));
+    let mut server = DropServer::start(listener, &dir.0.join("both.cbor"), dir.0.join("store"));
     descriptor_with(
         &dir,
         &mut log,
@@ -1242,7 +1291,9 @@ fn via_chooses_the_address_and_never_falls_back() {
         (seen[0].atyp, seen[0].host.as_str(), seen[0].port),
         (3, "127.0.0.1", port)
     );
-    std::thread::sleep(Duration::from_millis(100));
+    wait_for("the client's first bytes at the capture", || {
+        !first_bytes.lock().unwrap().is_empty()
+    });
     let first = first_bytes.lock().unwrap().clone();
     assert_eq!(
         first.first(),
@@ -1297,9 +1348,8 @@ fn via_chooses_the_address_and_never_falls_back() {
     assert_eq!(refusing.seen().len(), 2);
 
     // No proxy listening: a clear error, nothing sent around it.
-    let gone = bind();
-    let gone_port = gone.local_addr().unwrap().port();
-    drop(gone);
+    let gone = dead_port();
+    let gone_port = gone.port;
     let out = run(
         &dir,
         &mut log,
@@ -1321,10 +1371,7 @@ fn via_chooses_the_address_and_never_falls_back() {
         "{}",
         out.stderr
     );
-    assert!(
-        server.log_lines().is_empty(),
-        "the drop got nothing directly"
-    );
+    assert!(server.finish().is_empty(), "the drop got nothing directly");
 }
 
 #[test]

@@ -628,7 +628,12 @@ fn killed_send_resumes_without_sealing_again() {
     setup.proxy.from(6, Fault::Hold);
     let child = spawn(&setup.dir, &setup.send_args(&files));
     wait_for("a held request", || setup.proxy.held() > 0);
-    std::thread::sleep(Duration::from_millis(200));
+    // Chunks go up in parallel: the five requests before the held ones
+    // may still be on their way to the drop. Kill once the drop is done
+    // with all five.
+    wait_for("the drop's answers to the first five requests", || {
+        setup.proxy.answered() >= 5
+    });
     let stderr = kill(child);
     let id = sealed_id(&stderr);
     setup.proxy.reset();
@@ -759,7 +764,11 @@ fn expired_pending_upload_is_sent_again() {
     setup.proxy.from(6, Fault::Hold);
     let child = spawn(&setup.dir, &setup.send_args(&files));
     wait_for("a held request", || setup.proxy.held() > 0);
-    std::thread::sleep(Duration::from_millis(200));
+    // The five requests before the held ones reach the first drop before
+    // it is stopped, never the second one.
+    wait_for("the drop's answers to the first five requests", || {
+        setup.proxy.answered() >= 5
+    });
     let id = sealed_id(&kill(child));
     setup.proxy.reset();
     setup.server = None;

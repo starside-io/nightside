@@ -56,6 +56,9 @@ struct Shared {
     seen: Mutex<Vec<Seen>>,
     /// Requests held right now.
     held: AtomicUsize,
+    /// Requests forwarded whose exchange with the drop is over, answered
+    /// or failed, since the last reset.
+    answered: AtomicUsize,
     release: AtomicBool,
     stop: AtomicBool,
 }
@@ -78,6 +81,7 @@ impl FaultProxy {
             by_path: Mutex::new(Vec::new()),
             seen: Mutex::new(Vec::new()),
             held: AtomicUsize::new(0),
+            answered: AtomicUsize::new(0),
             release: AtomicBool::new(false),
             stop: AtomicBool::new(false),
         });
@@ -113,6 +117,7 @@ impl FaultProxy {
         self.shared.by_path.lock().unwrap().clear();
         self.shared.seen.lock().unwrap().clear();
         self.shared.count.store(0, Ordering::Relaxed);
+        self.shared.answered.store(0, Ordering::Relaxed);
     }
 
     /// Applies `fault` to request number `n` (from 1).
@@ -137,6 +142,13 @@ impl FaultProxy {
     /// Every request so far.
     pub fn seen(&self) -> Vec<Seen> {
         self.shared.seen.lock().unwrap().clone()
+    }
+
+    /// How many forwarded requests the drop is done with (it answered, or
+    /// the exchange failed), since the last reset. A request whose client
+    /// has gone is still forwarded whole, so this counts it too.
+    pub fn answered(&self) -> usize {
+        self.shared.answered.load(Ordering::Relaxed)
     }
 
     /// How many requests are held right now.
@@ -252,7 +264,9 @@ fn serve(mut s: TcpStream, shared: &Shared) -> std::io::Result<()> {
         }
         _ => {}
     }
-    let mut answer = exchange(port, &head, &body)?;
+    let exchanged = exchange(port, &head, &body);
+    shared.answered.fetch_add(1, Ordering::Relaxed);
+    let mut answer = exchanged?;
     if fault == Fault::CutAnswer {
         let _ = s.shutdown(Shutdown::Both);
         return Ok(());

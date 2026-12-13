@@ -225,3 +225,45 @@ On 2026-12-13, for stage B of 0.7 (the new package `@starside-io/nightside-mcp`,
 
 - Both graphs count the same 37,237 bytes of `@starside-io/nightside`: `/open`, `/discovery` (for `resolve`) and `/armor` (for the reply's envelope id), with their glue. The package's own files are 33,707 bytes for the root entry and 30,268 for `/tools`, unminified, doc comments counted.
 - `/tools` is the root entry without the stdio transport (`server.js`, `jsonrpc.js`, `index.js`, 4,873 bytes): importing it loads none of the server. The binary's own `bin.js` and `args.js` (1,524 bytes) are in neither entry.
+
+On 2026-12-13, for 0.8 (hardening, docs/design/hardening-0.8.md item 3 and decision 6), with Rust 1.94: four budgets were reset by the rule above (the measured gzip size, rounded up to the next 1,024 bytes, plus 2,048 bytes of margin), on the owner's word of 13 December 2026. Three were the exact budgets of stage A of 0.7, which left no headroom, so any change in rustc, wasm-opt, wasm-bindgen or gzip output failed the check with no code change; the fourth, `@starside-io/nightside-carrier-qr`, held 10,000, off the 1,024 pattern. The three were set from the measurements of stage A of 0.7; a fresh measurement on the 0.8 branch gives the same budgets by the rule. The QR budget was set from the fresh measurement. Bytes, gzip (raw in parentheses):
+
+| id | stage A of 0.7 | measured on 0.8 | budget before | budget after |
+|---|---:|---:|---:|---:|
+| `@starside-io/nightside` | 56221 | 56220 (239058) | 56221 | 58368 |
+| `@starside-io/nightside/open` | 23502 | 23501 (108371) | 23502 | 25600 |
+| `nightside-wasm/owner` | 309556 | 309546 (999335) | 309556 | 312320 |
+| `@starside-io/nightside-carrier-qr` | 9033 (0.5) | 9033 (27491) | 10000 | 11264 |
+
+No code changed: every other entry is within its budget, as the table below shows. `node size/measure.mjs` on the 0.8 branch, the same day, bytes:
+
+| id | raw | gzip |
+|---|---:|---:|
+| `@starside-io/nightside` | 239058 | 56220 |
+| `@starside-io/nightside/seal` | 68550 | 16720 |
+| `@starside-io/nightside/open` | 108371 | 23501 |
+| `@starside-io/nightside/carrier` | 150685 | 29671 |
+| `@starside-io/nightside/upload` | 100518 | 26143 |
+| `@starside-io/nightside/armor` | 109486 | 15726 |
+| `@starside-io/nightside/discovery` | 81673 | 18825 |
+| `@starside-io/nightside-carrier-http` | 151242 | 29985 |
+| `@starside-io/nightside-carrier-http/upload` | 100878 | 26388 |
+| `@starside-io/nightside-drop` | 49290 | 12302 |
+| `@starside-io/nightside-drop/file-store` | 18798 | 5490 |
+| `@starside-io/nightside-form` | 303580 | 74671 |
+| `@starside-io/nightside-form/nightside-form` | 87096 | 24161 |
+| `@starside-io/nightside-mcp` | 268695 | 70946 |
+| `@starside-io/nightside-mcp/tools` | 258659 | 67507 |
+| `nightside-wasm/sender` | 804461 | 257479 |
+| `nightside-wasm/owner` | 999335 | 309546 |
+| `nightside-wasm/reply` | 690202 | 204462 |
+| `nightside-wasm/discovery` | 60715 | 28304 |
+| `nightside-wasm/drop` | 414416 | 138059 |
+| `nightside-wasm/form` | 804461 | 257479 |
+| `nightside-wasm/form-reply` | 690202 | 204462 |
+| `nightside-wasm/form-discovery` | 60715 | 28304 |
+| `@starside-io/nightside-carrier-file` | 116695 | 18283 |
+| `@starside-io/nightside-carrier-qr` | 27491 | 9033 |
+| `@starside-io/nightside-carrier-dns` | 33611 | 11621 |
+| `@starside-io/nightside-carrier-dns/server` | 35566 | 11881 |
+| `@starside-io/nightside-carrier-folder` | 123695 | 21223 |

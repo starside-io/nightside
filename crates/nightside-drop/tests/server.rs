@@ -415,7 +415,9 @@ fn flow_store_and_log() {
     assert_eq!(names["r"].len(), 4);
 
     // The output: the two start lines, then one H14 line per request.
-    let output = String::from_utf8(server.output()).unwrap();
+    // Two start lines and seven request lines; each request is logged just
+    // after its response, so the last line may still be on its way.
+    let output = server.output_lines(2 + 7);
     let mut lines = output.lines();
     assert!(lines.next().unwrap().starts_with("fingerprint "));
     assert!(lines.next().unwrap().starts_with("listening 127.0.0.1:"));

@@ -359,7 +359,7 @@ export async function until(test, ms = 20_000) {
   const start = Date.now();
   while (!test()) {
     if (Date.now() - start > ms) {
-      throw new Error("timed out");
+      throw new Error(`timed out after ${ms} ms waiting for ${test}`);
     }
     await new Promise((done) => setTimeout(done, 2));
   }

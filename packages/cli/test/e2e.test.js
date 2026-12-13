@@ -21,7 +21,16 @@ const ROOT = join(import.meta.dirname, "../../..");
 const WINDOWS = process.platform === "win32";
 const host = findPlatform(process.platform, process.arch);
 const binary = join(ROOT, "target/release", WINDOWS ? "nightside.exe" : "nightside");
-const VERSION = "0.7.0-rc.1";
+/**
+ * The version the binary is built at and the packages are published at.
+ * Not this package's own package.json: the repository copy stays at 0.0.0
+ * (asserted below). It is the version of the libraries, which the release
+ * checks against the tag and package.test.js of each library ties together,
+ * so a version bump edits no test.
+ */
+const { version: VERSION } = JSON.parse(
+  readFileSync(join(ROOT, "packages/js/package.json"), "utf8"),
+);
 
 let base;
 let app;

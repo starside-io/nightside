@@ -3,8 +3,9 @@
 //! only, each living [`LIFETIME`] seconds from its first frame.
 //!
 //! [`Assembler::frame`] runs steps 3 to 7 on a frame that passed step 2
-//! ([`super::classify`]); step 1 (the rate) is the caller's, as the HTTP
-//! drop's rate is. When an assembly holds every index, the joined bytes
+//! ([`super::classify`]); [`Assembler::frame_from`] also runs the opening
+//! limit of step 1 (N12, rule 4) for the source key it is given. The
+//! response rate of step 1 (N12, rule 3) is the name server's. When an assembly holds every index, the joined bytes
 //! are checked against the tag and handed to the caller's commit
 //! function, which runs H6 steps 3 to 11 and commits (for a drop,
 //! `HttpDrop::commit_envelope`). Nothing is written anywhere: a restart
@@ -19,11 +20,16 @@
 //! past that, the oldest is forgotten first (a sender asking again then
 //! opens a new assembly and, by N5, sends every frame once more, which
 //! commits a repeat as `done`).
+//!
+//! With a source key and a limit `n` ([`Assembler::frame_from`]), one
+//! source key holds at most `n` of the open assemblies: an assembly
+//! counts for the key of its first frame until it is done or dropped.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use super::answer::Answer;
+use super::limit::SourceKey;
 use super::name::{Frame, Tag, tag_of};
 use crate::http::ErrorCode;
 
@@ -49,6 +55,8 @@ struct Open {
     stored: u64,
     /// The indexes held.
     filled: u8,
+    /// The source key of its first frame, if the caller gave one.
+    source: Option<SourceKey>,
 }
 
 /// A done assembly: its answer, for repeats (N4 step 3).
@@ -96,6 +104,14 @@ impl Assembler {
         self.done.len()
     }
 
+    /// The number of open assemblies opened by `source`.
+    pub fn open_by(&self, source: SourceKey) -> usize {
+        self.open
+            .values()
+            .filter(|o| o.source == Some(source))
+            .count()
+    }
+
     /// The data bytes held by open assemblies.
     pub fn stored(&self) -> u64 {
         self.open.values().map(|o| o.stored).sum()
@@ -118,6 +134,22 @@ impl Assembler {
         frame: Frame,
         commit: impl FnOnce(&[u8]) -> Answer,
     ) -> Answer {
+        self.frame_from(now, frame, None, 0, commit)
+    }
+
+    /// [`Assembler::frame`] for a frame from `source`, with the opening
+    /// limit of N12 rule 4: a frame that would open an assembly gets
+    /// `busy`, and is not stored, when `source` already holds
+    /// `max_per_source` open assemblies. A `max_per_source` of `0`, or no
+    /// `source`, is no limit.
+    pub fn frame_from(
+        &mut self,
+        now: u64,
+        frame: Frame,
+        source: Option<SourceKey>,
+        max_per_source: usize,
+        commit: impl FnOnce(&[u8]) -> Answer,
+    ) -> Answer {
         self.expire(now);
         // Step 3: a done assembly answers every frame of its tag.
         if let Some(done) = self.done.get(&frame.tag) {
@@ -132,6 +164,13 @@ impl Assembler {
             }
             Some(_) => {}
             None => {
+                // Step 1, the opening limit (N12, rule 4), then the bound
+                // of step 4. Both answer `busy`, and neither says which.
+                if let Some(key) = source.filter(|_| max_per_source > 0)
+                    && self.open_by(key) >= max_per_source
+                {
+                    return Answer::Error(ErrorCode::Busy);
+                }
                 if self.open.len() >= self.max_open {
                     return Answer::Error(ErrorCode::Busy);
                 }
@@ -145,6 +184,7 @@ impl Assembler {
                         slots,
                         stored: 0,
                         filled: 0,
+                        source,
                     },
                 );
             }
@@ -318,6 +358,55 @@ mod tests {
             a.frame(1, f, |_| unreachable!()),
             Answer::Error(ErrorCode::Malformed)
         );
+    }
+
+    #[test]
+    fn eight_open_assemblies_per_source() {
+        use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+        let a = SourceKey::of(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)));
+        let a2 = SourceKey::of(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 200)));
+        let b = SourceKey::of(IpAddr::V6(Ipv6Addr::LOCALHOST));
+        let mut asm = Assembler::new(4_096, 64, 16);
+        // Ten envelopes of two frames each.
+        let sets: Vec<Vec<Frame>> = (0..10).map(|i| frames(&envelope(200 + i))).collect();
+        assert!(sets.iter().all(|s| s.len() == 2));
+        for set in &sets[..8] {
+            let got = asm.frame_from(0, set[0].clone(), Some(a), 8, |_| unreachable!());
+            assert_eq!(got, Answer::More);
+        }
+        // The ninth opening from the same /24 is busy and keeps nothing.
+        let got = asm.frame_from(0, sets[8][0].clone(), Some(a2), 8, |_| unreachable!());
+        assert_eq!(got, Answer::Error(ErrorCode::Busy));
+        assert_eq!((asm.open_count(), asm.open_by(a)), (8, 8));
+        // Another source opens.
+        let got = asm.frame_from(0, sets[8][0].clone(), Some(b), 8, |_| unreachable!());
+        assert_eq!(got, Answer::More);
+        // The frames of an assembly a source holds are not limited, from
+        // any source; completing one frees a slot of the source that
+        // opened it.
+        let got = asm.frame_from(1, sets[0][1].clone(), Some(b), 8, |_| Answer::Done);
+        assert_eq!(got, Answer::Done);
+        assert_eq!(asm.open_by(a), 7);
+        let got = asm.frame_from(1, sets[9][0].clone(), Some(a), 8, |_| unreachable!());
+        assert_eq!(got, Answer::More);
+        // A repeat of a done assembly is not an opening.
+        let got = asm.frame_from(1, sets[0][0].clone(), Some(a), 8, |_| unreachable!());
+        assert_eq!(got, Answer::Done);
+        // The seven opened at 0 are dropped at 600: the source opens
+        // again.
+        let late = frames(&envelope(300)).remove(0);
+        let got = asm.frame_from(599, late.clone(), Some(a), 8, |_| unreachable!());
+        assert_eq!(got, Answer::Error(ErrorCode::Busy));
+        let got = asm.frame_from(600, late, Some(a), 8, |_| unreachable!());
+        assert_eq!(got, Answer::More);
+        assert_eq!(asm.open_by(a), 2);
+        // 0 is no limit, and so is no source.
+        let mut free = Assembler::new(4_096, 64, 16);
+        for set in &sets {
+            let got = free.frame_from(0, set[0].clone(), Some(a), 0, |_| unreachable!());
+            assert_eq!(got, Answer::More);
+        }
+        assert_eq!(free.open_by(a), 10);
     }
 
     #[test]
