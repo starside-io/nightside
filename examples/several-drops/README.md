@@ -16,7 +16,7 @@ Everything here is on loopback and plain HTTP, for a local demo only: the descri
 | File | What it is |
 |---|---|
 | `compose.yaml` | Three drops and nothing else, each with its own store volume and its own port bound to 127.0.0.1 |
-| `run.mjs` | The whole walkthrough below without Docker: three `nightside-drop` processes, every command printed with its output |
+| `run.mjs` | The whole walkthrough below, every command printed with its output and checked against what this file says: three `nightside-drop` processes, or with `--docker` the three services of `compose.yaml` |
 | `.demo/` | Keys, descriptor, stores and output of the walkthrough. Ignored by git |
 
 ## Run it all at once, without Docker
@@ -29,6 +29,19 @@ node examples/several-drops/run.mjs
 ```
 
 `--build` runs the build first. `--ports A,B,C` changes the three ports (default 18781, 18782, 18783). If a port is taken, the script says so and stops; it never stops anything else to free a port. Each run writes to a fresh `examples/several-drops/.demo/<time>/`.
+
+## Run it all at once, with Docker
+
+From the repository root:
+
+```
+cargo build --release -p nightside-cli
+node examples/several-drops/run.mjs --docker
+```
+
+The same walkthrough, with the three drops of `compose.yaml` in place of the processes: `docker compose up -d --build` builds the drop image from this checkout, then `docker compose stop` and `start` stop and start drops b and c, and `docker compose down -v` removes the containers and their store volumes at the end. The script waits for each drop to serve its descriptor after `up` and `start`. It stops before doing anything if containers or volumes of the compose project `nightside-several-drops` are already there. `--build` builds the CLI first. The CI workflow [examples.yml](../../.github/workflows/examples.yml) runs this on every change to the example, the drop image, the drop or the CLI.
+
+Any run stops with exit status 1 at the first step that does not do what this file says.
 
 ## The walkthrough, step by step
 

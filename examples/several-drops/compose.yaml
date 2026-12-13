@@ -13,6 +13,10 @@
 # only, and serves plain HTTP. That is for a local demo: a real deployment
 # puts TLS or an onion service in front of each drop, and runs the drops on
 # separate hosts under separate operators (README.md).
+#
+# The drops read the descriptor at .demo/descriptor.cbor, or at the path in
+# NIGHTSIDE_DEMO_DESCRIPTOR if it is set: run.mjs --docker sets it to the
+# descriptor of its own run, under .demo/<time>/.
 
 name: nightside-several-drops
 
@@ -35,19 +39,19 @@ services:
     ports: ["127.0.0.1:18781:8787"]
     volumes:
       - drop-a-store:/var/lib/nightside
-      - ./.demo/descriptor.cbor:/etc/nightside/descriptor.cbor:ro
+      - ${NIGHTSIDE_DEMO_DESCRIPTOR:-./.demo/descriptor.cbor}:/etc/nightside/descriptor.cbor:ro
   drop-b:
     <<: *drop
     ports: ["127.0.0.1:18782:8787"]
     volumes:
       - drop-b-store:/var/lib/nightside
-      - ./.demo/descriptor.cbor:/etc/nightside/descriptor.cbor:ro
+      - ${NIGHTSIDE_DEMO_DESCRIPTOR:-./.demo/descriptor.cbor}:/etc/nightside/descriptor.cbor:ro
   drop-c:
     <<: *drop
     ports: ["127.0.0.1:18783:8787"]
     volumes:
       - drop-c-store:/var/lib/nightside
-      - ./.demo/descriptor.cbor:/etc/nightside/descriptor.cbor:ro
+      - ${NIGHTSIDE_DEMO_DESCRIPTOR:-./.demo/descriptor.cbor}:/etc/nightside/descriptor.cbor:ro
 
 volumes:
   drop-a-store:
