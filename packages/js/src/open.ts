@@ -365,16 +365,23 @@ export interface CollectResult {
   stored: string[];
   /** The ids whose every copy fetched failed its id check or did not open. */
   failed: string[];
-  /** Each address whose inbox, a fetch or an ack could not be done, with the error. */
-  errors: { address: string; error: unknown }[];
+  /**
+   * Each address whose inbox, a fetch or an ack could not be done, with the
+   * error, and the id of a fetch, an open or a `store` that failed.
+   */
+  errors: { address: string; error: unknown; id?: string | undefined }[];
 }
 
-/** Collects from every address, one message per envelope id (H39, H40; README). */
+/**
+ * Collects from every address, one message per envelope id (H39, H40;
+ * README). `store` is given the opened copy, its id, the address it came
+ * from and the latest hour any address listed it.
+ */
 export async function collect(
   drop: Drop | Uint8Array,
   owner: OwnerSigningKey,
   keys: ReadonlyArray<OwnerKey>,
-  store: (message: Opened | OpenedHead, id: string) => unknown,
+  store: (message: Opened | OpenedHead, id: string, address: string, hour: number) => unknown,
   options: CollectOptions = {},
 ): Promise<CollectResult> {
   const descriptor = drop instanceof Uint8Array ? drop : drop.bytes;
@@ -382,8 +389,8 @@ export async function collect(
   const taken: TakenIds = options.taken ?? takenHere;
   const list = dropAddresses(d, options);
   const out: CollectResult = { stored: [], failed: [], errors: [] };
-  const fail = (address: string) => (error: unknown) => {
-    out.errors.push({ address, error });
+  const fail = (address: string, id?: string) => (error: unknown) => {
+    out.errors.push({ address, error, id });
   };
   const ids = new Map<string, { size: number; hour: number; at: string[] }>();
   const acks = new Map<string, string[]>(list.map((a) => [a, []]));
@@ -413,13 +420,13 @@ export async function collect(
           x.size > Math.min(max, d.limits.compact)
             ? await readMessage(descriptor, owner, id, keys, call)
             : await open(await fetchMessage(descriptor, owner, id, call), keys);
-        await store(message, id);
+        await store(message, id, address, x.hour);
       } catch (error) {
         if (badCopy(error)) {
           bad.push(address);
           continue;
         }
-        fail(address)(error);
+        fail(address, id)(error);
         // The caller's own error in `store` ends this id.
         if (message !== undefined) {
           stop = true;

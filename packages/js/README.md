@@ -350,19 +350,19 @@ const { stored, failed, errors } = await collect(
   drop,
   owner,
   keys,
-  async (message, id) => {
+  async (message, id, address, hour) => {
     await saveToDisk(id, message); // an Opened, or an OpenedHead whose parts you read here
   },
   { taken },
 );
 ```
 
-`collect(drop, owner, keys, store, options)` lists the inbox at every address, keeps one entry per envelope id with the addresses that listed it, and for each id not in `taken` fetches a copy from the first address that listed it (its id checked), opens it and calls `store`: with an `Opened` up to that address's compact cap, or an `OpenedHead` above it, whose parts `store` must read before it resolves. Once `store` resolves, the id is added to `taken` with the latest commit hour listed for it, and acknowledged at every address that listed it, failed copies included (H40). An id already in `taken` is acknowledged and not delivered again. Acks are sent at the end, up to 256 per request; one that fails is reported and waits for the next run. `ack: false` acknowledges nothing (the CLI's `--no-ack`); messages are still stored and recorded.
+`collect(drop, owner, keys, store, options)` lists the inbox at every address, keeps one entry per envelope id with the addresses that listed it, and for each id not in `taken` fetches a copy from the first address that listed it (its id checked), opens it and calls `store`: with an `Opened` up to that address's compact cap, or an `OpenedHead` above it, whose parts `store` must read before it resolves, then the id, the address the copy came from and the latest commit hour any address listed for it (from 0.7). Once `store` resolves, the id is added to `taken` with the latest commit hour listed for it, and acknowledged at every address that listed it, failed copies included (H40). An id already in `taken` is acknowledged and not delivered again. Acks are sent at the end, up to 256 per request; one that fails is reported and waits for the next run. `ack: false` acknowledges nothing (the CLI's `--no-ack`); messages are still stored and recorded.
 
 What counts as a failed copy, by error code:
 
 - A failed copy is only one whose bytes fail a check: a `NightsideError` with code `response-invalid` (the id check, or a malformed answer to a fetch) or `open-failed` (the message does not open, or a chunk of a large message fails while `store` reads it). The next address's copy is then tried (H39). An id whose every copy fetched failed goes in `failed` and is not taken. Such a copy is acknowledged where it failed only with `ackFailed: true` (off by default), and never at an address whose copy was not fetched and checked: a lying drop never gets another drop's copy acknowledged unread.
-- Wrong keys are not a failed copy: an open that fails with `reason` `NoMatchingWrap` or `SuiteNotHeld` (no key given matches the header, which the id check already ties to the copy) is reported in `errors` and never acknowledged. A wrong private key under the right kid fails as `open-failed` with `reason` `OpenFailed`, exactly as a tampered chunk does, so the library cannot tell the two apart; that is why `ackFailed` is off unless asked for.
+- Wrong keys are not a failed copy: an open that fails with `reason` `NoMatchingWrap` or `SuiteNotHeld` (no key given matches the header, which the id check already ties to the copy) is reported in `errors` and never acknowledged. From 0.7 an entry of `errors` for a fetch, an open or a `store` also names the envelope `id`, so a caller can list the messages that are not for its keys. A wrong private key under the right kid fails as `open-failed` with `reason` `OpenFailed`, exactly as a tampered chunk does, so the library cannot tell the two apart; that is why `ackFailed` is off unless asked for.
 - Anything else (a 5xx, 429 or 404, a timeout, an abort, a refused address, any other code) is not a failed copy: it is reported in `errors` with its address, the next address's copy is tried, and nothing is acknowledged for it there.
 - An error `store` throws for its own reasons (anything but a `NightsideError` with one of the two codes above, so a disk error) ends that id for this run: it is reported once, nothing is recorded and nothing is acknowledged anywhere, and the next run delivers it again.
 

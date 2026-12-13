@@ -101,8 +101,8 @@ async function listed(fetch, addresses = [A, B, C]) {
 /** A collect that keeps what it opened, by id. */
 function keeper() {
   const kept = [];
-  const store = (message, id) => {
-    kept.push({ id, message });
+  const store = (message, id, address, hour) => {
+    kept.push({ id, message, address, hour });
   };
   return { kept, store };
 }
@@ -420,6 +420,7 @@ test("collect: one message from three copies, acknowledged at all three; drops m
   // Run 1: b and c are down; a's copy is read and acknowledged there.
   fetch.hosts[host(B)] = "dead";
   fetch.hosts[host(C)] = "dead";
+  const [listed1] = (await inbox(three, owner, { fetch, address: A, all: true })).entries;
   const run1 = keeper();
   const out1 = await collect(three, owner, keys, run1.store, { fetch, taken });
   assert.deepEqual(out1.stored, [idText]);
@@ -430,6 +431,16 @@ test("collect: one message from three copies, acknowledged at all three; drops m
   );
   assert.equal(run1.kept.length, 1);
   assert.equal(run1.kept[0].message.body, 1);
+  // `store` is told the address the copy came from, the latest hour it was
+  // listed, and the message's profile.
+  assert.equal(run1.kept[0].address, A);
+  assert.equal(run1.kept[0].hour, listed1.time);
+  assert.equal(run1.kept[0].message.profile, "contact");
+  // An inbox that could not be listed names no id.
+  assert.deepEqual(
+    out1.errors.map((x) => x.id),
+    [undefined, undefined],
+  );
   assert.equal(new TextDecoder().decode(run1.kept[0].message.parts[0].bytes), "kept once");
   assert.ok(taken.ids.has(idText) && taken.ids.get(idText) > 0);
   // Run 2: b and c are back; their copies are recognised and acknowledged.
@@ -514,8 +525,8 @@ test("collect: a store that fails is not acknowledged, and the message comes aga
   // The caller's own error ends the id at once: reported once, nothing
   // recorded, nothing acknowledged anywhere.
   assert.deepEqual(
-    out.errors.map((e) => [e.address, e.error.message]),
-    [[A, "disk full"]],
+    out.errors.map((e) => [e.address, e.error.message, e.id]),
+    [[A, "disk full", idText]],
   );
   assert.equal(taken.ids.size, 0);
   assert.deepEqual(await listed(fetch), [[idText], [idText], [idText]]);
@@ -584,9 +595,11 @@ test("collect: wrong keys are the caller's error, never a failed copy, never ack
   });
   assert.deepEqual([out.stored, out.failed], [[], []]);
   assert.equal(out.errors.length, 2);
-  for (const { error } of out.errors) {
+  for (const { error, id } of out.errors) {
     assert.ok(error instanceof NightsideError);
     assert.equal(error.reason, "NoMatchingWrap");
+    // The id is named, so a caller can tell a message that is not for its keys.
+    assert.equal(id, idText);
   }
   // A wrong key under the right kid cannot be told from a tampered copy
   // (one OpenFailed for both): it is failed, and acknowledged only when
