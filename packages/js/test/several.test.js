@@ -179,16 +179,17 @@ test("all commit: one envelope id at every address, reported 3 of 3", async () =
   assert.ok(any.addresses.every((o) => o.mode === "compact"));
 });
 
-test("one dead and one slow address do not stop the third, and the send succeeds with 1 of 3", async () => {
+// The slow address never answers until its signal aborts, so the send
+// returning at all shows the timeout ended it; the test's own timeout turns
+// a send that never returns into a failure, not a hang. What ended it is
+// checked on the request itself, not on the wall clock.
+test("one dead and one slow address do not stop the third, and the send succeeds with 1 of 3", {
+  timeout: 60_000,
+}, async () => {
   const [a] = await drops([three]);
   const fetch = net({ [host(A)]: a, [host(B)]: "dead", [host(C)]: "slow" });
   const sealed = await seal(three, { message: "one of three", ...kind });
-  const started = Date.now();
   const result = await send(three, sealed, { fetch, timeout: 300 });
-  assert.ok(
-    Date.now() - started < 5_000,
-    "the slow address held the send no longer than its timeout",
-  );
   assert.equal(result.committed, 1);
   assert.equal(result.tried, 3);
   const [ok, dead, slow] = result.addresses;
@@ -196,6 +197,11 @@ test("one dead and one slow address do not stop the third, and the send succeeds
   assert.equal(dead.outcome, "failed");
   assert.equal(slow.outcome, "failed");
   assert.ok(dead.error instanceof Error && slow.error instanceof Error);
+  assert.equal(
+    slow.error.cause?.name,
+    "TimeoutError",
+    "the slow address was ended by its timeout, not by anything else",
+  );
   // The same through sendMessage.
   const any = await sendMessage(three, sealed, { fetch, timeout: 300 });
   assert.equal(any.committed, 1);

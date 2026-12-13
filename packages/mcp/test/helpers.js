@@ -11,7 +11,6 @@ import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
-import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,10 +21,25 @@ export const bin = fileURLToPath(new URL("../dist/bin.js", import.meta.url));
 export const cli = `${root}target/debug/nightside`;
 export const rustDrop = `${root}target/debug/nightside-drop`;
 export const serveJs = `${root}packages/drop/dist/serve.js`;
-export const binariesPresent = existsSync(cli) && existsSync(rustDrop) && existsSync(serveJs);
-export const skipWithoutBinaries = binariesPresent
-  ? false
-  : `needs ${cli}, ${rustDrop} and ${serveJs}: run "cargo build -p nightside-cli -p nightside-drop" and "pnpm build"`;
+const needed = [cli, rustDrop, serveJs];
+const howToBuild = 'run "cargo build -p nightside-cli -p nightside-drop" and "pnpm build"';
+/** Set in CI: a test that needs the binaries fails without them instead of skipping. */
+export const requireBinaries = process.env.NIGHTSIDE_REQUIRE_BINARIES === "1";
+export const binariesPresent = needed.every((path) => existsSync(path));
+export const skipWithoutBinaries =
+  binariesPresent || requireBinaries
+    ? false
+    : `needs ${needed.filter((path) => !existsSync(path)).join(", ")}: ${howToBuild} (with NIGHTSIDE_REQUIRE_BINARIES=1 this is a failure)`;
+
+/** Fails, naming what is missing, when a test that needs the binaries runs without them. */
+export function assertBinaries() {
+  const missing = needed.filter((path) => !existsSync(path));
+  assert.deepEqual(
+    missing,
+    [],
+    `NIGHTSIDE_REQUIRE_BINARIES=1 and missing ${missing.join(", ")}: ${howToBuild}`,
+  );
+}
 
 /** A temporary directory with a home and every XDG directory inside it, and the environment for it. */
 export function tempHome(prefix = "nightside-mcp-") {
@@ -44,6 +58,7 @@ export function tempHome(prefix = "nightside-mcp-") {
 
 /** Runs the CLI; resolves with stdout, rejects with stderr. */
 export function runCli(args, env, input) {
+  assertBinaries();
   return new Promise((resolve, reject) => {
     const child = execFile(cli, args, { env, encoding: "utf8" }, (error, stdout, stderr) => {
       if (error) {
@@ -52,47 +67,66 @@ export function runCli(args, env, input) {
         resolve({ stdout, stderr });
       }
     });
+    // A CLI that exits before reading all of its input closes the pipe: that
+    // is not a failure of its own, the exit status and stderr above decide.
+    child.stdin.on("error", () => {});
     if (input !== undefined) {
       child.stdin.end(input);
     }
   });
 }
 
-/** A port nothing listens on right now. */
-export async function freePort() {
-  const server = createNetServer();
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address();
-  await new Promise((resolve) => server.close(resolve));
-  return port;
+/** Listens on a port the system picks, on 127.0.0.1; resolves the port, rejects on an error. */
+export function listenLoopback(server) {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", reject);
+      resolve(server.address().port);
+    });
+  });
 }
 
 /** The fetch the tests send with: https on a loopback host goes as plain http, as the server's switch does. */
 export const plainFetch = (url, init) => fetch(String(url).replace(/^https:/, "http:"), init);
 
-/** Waits for `pattern` on a child's output; resolves false if it exits first. */
-function waitFor(child, pattern) {
-  return new Promise((resolve) => {
+/**
+ * Waits up to 20 seconds for a drop's listening line, as both drops print
+ * it ("listening 127.0.0.1:PORT", "nightside drop listening on
+ * http://127.0.0.1:PORT"); resolves the port it bound, or fails with what
+ * the drop printed.
+ */
+function listeningPort(child, name) {
+  return new Promise((resolve, reject) => {
     let output = "";
-    const timer = setTimeout(() => resolve(false), 20_000);
+    const timer = setTimeout(
+      () => reject(new Error(`${name} printed no listening line in 20 s: ${output}`)),
+      20_000,
+    );
     const look = (chunk) => {
       output += chunk;
-      if (pattern.test(output)) {
+      const m = output.match(/listening (?:on http:\/\/)?127\.0\.0\.1:(\d+)/);
+      if (m && m[1] !== "0") {
         clearTimeout(timer);
-        resolve(true);
+        resolve(Number(m[1]));
       }
     };
     child.stdout.on("data", look);
     child.stderr.on("data", look);
-    child.on("exit", () => {
+    child.on("exit", (code, signal) => {
       clearTimeout(timer);
-      resolve(false);
+      reject(new Error(`${name} exited (${code ?? signal}) before listening: ${output}`));
     });
   });
 }
 
-/** A proxy on `port` to drop `i` on `target`, recording `i METHOD /path` of every request, in order. */
-async function proxy(port, target, i, log) {
+/**
+ * A proxy to drop `i` on a port the system picks, recording `i METHOD
+ * /path` of every request, in order. `to` sets the drop's port once the
+ * drop has bound it.
+ */
+async function proxy(i, log) {
+  let target;
   const server = createServer((req, res) => {
     log.push(`${i} ${req.method} ${req.url}`);
     const up = request(
@@ -108,8 +142,14 @@ async function proxy(port, target, i, log) {
     });
     req.pipe(up);
   });
-  await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
-  return server;
+  const port = await listenLoopback(server);
+  return {
+    server,
+    port,
+    to: (p) => {
+      target = p;
+    },
+  };
 }
 
 /**
@@ -123,57 +163,79 @@ export async function startDrops(home, { compact = 65_536 } = {}) {
   const key = join(keyDir, "key.cbor");
   const init = await runCli(["init", "--dir", keyDir], home.env);
   const fingerprint = init.stdout.match(/^fingerprint ([a-z2-7]{52})$/m)[1];
-  const ports = [await freePort(), await freePort(), await freePort()];
-  const addresses = ports.map((p) => `https://127.0.0.1:${p}/v1`);
+  // The proxies bind first, on ports the system picks, so that their
+  // addresses can go into the descriptor: no port is picked, then bound.
+  const log = [];
+  const proxies = [];
+  for (let i = 0; i < 3; i++) {
+    proxies.push(await proxy(i, log));
+  }
+  const servers = proxies.map((p) => p.server);
+  const addresses = proxies.map((p) => `https://127.0.0.1:${p.port}/v1`);
   const onion = `http://${"a".repeat(56)}.onion/v1`;
   const descriptor = join(home.dir, "descriptor.cbor");
-  await runCli(
-    [
-      "descriptor",
-      "--key",
-      key,
-      "--out",
-      descriptor,
-      "--carrier",
-      `http=${addresses[0]}`,
-      "--carrier-addr",
-      addresses[1],
-      "--carrier-addr",
-      addresses[2],
-      "--carrier",
-      `onion=${onion}`,
-      "--limit-compact",
-      String(compact),
-      "--limit-message",
-      "10000000",
-      "--accept",
-      "contact/v1",
-      "--accept",
-      "tip/v1",
-      "--profile",
-      "contact",
-      "--profile",
-      "tip",
-    ],
-    home.env,
-  );
   const children = [];
-  const servers = [];
-  const log = [];
-  for (let i = 0; i < 3; i++) {
-    const inner = await freePort();
-    const store = join(home.dir, "stores", String(i));
-    const rust = i === 1;
-    const args = ["--descriptor", descriptor, "--store", store, "--listen", `127.0.0.1:${inner}`];
-    const child = rust
-      ? spawn(rustDrop, args, { stdio: ["ignore", "pipe", "pipe"], env: home.env })
-      : spawn(process.execPath, [serveJs, ...args], {
-          stdio: ["ignore", "pipe", "pipe"],
-          env: home.env,
-        });
-    children.push(child);
-    assert.ok(await waitFor(child, /listening|127\.0\.0\.1:\d+/), `drop ${i} did not start`);
-    servers.push(await proxy(ports[i], inner, i, log));
+  const stop = async () => {
+    for (const s of servers) {
+      s.closeAllConnections?.();
+      await new Promise((resolve) => s.close(resolve));
+    }
+    for (const c of children) {
+      if (c.exitCode === null && c.signalCode === null) {
+        const gone = new Promise((resolve) => c.on("exit", resolve));
+        c.kill("SIGTERM");
+        await gone;
+      }
+    }
+  };
+  try {
+    await runCli(
+      [
+        "descriptor",
+        "--key",
+        key,
+        "--out",
+        descriptor,
+        "--carrier",
+        `http=${addresses[0]}`,
+        "--carrier-addr",
+        addresses[1],
+        "--carrier-addr",
+        addresses[2],
+        "--carrier",
+        `onion=${onion}`,
+        "--limit-compact",
+        String(compact),
+        "--limit-message",
+        "10000000",
+        "--accept",
+        "contact/v1",
+        "--accept",
+        "tip/v1",
+        "--profile",
+        "contact",
+        "--profile",
+        "tip",
+      ],
+      home.env,
+    );
+    for (let i = 0; i < 3; i++) {
+      const store = join(home.dir, "stores", String(i));
+      const rust = i === 1;
+      // Port 0: each drop binds a port the system picks and prints it.
+      const args = ["--descriptor", descriptor, "--store", store, "--listen", "127.0.0.1:0"];
+      const child = rust
+        ? spawn(rustDrop, args, { stdio: ["ignore", "pipe", "pipe"], env: home.env })
+        : spawn(process.execPath, [serveJs, ...args], {
+            stdio: ["ignore", "pipe", "pipe"],
+            env: home.env,
+          });
+      children.push(child);
+      proxies[i].to(await listeningPort(child, `drop ${i}`));
+    }
+  } catch (e) {
+    await stop();
+    throw e;
   }
   const drop = await readFile(descriptor);
   return {
@@ -186,19 +248,7 @@ export async function startDrops(home, { compact = 65_536 } = {}) {
     onion,
     /** Every request any drop received, in order, as `i METHOD /path`. */
     requests: () => [...log],
-    async stop() {
-      for (const s of servers) {
-        s.closeAllConnections?.();
-        await new Promise((resolve) => s.close(resolve));
-      }
-      for (const c of children) {
-        if (c.exitCode === null) {
-          const gone = new Promise((resolve) => c.on("exit", resolve));
-          c.kill("SIGTERM");
-          await gone;
-        }
-      }
-    },
+    stop,
   };
 }
 
@@ -229,7 +279,7 @@ export class Client {
         const done = this.waiting.get(message.id);
         if (done !== undefined) {
           this.waiting.delete(message.id);
-          done(message);
+          done.resolve(message);
         }
       }
     });
@@ -237,7 +287,23 @@ export class Client {
     this.child.stderr.on("data", (chunk) => {
       this.stderr += chunk;
     });
+    // A server that has exited closes its stdin: a write after that is not
+    // a failure of its own. The test still decides on the answers it reads,
+    // the exit status and stderr, and a request left unanswered fails below.
+    this.child.stdin.on("error", () => {});
     this.exited = new Promise((resolve) => this.child.on("exit", (code) => resolve(code)));
+    // Once its output is closed, no answer can come: fail what still waits,
+    // rather than leave the test hanging.
+    this.child.on("close", (code, signal) => {
+      for (const [id, done] of this.waiting) {
+        done.reject(
+          new Error(
+            `the server exited (${code ?? signal}) before answering request ${id}: ${this.stderr}`,
+          ),
+        );
+      }
+      this.waiting.clear();
+    });
   }
 
   /** Writes one raw line. */
@@ -245,13 +311,13 @@ export class Client {
     this.child.stdin.write(`${text}\n`);
   }
 
-  /** A request; resolves with the whole answer. */
+  /** A request; resolves with the whole answer, rejects if the server exits first. */
   request(method, params, id = this.nextId++) {
     const message = { jsonrpc: "2.0", id, method };
     if (params !== undefined) {
       message.params = params;
     }
-    const answer = new Promise((resolve) => this.waiting.set(id, resolve));
+    const answer = new Promise((resolve, reject) => this.waiting.set(id, { resolve, reject }));
     this.send(JSON.stringify(message));
     return answer;
   }

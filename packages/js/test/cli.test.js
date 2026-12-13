@@ -24,11 +24,20 @@ import {
   sealReply,
 } from "@starside-io/nightside/open";
 import { readDescriptor, seal } from "@starside-io/nightside/seal";
-import { cli, cliPresent, read, readJson, signedKeys, toHex, vectors } from "./helpers.js";
+import {
+  assertBuilt,
+  cli,
+  cliPresent,
+  read,
+  readJson,
+  signedKeys,
+  skipUnlessBuilt,
+  toHex,
+  vectors,
+} from "./helpers.js";
 
-const skip = cliPresent
-  ? false
-  : `native CLI not found at ${cli}; run "cargo build -p nightside-cli" to run these tests`;
+const missing = `native CLI not found at ${cli}; run "cargo build -p nightside-cli" to run these tests`;
+const skip = skipUnlessBuilt(cliPresent, missing);
 
 const dir = mkdtempSync(join(tmpdir(), "nightside-js-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -45,6 +54,7 @@ for (let i = 0; i < big.length; i++) {
 const text = "Meet at the north gate at nine.";
 
 test("JS seal, CLI open", { skip }, async () => {
+  assertBuilt(cliPresent, missing);
   const keys = join(dir, "keys");
   const printed = nightside("init", "--dir", keys);
   const fingerprint = printed.match(/^fingerprint ([a-z2-7]{52})$/m)[1];
@@ -106,6 +116,7 @@ test("JS seal, CLI open", { skip }, async () => {
 });
 
 test("CLI seal, JS open", { skip }, async () => {
+  assertBuilt(cliPresent, missing);
   const descriptor = `${vectors}/signed/several-recipients.cbor`;
   const fingerprint = readJson(`${vectors}/signed/several-recipients.json`).fingerprint_base32;
   const messagePath = join(dir, "message.txt");
@@ -167,6 +178,7 @@ test("CLI seal, JS open", { skip }, async () => {
 test("CLI init, JS readKeyFile: the same fingerprint, keys that open, a reply-to file read and written alike", {
   skip,
 }, async () => {
+  assertBuilt(cliPresent, missing);
   // Test keys only: HOME and the XDG directories point into the temporary directory.
   const home = join(dir, "home");
   const env = {

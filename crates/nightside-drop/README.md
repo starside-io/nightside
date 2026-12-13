@@ -27,6 +27,8 @@ nightside-drop --descriptor descriptor.cbor --store /var/lib/nightside --listen 
 | `--max-open-uploads COUNT` | Hold at most COUNT uploads at once; a new upload over it gets 503 `full` (H27). An upload counts until it expires, 25 hours after its open hour at most, committed or not. Default: no cap. Not with `--no-uploads`. |
 | `--no-receipts` | Keep no receipts: file none at commit or ack, and answer `GET {addr}/receipts/{token}` and `POST {addr}/replies/{receipt-id}` with 404, as a drop before 0.4 does. Messages are taken either way. See [Receipts and replies](#receipts-and-replies-from-04). |
 | `--dns-listen ADDR:PORT` | Only in a drop built with the `dns` feature (0.5; the Docker image has it): also answer DNS on ADDR:PORT, UDP and TCP, as the authoritative name server of every zone of the descriptor's `dns` carriers, committing the messages it receives into the same store. See [DNS](#dns-05-not-yet-released). |
+| `--dns-rate PER_SECOND`, `--dns-burst COUNT` | With `--dns-listen` (from 0.8): answer each source at most PER_SECOND times a second over UDP on average, in bursts of at most COUNT (spec/carriers/dns.md, N12 rule 3). `0` turns the limit off. Default 50 and 200. See [Limits](#limits-from-08). |
+| `--dns-open-per-source COUNT` | With `--dns-listen` (from 0.8): let each source hold at most COUNT unfinished messages per zone; a first frame over it gets `busy` (N12 rule 4). `0` turns the limit off. Default 8. |
 | `--insecure-test-clock SECONDS` | Test only: every request is handled as if the time were SECONDS. Prints a warning. Never for a real drop. |
 
 At start the drop decodes the descriptor, verifies both owner signatures, refuses a descriptor that offers `secret`, `report`, `hook` or `agent` (H11), and checks every `http` and `onion` address (H2). If any check fails it prints one line, `nightside-drop: refusing to start: <reason>`, and exits with 1. Otherwise it prints:
@@ -137,7 +139,21 @@ The `dns` feature, off by default and adding no crate, builds the DNS carrier's 
 
 To delegate a zone, add `NS` records for it in the parent zone that point to a host name whose `A` or `AAAA` record is this drop's public address, for example `in.drop.example.com. NS ns.drop.example.com.` in `drop.example.com`, with `ns.drop.example.com. A 192.0.2.1`. The drop then answers every query under `in.drop.example.com` on port 53, UDP and TCP, which must be reachable from the internet.
 
-Assemblies are kept in memory only, at most 64 open and 4,096 done per zone, each for 600 seconds; nothing about a frame is written to the store or the log. With `--log`, one line per frame: the hour, `dns` and the answer text, never a query name, a resolver address or a tag. The drop has no rate limiter, so a flood of first frames can fill the 64 open assemblies and make real senders get `busy` for up to 600 seconds (N11).
+Assemblies are kept in memory only, at most 64 open and 4,096 done per zone, each for 600 seconds; nothing about a frame is written to the store or the log. With `--log`, one line per frame: the hour, `dns` and the answer text, never a query name, a resolver address or a tag.
+
+### Limits (from 0.8)
+
+The name server applies the abuse limits of spec/carriers/dns.md, N12:
+
+- A source is the address a query came from cut to a key: an IPv4 address to its first 24 bits, an IPv6 address to its first 56 bits, an IPv4-mapped IPv6 address as the IPv4 address. Keys live in memory only, for at most 600 seconds after their last query, at most 4,096 of them; when a new key would pass that, the key idle longest is forgotten. A key is never logged or written, in any form.
+- Over UDP, each source gets at most 50 answers a second on average, in bursts of up to 200. A query over that is not processed: of two in a row, the first gets the question back with TC set and no record (a real resolver then asks again over TCP), the second gets nothing. A query within the rate starts the pairs again. TCP queries are not counted; the TCP limits above bound them.
+- An answer over UDP is at most 4 times the size of its query; a longer one is sent as the question with TC set.
+- Each source holds at most 8 unfinished messages per zone, over UDP and TCP together. A first frame of a ninth gets `busy`; frames of messages it already holds go on, and a message done or dropped frees its place.
+- No source is listed or banned, and no answer says which limit was hit.
+
+From one source, 260 UDP queries at the same instant get: queries 1 to 200 answered in full, then 201 TC, 202 nothing, 203 TC, and so on to 260 (30 TC, 30 nothing). Over a second, 50 more are answered in full, one every 20 ms.
+
+What this does not stop: an attacker with many sources can still hold all 64 open assemblies, and one that sends through the same large public resolver as real senders shares its key with them, so those senders get `busy` for up to 600 seconds (N12, "What it does not stop").
 
 ## What it logs
 
@@ -175,7 +191,7 @@ The brief for this crate named `tiny_http` 0.12.0. It is not used: with it, one 
 ## Not implemented
 
 - TLS: in front, as above.
-- Rate limiting (429 `busy`): not built. The carriers handler leaves it to the caller; this drop does none.
+- Rate limiting of HTTP requests (429 `busy`): not built. The carriers handler leaves it to the caller; this drop does none. The DNS name server has its own limits (see [Limits](#limits-from-08)).
 - SQLite: the store is a folder.
 - Tor: run an onion service in front; the drop does not embed one.
 - ETag and 304 for the descriptor and the form bundle (H5, H21 MAY).

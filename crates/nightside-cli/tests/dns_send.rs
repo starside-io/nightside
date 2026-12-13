@@ -9,18 +9,22 @@
 //! No query leaves the loopback interface.
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use nightside_core::{Envelope, EnvelopeId};
 use nightside_drop::log::Log;
 use nightside_drop::{Options, prepare, run_server};
+
+#[path = "support/sync.rs"]
+mod sync;
+use sync::wait_for;
 
 const BIN: &str = env!("CARGO_BIN_EXE_nightside");
 const SWITCH: &str = "--insecure-plain-http-loopback";
@@ -142,18 +146,19 @@ impl DropServer {
                 run_server(drop, folder, &listener, &options, &log, &stop).unwrap();
             })
         };
-        let mut dns = None;
-        for _ in 0..100 {
+        let dns_line = || {
             let text = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
-            if let Some(addr) = text.lines().find_map(|l| l.strip_prefix("dns listening ")) {
-                dns = Some(addr.parse().unwrap());
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+            text.lines()
+                .find_map(|l| l.strip_prefix("dns listening "))
+                .map(str::to_owned)
+        };
+        wait_for("the name server's dns listening line", || {
+            dns_line().is_some()
+        });
+        let dns = dns_line().unwrap().parse().unwrap();
         Self {
             port,
-            dns: dns.expect("the name server did not start"),
+            dns,
             stop,
             thread: Some(thread),
             output,
@@ -161,8 +166,10 @@ impl DropServer {
         }
     }
 
-    fn output(&self) -> String {
-        std::thread::sleep(Duration::from_millis(100));
+    /// Everything the drop has written so far. The name server logs a
+    /// frame before it sends the answer, so a query the client has an
+    /// answer to is already in it.
+    fn output_now(&self) -> String {
         String::from_utf8(self.output.0.lock().unwrap().clone()).unwrap()
     }
 }
@@ -175,6 +182,50 @@ impl Drop for DropServer {
             let _ = t.join();
         }
     }
+}
+
+/// Sends `query` over UDP to `server` and returns the first answer that
+/// carries its ID. A datagram or its answer can be lost on a loaded
+/// machine, even on loopback; the query is sent again each second, at most
+/// five times, which a name server answers the same way each time (the
+/// claim of every caller is that the server answers, not that it answers
+/// once). Answers with another ID, late answers to an earlier query, are
+/// passed over.
+#[track_caller]
+fn udp_ask(server: SocketAddr, query: &[u8]) -> Vec<u8> {
+    udp_exchange(server, query)
+        .unwrap_or_else(|e| panic!("no answer from {server} to five sends of one query: {e}"))
+}
+
+/// [`udp_ask`] as a result, for the DNS over HTTPS bridge's thread.
+fn udp_exchange(server: SocketAddr, query: &[u8]) -> std::io::Result<Vec<u8>> {
+    let socket = UdpSocket::bind("127.0.0.1:0")?;
+    socket.set_read_timeout(Some(Duration::from_millis(250)))?;
+    let mut buf = [0u8; 4_096];
+    for _ in 0..5 {
+        socket.send_to(query, server)?;
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < deadline {
+            match socket.recv_from(&mut buf) {
+                Ok((len, _)) if len >= 2 && buf[..2] == query[..2] => {
+                    return Ok(buf[..len].to_vec());
+                }
+                Ok(_) => {}
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    Err(ErrorKind::TimedOut.into())
+}
+
+/// Returns once the name server has handled every datagram it received
+/// before this call: it reads its one UDP socket on one thread, in order,
+/// so an answer to this test's own query (for the zone itself, which is no
+/// frame and is not logged) means the earlier datagrams were handled.
+fn dns_settle(server: SocketAddr) {
+    let query = nightside_discovery::dns::encode_query_with_id(ZONE, 0x5e77).unwrap();
+    udp_ask(server, &query);
 }
 
 /// `init`, a descriptor with an http carrier on `port` and a dns carrier
@@ -279,7 +330,7 @@ fn send_by_dns_then_read_by_http() {
     // Stored once, byte for byte.
     assert_eq!(count(&tree_bytes(&server.store), &sent), 1);
     let frames = nightside_carriers::dns::frame_count(sent.len(), ZONE.len()).unwrap();
-    let log = server.output();
+    let log = server.output_now();
     assert_eq!(log.matches(" dns more").count(), frames - 1, "{log}");
     assert_eq!(log.matches(" dns done").count(), 1, "{log}");
 
@@ -348,17 +399,11 @@ fn a_repeat_is_done_and_stored_once() {
     // The same frames again: the drop's done assembly answers the first
     // one `done`, and the sender stops.
     let names = nightside_carriers::dns::frame_names(&envelope, ZONE).unwrap();
-    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-    socket
-        .set_read_timeout(Some(Duration::from_secs(2)))
-        .unwrap();
     for (i, name) in names.iter().enumerate() {
         let query = nightside_discovery::dns::encode_query_with_id(name, i as u16).unwrap();
-        socket.send_to(&query, server.dns).unwrap();
-        let mut buf = [0u8; 1_024];
-        let (len, _) = socket.recv_from(&mut buf).unwrap();
+        let answer = udp_ask(server.dns, &query);
         let answer =
-            nightside_discovery::dns::decode_response_with_id(&buf[..len], name, i as u16).unwrap();
+            nightside_discovery::dns::decode_response_with_id(&answer, name, i as u16).unwrap();
         assert_eq!(answer.records, [vec![b"done".to_vec()]]);
     }
     assert_eq!(count(&tree_bytes(&server.store), &envelope), 1);
@@ -398,8 +443,10 @@ fn over_the_cap_is_refused_before_sending() {
     );
     assert!(out.last_error().contains("nothing sealed or sent"));
     assert_eq!(out.stdout, "");
-    // Nothing reached the name server.
-    assert!(!server.output().contains(" dns "));
+    // Nothing reached the name server: once it has handled a query of this
+    // test's own, sent after the refused run, no frame is in its log.
+    dns_settle(server.dns);
+    assert!(!server.output_now().contains(" dns "));
     // The 4,096-byte bound holds whatever the descriptor says: a message
     // of 3,000 bytes is refused with the default descriptor too.
     let dir2 = Scratch::new("cap-max");
@@ -544,8 +591,7 @@ impl DohBridge {
                         break;
                     }
                     let Ok(mut stream) = stream else { continue };
-                    let _ = bridge(&mut stream, upstream);
-                    queries.fetch_add(1, Ordering::Relaxed);
+                    let _ = bridge(&mut stream, upstream, &queries);
                 }
             });
         }
@@ -564,7 +610,13 @@ impl Drop for DohBridge {
     }
 }
 
-fn bridge(stream: &mut TcpStream, upstream: SocketAddr) -> std::io::Result<()> {
+/// Forwards one query. It is counted once read whole, before it is
+/// answered, so that a client holding the answer finds it counted.
+fn bridge(
+    stream: &mut TcpStream,
+    upstream: SocketAddr,
+    queries: &AtomicUsize,
+) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut head = Vec::new();
     let mut byte = [0u8; 1];
@@ -584,16 +636,14 @@ fn bridge(stream: &mut TcpStream, upstream: SocketAddr) -> std::io::Result<()> {
         .unwrap();
     let mut body = vec![0u8; len];
     stream.read_exact(&mut body)?;
-    let socket = UdpSocket::bind("127.0.0.1:0")?;
-    socket.set_read_timeout(Some(Duration::from_secs(2)))?;
-    socket.send_to(&body, upstream)?;
-    let mut buf = [0u8; 4_096];
-    let (n, _) = socket.recv_from(&mut buf)?;
+    queries.fetch_add(1, Ordering::Relaxed);
+    let answer = udp_exchange(upstream, &body)?;
     write!(
         stream,
-        "HTTP/1.1 200 OK\r\nContent-Type: application/dns-message\r\nContent-Length: {n}\r\nConnection: close\r\n\r\n"
+        "HTTP/1.1 200 OK\r\nContent-Type: application/dns-message\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        answer.len()
     )?;
-    stream.write_all(&buf[..n])?;
+    stream.write_all(&answer)?;
     stream.flush()
 }
 

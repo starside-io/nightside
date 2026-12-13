@@ -17,9 +17,21 @@
 
 const SEPARATORS = [" ", "", "+", "%20"];
 
-/** Every word of `text`, lowercased. */
+/**
+ * Every word of `text`, lowercased: each hyphenated word whole (the EFF
+ * list has `drop-down`, `felt-tip`, `t-shirt`, `yo-yo`) and each of its
+ * parts, so that a hyphenated phrase word is found as itself and a plain
+ * one is still found inside a hyphenated word.
+ */
 export function wordsOf(text) {
-  return new Set(text.toLowerCase().match(/[a-z]+/g) ?? []);
+  const words = new Set();
+  for (const word of text.toLowerCase().match(/[a-z]+(?:-[a-z]+)*/g) ?? []) {
+    words.add(word);
+    for (const part of word.split("-")) {
+      words.add(part);
+    }
+  }
+  return words;
 }
 
 /** The text to look in, lowercased, with every run of whitespace as one space. */
