@@ -158,7 +158,7 @@ docker run -d --name nightside-drop \
   --listen 0.0.0.0:8787 --dns-listen 0.0.0.0:53
 ```
 
-`compose.yaml` has the same as comments. Its drop sits on a network with no route out, and Docker publishes no port from such a network, so a DNS drop under compose also needs a network with a route out. The DNS drop has no rate limiter: an attacker sending first frames can make it answer `busy` to real senders for up to 600 seconds ([spec/carriers/dns.md](../../spec/carriers/dns.md)).
+`compose.yaml` has the same as comments. Its drop sits on a network with no route out, and Docker publishes no port from such a network, so a DNS drop under compose also needs a network with a route out. From 0.8 the DNS drop limits what one source can do ([spec/carriers/dns.md, N12](../../spec/carriers/dns.md#abuse-limits-n12); `--dns-rate`, `--dns-burst` and `--dns-open-per-source`), but an attacker with many sources, or one behind the same large public resolver as real senders, can still make it answer `busy` to real senders for up to 600 seconds. The 0.7.0 image has no such limits.
 
 ## What is stored and logged
 

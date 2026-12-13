@@ -31,7 +31,7 @@ Rust crates on crates.io: `nightside-protocol` (the public crate), `nightside-co
 ## What works today
 
 - Rust core (`crates/nightside-core`): sealing, opening, descriptors and deterministic CBOR, with no I/O.
-- CLI (`crates/nightside-cli`): `init`, `descriptor`, `seal`, `open`, `send`, `inbox`, `inspect`, `fingerprint`. `seal --armor` writes the armor text block, and `open` and `inspect` read either form. `send` and `inbox` reach onion addresses through a Tor you run, with `--tor-proxy socks5h://HOST:PORT` and `--via onion|http`: no Tor inside, loopback proxy only, and no fallback to the clearnet. See [its README](crates/nightside-cli/README.md).
+- CLI (`crates/nightside-cli`): `init`, `descriptor`, `seal`, `open`, `send`, `inbox`, `inspect`, `fingerprint`, `receipt`, `reply` and `qr`. `seal --armor` writes the armor text block, and `open` and `inspect` read either form. `send` and `inbox` reach onion addresses through a Tor you run, with `--tor-proxy socks5h://HOST:PORT` and `--via onion|http`: no Tor inside, loopback proxy only, and no fallback to the clearnet. See [its README](crates/nightside-cli/README.md).
 - HTTP carrier (`crates/nightside-carriers`) and drop: the self-hosted `nightside-drop` binary ([crates/nightside-drop](crates/nightside-drop/)) and the `@starside-io/nightside-drop` request handler ([packages/drop](packages/drop/)). Both can offer the no-script paths (a page at `{addr}/paste`, paste and file upload), off by default, and can serve the form bundle; the binary stops cleanly on SIGTERM.
 - Armor (`crates/nightside-armor`, `@starside-io/nightside/armor`): one envelope as a text block to paste ([spec/armor.md](spec/armor.md)).
 - [`@starside-io/nightside`](packages/js/): seal, send, list, fetch, open and acknowledge from a browser or Node, through WebAssembly.
@@ -40,6 +40,17 @@ Rust crates on crates.io: `nightside-protocol` (the public crate), `nightside-co
 - Several drops, one inbox (from 0.6): the CLI and the libraries send one sealed message to every drop a descriptor lists and read it back from whichever drops answer ([spec/carriers/http.md, H36 to H43](spec/carriers/http.md#several-drops-h36)). A local example with three drops: `node examples/several-drops/run.mjs` ([examples/several-drops](examples/several-drops/)).
 - Tools for an agent (from 0.7): [`@starside-io/nightside-mcp`](packages/mcp/), a stdio MCP server that lists, collects, reads and labels messages on the owner's machine, and acknowledges and answers them only when the owner turns that on ([spec/plugins.md](spec/plugins.md)).
 - Test vectors ([test-vectors/](test-vectors/)) and a cross-implementation conformance suite: `node conformance/run.mjs` ([conformance/](conformance/)).
+
+## New in 0.8.0
+
+Hardening for 1.0: no new feature, and no change to wire version 1 ([docs/design/hardening-0.8.md](docs/design/hardening-0.8.md)):
+
+- No more lost messages in a shared folder: `nightside inbox` (with `--at` and with `--folder`) and the MCP server's `nightside_collect` give every stored message its `{id}` by one rename of a whole directory, so a run killed between two part writes no longer leaves a half-written `{id}` that the next run acknowledges at every drop. `nightside_collect` writes into a directory of its own and no longer removes the CLI's `{id}.partial` resume cache ([spec/plugins.md, P10](spec/plugins.md#the-messages-folder-p10), "Two writers on one folder").
+- DNS drop limits in both DNS drops ([spec/carriers/dns.md, N12](spec/carriers/dns.md#abuse-limits-n12)): per source (an IPv4 /24 or IPv6 /56), at most 50 answers a second over UDP in bursts of 200, then TC and silence in turn; at most 8 unfinished messages per zone, `busy` beyond; UDP answers at most 4 times their query. `nightside-drop --dns-rate`, `--dns-burst` and `--dns-open-per-source`; `rate`, `burst` and `maxOpenPerSource` in `serveDns`. The HTTP drops still have no request rate limiter.
+- The drop's Docker image has a store directory the drop accepts (mode 0700): before, the image failed to start on a new named volume ([deploy/docker](deploy/docker/README.md)).
+- `serveDns` with port 0 picks again when TCP holds the port UDP got.
+- `@starside-io/nightside-mcp` and `@starside-io/nightside-carrier-dns` are simplified and lighter, with no change to any tool, schema or answer. `@starside-io/nightside-carrier-dns/server` no longer exports its internal constants or the `openCount` and `doneCount` accessors ([CHANGELOG.md](CHANGELOG.md)).
+- Tests and CI: test harnesses without port, timing and pipe races; CI that fails on a skipped test (`NIGHTSIDE_REQUIRE_BINARIES`) and runs on `phase-*` branches; the several-drops example run under Docker Compose in CI; conformance with `--adapter PATH` and a reason on every case that does not apply; npm publishing by trusted publishing only.
 
 ## New in 0.7.0
 
@@ -53,13 +64,21 @@ The owner's operations as tools for an agent, all on the owner's own machine, af
 - `@starside-io/nightside-mcp/tools`: the same tools as plain data and handlers for a plugin-seed app such as Emissary, with message references, labels and events.
 - `@starside-io/nightside/open`: `readKeyFile`, `readReplyTo`, `replyToText` and `describeDrop`, the header's `profile` from `open`, `openHead` and `readMessage`, and `collect`'s `store` given the address and the hour.
 
+## New in 0.6.0
+
+Several drops, one inbox: one sealed message is held by several independent drops, so it survives losing all but one, with no change to wire version 1 or to any drop ([spec/carriers/http.md, H36 to H43](spec/carriers/http.md#several-drops-h36)):
+
+- CLI: `send` seals once and sends to every drop address the route allows, with `--min-drops N`; `inbox` reads from every address, keeps one copy per envelope id and acknowledges at every address that listed it; `receipt` and `reply` go to every address.
+- `@starside-io/nightside`: `send` and `sendMessage` go to every address, with `minDrops`; new `collect`; `checkReceipt` and `postReply` at every address. The form sends to every address and says when only some took the message.
+- [examples/several-drops](examples/several-drops/): three drops on loopback, with a walkthrough, and conformance check 16.
+
 ## New in 0.5.0
 
 Four carriers move the same sealed envelope by other media, with no change to wire version 1 ([spec/carriers/](spec/carriers/)):
 
 - File: a message or a descriptor as a file, told apart by its first byte, named `{id}.nightside`. CLI `seal --out DIR`; `@starside-io/nightside-carrier-file`.
 - QR: a message or a descriptor as numbered QR codes, read back in any order. CLI `qr`; `@starside-io/nightside-carrier-qr`.
-- DNS: a small message (at most 4,096 bytes) sent as DNS queries under a zone delegated to the drop, which answers as its name server. Only when the person asks for it. CLI `send --via dns`; `nightside-drop --dns-listen` (feature `dns`, in the Docker image, not in the default crate build); `@starside-io/nightside-carrier-dns`. Neither DNS drop has a rate limiter.
+- DNS: a small message (at most 4,096 bytes) sent as DNS queries under a zone delegated to the drop, which answers as its name server. Only when the person asks for it. CLI `send --via dns`; `nightside-drop --dns-listen` (feature `dns`, in the Docker image, not in the default crate build); `@starside-io/nightside-carrier-dns`. Neither DNS drop had a rate limiter in 0.5; 0.8 adds the limits of N12.
 - Folder: senders write `{id}.nightside` into a shared or synced folder; the owner reads, stores and removes. CLI `send --folder` and `inbox --folder`; `@starside-io/nightside-carrier-folder`.
 
 ## New in 0.4.0
@@ -80,11 +99,11 @@ Receipts, replies and discovery (the 0.4 work):
 - CLI: receipts by default on `tip` and `contact` (`--no-receipt`), the `receipt` and `reply` commands, and `descriptor --print-dns`. The ten words are shown on screen when typed into `nightside receipt`.
 - `@starside-io/nightside`: `seal`'s `receipt` option, `ReceiptPhrase`, `checkReceipt`, `sealReply` and `postReply`. The form shows the ten words once, offers a `<nightside-receipt>` element, and takes key and name addresses in `to`, with a `doh` attribute.
 
-Not built yet: an embedded Tor (it would be its own package), the service sealed form, proof of work, multi-part on the no-script paths, rate limiting on the drops (neither drop has a limiter on any path), and IDN conversion (name addresses take A-labels only). See [docs/design/roadmap.md](docs/design/roadmap.md).
+Not built yet: an embedded Tor (it would be its own package), the service sealed form, proof of work, multi-part on the no-script paths, request rate limiting on the HTTP drops (neither HTTP drop has one; the DNS drops have the limits of N12 from 0.8), and IDN conversion (name addresses take A-labels only). See [docs/design/roadmap.md](docs/design/roadmap.md).
 
 ## Proofs
 
-Proofs live in their own repository, [starside-io/nightside-proofs](https://github.com/starside-io/nightside-proofs), and use published packages only. Against 0.1.0 they installed the CLI through npm, Cargo, Homebrew and the release archive on Linux x64 and arm64, macOS on Apple Silicon and Intel, and Windows x64 and arm64 (Homebrew on macOS and Linux x64), ran the four libraries on Node 22 and 26 on those six systems, and ran the form in Chromium, Firefox and WebKit. Against 0.2.0-rc.1 the libraries and browsers passed again, and so did the onion proof: a client with no JavaScript reaches a drop only through a real Tor onion service, submits by paste, by file and by the CLI through Tor, and the owner reads all three back through Tor, while the drop never holds plaintext. The four proofs pass against the published 0.2.0. For 0.3 a `flaky` proof is written (1 GiB through a seeded fault-injecting proxy, the sender killed and resumed, read back chunk by chunk); it was rehearsed against a local 0.3 build on an Apple Silicon Mac, where it passed, but a rehearsal proves nothing about published packages, and the proof has not yet run against published packages, which carry the 0.3 work from 0.4.0 on. For the 0.4 work no proof exists yet. Not shown by any proof yet: Tor Browser itself (the proofs README has a manual checklist), a real domain with real TLS on the open internet, and the Docker image in the onion proof (it used the crate).
+Proofs live in their own repository, [starside-io/nightside-proofs](https://github.com/starside-io/nightside-proofs), and use published packages only. Against 0.1.0 they installed the CLI through npm, Cargo, Homebrew and the release archive on Linux x64 and arm64, macOS on Apple Silicon and Intel, and Windows x64 and arm64 (Homebrew on macOS and Linux x64), ran the four libraries on Node 22 and 26 on those six systems, and ran the form in Chromium, Firefox and WebKit. Against 0.2.0-rc.1 the libraries and browsers passed again, and so did the onion proof: a client with no JavaScript reaches a drop only through a real Tor onion service, submits by paste, by file and by the CLI through Tor, and the owner reads all three back through Tor, while the drop never holds plaintext. The four proofs pass against the published 0.2.0. For 0.3 a `flaky` proof is written (1 GiB through a seeded fault-injecting proxy, the sender killed and resumed, read back chunk by chunk); it was rehearsed against a local 0.3 build on an Apple Silicon Mac, where it passed, but a rehearsal proves nothing about published packages, and on 12 December 2026 it passed against the published 0.4.0 on one Apple Silicon Mac, not yet in CI. For the 0.4 work the `reply` proof (a name address with no website, a reply read back with the ten words) passed against the published 0.4.0 on the same Mac, except its key address case, which needs a port below 1024 (the proofs repository's README). Not shown by any proof yet: Tor Browser itself (the proofs README has a manual checklist), a real domain with real TLS on the open internet, and the Docker image in the onion proof (it used the crate).
 
 ## Read first
 

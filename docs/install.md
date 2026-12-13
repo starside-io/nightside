@@ -8,7 +8,7 @@ One Rust binary, `nightside`. At launch it ships only through channels that publ
 
 Version 0.7.0 is out: the [GitHub release](https://github.com/starside-io/nightside/releases/tag/v0.7.0), npm, crates.io and the Homebrew tap. The onion mirror is not built yet. Against 0.1.0, the proofs repository ([starside-io/nightside-proofs](https://github.com/starside-io/nightside-proofs)) installed the CLI through npm, Cargo, Homebrew and the release archive on Linux x64 and arm64, macOS on Apple Silicon and Intel, and Windows x64 and arm64 (Homebrew on macOS and Linux x64).
 
-The drop, not the CLI, also ships as a Docker image, `ghcr.io/starside-io/nightside-drop`, holding the drop only, with Tor run next to it ([deploy/docker/README.md](../deploy/docker/README.md)). Its package on GitHub Container Registry stays private until the owner sets it public, once.
+The drop, not the CLI, also ships as a Docker image, `ghcr.io/starside-io/nightside-drop`, holding the drop only, with Tor run next to it ([deploy/docker/README.md](../deploy/docker/README.md)). Its package on GitHub Container Registry stays private until the owner sets it public, once. From 0.8 the image's store directory has the mode the drop accepts, so it starts on a new named volume; a volume first created from an image up to 0.7.0-rc.1 must be removed and created again (see that README).
 
 ```
 # macOS and Linux
