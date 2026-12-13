@@ -2,7 +2,7 @@
 
 Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design/nightside-protocol.html`).
 
-The `.nightside` file is built in 0.1: it is exactly the bytes of a compact envelope ([spec/schema.md, Compact envelope](schema.md#compact-envelope), decision 33). The armor text block (A1 to A6 and [Decisions](#decisions)) is normative for wire version 1 and built in 0.2. The sections under [Design intent](#design-intent) (key addresses, receipts, sending without a website) are not specified: they may change, and key addresses and receipts are 0.4 ([spec/schema.md, Deferred](schema.md#deferred)).
+The `.nightside` file is built in 0.1: it is exactly the bytes of a compact envelope ([spec/schema.md, Compact envelope](schema.md#compact-envelope), decision 33). The armor text block (A1 to A6 and [Decisions](#decisions)) is normative for wire version 1 and built in 0.2. The sections under [Design intent](#design-intent) (key addresses, receipts, sending without a website) are not specified: they may change. Key addresses and receipts are specified and built in 0.4, in [spec/discovery.md](discovery.md) and [spec/sealing.md, S17](sealing.md#receipt-phrase-receipt-token-and-receipt-id-s17).
 
 ## Scope
 
@@ -131,7 +131,7 @@ Decoding this block, or the same block pasted with `CR LF` line endings, indente
 
 ### Test vectors
 
-Test vectors for armor go under `test-vectors/v1/armor/`, with an `index.json` in the style of the other sets: for each vector a name, the input file, the compact cap `C` to decode with, and either the envelope it must decode to (a file under `test-vectors/v1/sealed/` or `test-vectors/v1/http/envelopes/`) or the failure it must give (`invalid` or `too-large`) and the rule it breaks. They are not in the repository yet. They MUST cover at least:
+Test vectors for armor go under `test-vectors/v1/armor/`, with an `index.json` in the style of the other sets: for each vector a name, the input file, the compact cap `C` to decode with, and either the envelope it must decode to (a file under `test-vectors/v1/sealed/` or `test-vectors/v1/http/envelopes/`) or the failure it must give (`invalid` or `too-large`) and the rule it breaks. They are in the repository, at `test-vectors/v1/armor/index.json`. They MUST cover at least:
 
 Encoder, byte for byte:
 

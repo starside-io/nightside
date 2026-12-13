@@ -2,7 +2,7 @@
 
 Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design/nightside-protocol.html`).
 
-In 0.1 only the `http` and `onion` carriers are built, as one HTTP API carrying one compact envelope per message ([http.md](http.md)), and a `.nightside` file holds the same bytes ([spec/schema.md, Compact envelope](../schema.md#compact-envelope)). The text block ([spec/armor.md](../armor.md)) is built in 0.2. The multi-part upload API is built in 0.3 and released in 0.4.0 ([http.md, H23 to H31](http.md#multi-part-messages-h23)). The file, QR, DNS and folder carriers are built in 0.5: [file.md](file.md), [qr.md](qr.md), [dns.md](dns.md) and [folder.md](folder.md). Where this document says otherwise about them, those win; what it says about them is design intent.
+In 0.1 only the `http` and `onion` carriers are built, as one HTTP API carrying one compact envelope per message ([http.md](http.md)), and a `.nightside` file holds the same bytes ([spec/schema.md, Compact envelope](../schema.md#compact-envelope)). The text block ([spec/armor.md](../armor.md)) is built in 0.2. The multi-part upload API is built in 0.3 and released in 0.4.0 ([http.md, H23 to H31](http.md#multi-part-messages-h23)). The file, QR, DNS and folder carriers are built in 0.5: [file.md](file.md), [qr.md](qr.md), [dns.md](dns.md) and [folder.md](folder.md). One message sent to several drops and collected from them is built in 0.6 ([http.md, H36 to H43](http.md#several-drops-h36)), and the DNS drop's abuse limits in 0.8 ([dns.md, N12](dns.md#abuse-limits-n12)). Where this document says otherwise about them, those win; what it says about them is design intent.
 
 ## Carriers: anything that can hold bytes
 

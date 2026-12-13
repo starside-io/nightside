@@ -1177,7 +1177,7 @@ Built in 0.4.
 
 ## Several drops (H36)
 
-Specified for 0.6. One sealed message is held by several independent drops, so it survives the loss of all but one. The sender posts the same envelope to every drop address the descriptor lists, and the owner collects from every drop it can reach and keeps one copy per envelope id. Drops do not talk to each other. Each drop stays one drop, exactly as H1 to H35 describe it. Nothing on the wire changes: no new field in the descriptor, the header or any request, no new endpoint, no new error code and no new carrier kind (decision 79).
+Built in 0.6. One sealed message is held by several independent drops, so it survives the loss of all but one. The sender posts the same envelope to every drop address the descriptor lists, and the owner collects from every drop it can reach and keeps one copy per envelope id. Drops do not talk to each other. Each drop stays one drop, exactly as H1 to H35 describe it. Nothing on the wire changes: no new field in the descriptor, the header or any request, no new endpoint, no new error code and no new carrier kind (decision 79).
 
 **Drop addresses.** The drop addresses of a descriptor are every well-formed entry (H2) of the `addrs` of every `http` (kind 1) and `onion` (kind 2) carrier, in descriptor order. Each is one place to send to and to collect from. A descriptor with one such address is the one drop case of every earlier version, and every rule below reduces to the earlier rules for it.
 
@@ -1242,7 +1242,7 @@ Two things are not a failed copy. A transport or status error on a fetch (no ans
 
 - The record MUST keep an id at least until `hour + 3,600 + ttl + 90,000`, where `hour` is the latest commit hour (the inbox `time`, H8) any address listed for that id, and `ttl` is the ttl of the message's profile (H11). `hour + 3,600 + ttl` is when the copies the owner saw expire; the 90,000 seconds cover a copy committed on another drop as late as an upload of the same send can commit (H27). The client MAY forget the id after that.
 - A copy that appears after its id was forgotten (a replay by anyone who holds the envelope, or a sender sending the same envelope again much later) is delivered as a new message, as spec/sealing.md, S9 already allows. It opens to the same content.
-- The record holds envelope ids only: no address, no time beyond what its lifetime needs, no content. It lives where the owner's messages live: the reference CLI uses the message directories it already writes, `DIR/<id>`, which last as long as the owner keeps them (specified for 0.8, not built yet: a `DIR/<id>` that holds files is always a whole message, because every writer of the folder renames a finished working directory to it, [spec/plugins.md, P10](../plugins.md#the-messages-folder-p10), "Two writers on one folder"); the JavaScript library gives each id, with the latest commit hour listed for it, to a record its caller keeps.
+- The record holds envelope ids only: no address, no time beyond what its lifetime needs, no content. It lives where the owner's messages live: the reference CLI uses the message directories it already writes, `DIR/<id>`, which last as long as the owner keeps them (from 0.8, a `DIR/<id>` that holds files is always a whole message, because every writer of the folder renames a finished working directory to it, [spec/plugins.md, P10](../plugins.md#the-messages-folder-p10), "Two writers on one folder"); the JavaScript library gives each id, with the latest commit hour listed for it, to a record its caller keeps.
 
 **Failed copies.** The client MAY keep a local note of each pair of an envelope id and an address whose copy of it failed (the id check or the opening), so that it does not fetch that same copy again on every run; this matters on a profile that archives, where an ack deletes nothing. The note holds the id and the address only, and follows the lifetime bound of the record above. It MUST NOT stop the client from fetching and trying the copy of any other address, and it is dropped for an id once that id is in the record.
 
@@ -1400,7 +1400,7 @@ The owner accepted decisions 1 to 34 as proposed for wire version 1. Decisions 3
 
 ## Deferred
 
-Specified for 0.6, and so no longer deferred: sending one message to several drops and merging them on the owner side (H36 to H43).
+Specified and built in 0.6, and so no longer deferred: sending one message to several drops and merging them on the owner side (H36 to H43).
 
 Specified for 0.4, and so no longer deferred: receipts and replies (H32 to H35, with the reply path renamed `POST {addr}/replies/{receipt-id}`, decision 73), and discovery by key address and DNS record ([spec/discovery.md](../discovery.md)).
 
@@ -1417,7 +1417,7 @@ Specified for 0.2, and so no longer deferred: the no-JavaScript paths `POST {add
 | A receipt body on the `POST {addr}/messages` response, and a receipt on the success page of H19 | Not planned (decision 71) |
 | Several replies to a message, replies to a reply, and replies larger than the compact cap | After 0.4 (decision 74) |
 | DNS carrier | 0.5 |
-| Drops copying messages to each other, erasure coding, witness logs, a Nostr bridge, and a relay network run by the project (decision 92) | Not planned. Several drops are specified for 0.6 (H36 to H43); no relay carrier is specified or planned, and relay retention promises are not planned |
+| Drops copying messages to each other, erasure coding, witness logs, a Nostr bridge, and a relay network run by the project (decision 92) | Not planned. Several drops are specified and built in 0.6 (H36 to H43); no relay carrier is specified or planned, and relay retention promises are not planned |
 | Proof of work algorithm, gate bytes and difficulty (decision 19), for messages from the browser, the CLI and a pasted block alike | A gate specification, before `contact` requires proof of work; not in 0.2 |
 | Invite tokens, and so the `secret` profile on a drop, with read once on fetch | Before the `secret` profile ships |
 | Signed app and agent keys (`report`, `agent`) and edge sealing (`hook`) on a drop | When those profiles ship; no roadmap step yet |
