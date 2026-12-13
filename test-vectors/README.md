@@ -427,3 +427,218 @@ cargo run -p nightside-carriers --example folder-vectors --features folder,drop
 ```
 
 Running each twice writes identical files, and `cargo test -p nightside-carriers --all-features` regenerates every file in memory and compares it byte for byte with the one on disk. `dns-vectors --check` writes nothing and fails if any file differs.
+
+## Coverage of the specs' vector lists
+
+This table maps every case that the "Test vectors" sections of the specs say the vectors MUST cover to the index file and entries that cover it, as of 14 December 2026.
+
+Only five specs have such a list: spec/armor.md, spec/carriers/file.md, spec/carriers/folder.md, spec/carriers/qr.md and spec/carriers/dns.md. The other specs (spec/archive.md, spec/discovery.md, spec/nightside.md, spec/plugins.md, spec/schema.md, spec/sealing.md, spec/suites.md, spec/carriers/README.md, spec/carriers/http.md, spec/carriers/onion.md) have none. A bullet that lists several cases is split into one row per case. Index paths are relative to `test-vectors/v1/`; "listings: reader" means the entry of that one listing whose file name is described in brackets.
+
+### spec/armor.md
+
+| Spec section and bullet | Index | Entries |
+|---|---|---|
+| armor.md, Test vectors, Encoder: the block of A6, from `sealed/xwing-one-recipient.cbor` | armor/index.json, encode | xwing-one-recipient |
+| armor.md, Test vectors, Encoder: an envelope with 0 padding characters | armor/index.json, encode | xwing-one-recipient, xwing-three-recipients, mlkem1024-p384-all-fields |
+| armor.md, Test vectors, Encoder: an envelope with 1 padding character | armor/index.json, encode | mlkem1024-p384-zero-and-one-byte-parts |
+| armor.md, Test vectors, Encoder: an envelope with 2 padding characters | armor/index.json, encode | mlkem1024-p384-one-recipient, mlkem1024-p384-three-recipients, xwing-zero-parts |
+| armor.md, Test vectors, Encoder: last line exactly 64 characters | armor/index.json, encode | mlkem1024-p384-three-recipients, xwing-three-recipients |
+| armor.md, Test vectors, Decoder valid: the canonical block | armor/index.json, decode | canonical-xwing-one-recipient (and the six other canonical-* entries) |
+| armor.md, Test vectors, Decoder valid: CR LF line endings | armor/index.json, decode | crlf |
+| armor.md, Test vectors, Decoder valid: CR only line endings | armor/index.json, decode | cr |
+| armor.md, Test vectors, Decoder valid: no line ending after END | armor/index.json, decode | no-final-line-break |
+| armor.md, Test vectors, Decoder valid: leading and trailing spaces and tabs on every line, boundary lines included | armor/index.json, decode | spaces-and-tabs |
+| armor.md, Test vectors, Decoder valid: blank lines before BEGIN | armor/index.json, decode | blank-lines |
+| armor.md, Test vectors, Decoder valid: blank lines inside the body | armor/index.json, decode | blank-lines |
+| armor.md, Test vectors, Decoder valid: blank lines after END | armor/index.json, decode | blank-lines |
+| armor.md, Test vectors, Decoder valid: text before BEGIN and after END | armor/index.json, decode | text-around |
+| armor.md, Test vectors, Decoder valid: non-ASCII UTF-8 text around the block | armor/index.json, decode | text-around |
+| armor.md, Test vectors, Decoder valid: another tool's BEGIN block after END | armor/index.json, decode | text-around |
+| armor.md, Test vectors, Decoder valid: UTF-8 byte order mark before BEGIN | armor/index.json, decode | byte-order-mark |
+| armor.md, Test vectors, Decoder valid: body rewrapped at 76 characters | armor/index.json, decode | rewrapped-76 |
+| armor.md, Test vectors, Decoder valid: whole body on one line | armor/index.json, decode | one-line |
+| armor.md, Test vectors, Decoder valid: spaces inside a body line | armor/index.json, decode | spaces-inside-lines |
+| armor.md, Test vectors, Decoder valid: block of exactly A(C) bytes, envelope of exactly C bytes | armor/index.json, decode | at-armor-cap |
+| armor.md, Test vectors, Decoder invalid: no BEGIN | armor/index.json, decode | no-begin |
+| armor.md, Test vectors, Decoder invalid: no END | armor/index.json, decode | no-end |
+| armor.md, Test vectors, Decoder invalid: empty body | armor/index.json, decode | empty-body, blank-body |
+| armor.md, Test vectors, Decoder invalid: BEGIN in lower case | armor/index.json, decode | begin-lower-case |
+| armor.md, Test vectors, Decoder invalid: BEGIN with four hyphens | armor/index.json, decode | begin-four-hyphens |
+| armor.md, Test vectors, Decoder invalid: BEGIN with two spaces | armor/index.json, decode | begin-two-spaces |
+| armor.md, Test vectors, Decoder invalid: label NIGHTSIDE FILE | armor/index.json, decode | label-nightside-file |
+| armor.md, Test vectors, Decoder invalid: label PGP MESSAGE | armor/index.json, decode | label-pgp-message |
+| armor.md, Test vectors, Decoder invalid: BEGIN then END PGP MESSAGE and no END | armor/index.json, decode | pgp-end-no-end |
+| armor.md, Test vectors, Decoder invalid: a second BEGIN before END | armor/index.json, decode | second-begin |
+| armor.md, Test vectors, Decoder invalid: header line `Version: 1` after BEGIN | armor/index.json, decode | header-line |
+| armor.md, Test vectors, Decoder invalid: OpenPGP style checksum line before END | armor/index.json, decode | checksum-line |
+| armor.md, Test vectors, Decoder invalid: a base64url character (`-` or `_`) | armor/index.json, decode | base64url-minus, base64url-underscore |
+| armor.md, Test vectors, Decoder invalid: a `.` in the body | armor/index.json, decode | dot |
+| armor.md, Test vectors, Decoder invalid: a byte at or above 0x80 in the body | armor/index.json, decode | byte-over-0x7f |
+| armor.md, Test vectors, Decoder invalid: body length not a multiple of 4 | armor/index.json, decode | length-not-multiple-of-4 |
+| armor.md, Test vectors, Decoder invalid: missing padding | armor/index.json, decode | missing-padding |
+| armor.md, Test vectors, Decoder invalid: `=` in the middle | armor/index.json, decode | equals-in-middle |
+| armor.md, Test vectors, Decoder invalid: three `=` | armor/index.json, decode | three-equals |
+| armor.md, Test vectors, Decoder invalid: non-zero pad bits in the last group | armor/index.json, decode | pad-bits-one-padding, pad-bits-two-padding |
+| armor.md, Test vectors, Decoder invalid: input longer than A(C) | armor/index.json, decode | over-armor-cap |
+| armor.md, Test vectors, Decoder invalid: valid block of a C + 1 byte envelope (too large) | armor/index.json, decode | envelope-over-cap |
+| armor.md, Test vectors, File form (A5): a binary envelope | armor/index.json, file | binary |
+| armor.md, Test vectors, File form (A5): the canonical block as a file | armor/index.json, file | armored |
+| armor.md, Test vectors, File form (A5): a block with text before BEGIN as a file | armor/index.json, file | text-before-begin |
+| armor.md, Test vectors, File form (A5): a file that starts with a byte order mark | armor/index.json, file | byte-order-mark |
+| armor.md, Test vectors, File form (A5): an empty file (invalid) | armor/index.json, file | empty |
+| armor.md, Test vectors, File form (A5): a binary file that is not an envelope (invalid) | armor/index.json, file | binary-not-envelope |
+
+### spec/carriers/file.md
+
+| Spec section and bullet | Index | Entries |
+|---|---|---|
+| file.md, Test vectors, E3 kinds: a binary envelope | file/index.json, kinds | binary |
+| file.md, Test vectors, E3 kinds: the same envelope armored | file/index.json, kinds | armored |
+| file.md, Test vectors, E3 kinds: a signed descriptor | file/index.json, kinds | descriptor |
+| file.md, Test vectors, E3 kinds: an empty file | file/index.json, kinds | empty |
+| file.md, Test vectors, E3 kinds: a byte order mark and an armor block | file/index.json, kinds | byte-order-mark |
+| file.md, Test vectors, E3 kinds: first byte 0x9C to 0x9F (read as armor, invalid) | file/index.json, kinds | first-byte-9c, first-byte-9d, first-byte-9e, first-byte-9f |
+| file.md, Test vectors, E3 kinds: first byte 0xBF (read as armor, invalid) | file/index.json, kinds | first-byte-bf |
+| file.md, Test vectors, E3 expected kind: a descriptor where a message is expected | file/index.json, expected_kind | descriptor-as-message |
+| file.md, Test vectors, E3 expected kind: a message where a descriptor is expected | file/index.json, expected_kind | envelope-as-descriptor, armor-as-descriptor |
+| file.md, Test vectors, E2 names: `{id}.nightside` for each stored valid sealed vector (8) | file/index.json, names | mlkem1024-p384-all-fields, mlkem1024-p384-one-recipient, mlkem1024-p384-three-recipients, mlkem1024-p384-zero-and-one-byte-parts, xwing-large-part, xwing-one-recipient, xwing-three-recipients, xwing-zero-parts |
+| file.md, Test vectors, E2 names: `{id}.nightside` for the streamed sealed vector xwing-three-chunk-part | file/index.json, names | none |
+| file.md, Test vectors, E5: multi-part envelope read chunk by chunk equals read whole | file/index.json, streaming | xwing-large-part |
+| file.md, Test vectors, E7: the same envelope given twice is opened once | file/index.json, messages | same-envelope-twice |
+| file.md, Test vectors, E7: a truncated binary file fails the strict decode | file/index.json, messages | truncated |
+| file.md, Test vectors, E7: an envelope with trailing bytes fails | file/index.json, messages | trailing-byte |
+| file.md, Test vectors, E6: a descriptor with one signature byte changed is refused | file/index.json, descriptors | signature-byte-changed |
+| file.md, Test vectors, E6: a valid descriptor against a wrong pinned fingerprint is refused | file/index.json, descriptors | wrong-pinned-fingerprint |
+
+### spec/carriers/folder.md
+
+| Spec section and bullet | Index | Entries |
+|---|---|---|
+| folder.md, Test vectors, F2: `{id}.nightside` for each stored valid sealed vector (8) | folder/index.json, names | the 8 entries, one per stored valid vector in sealed/ (entries carry `envelope`, `id` and `name`, no own name) |
+| folder.md, Test vectors, F2: `{id}.nightside` for the streamed sealed vector xwing-three-chunk-part | folder/index.json, names | none |
+| folder.md, Test vectors, F2 ignored: uppercase `{id}` | folder/index.json, listings | reader (the `2LHW...4MQ.nightside` entry) |
+| folder.md, Test vectors, F2 ignored: a 51-character id | folder/index.json, listings | reader (the `5yab...lisz.nightside` entry) |
+| folder.md, Test vectors, F2 ignored: a 53-character id | folder/index.json, listings | reader (the `5yab...liszaa.nightside` entry) |
+| folder.md, Test vectors, F2 ignored: a `1`, `8` or `9` in the id | folder/index.json, listings | reader (the three `5yab...lisz1`, `lisz8`, `lisz9` entries) |
+| folder.md, Test vectors, F2 ignored: `{id}.nightside.tmp` | folder/index.json, listings | reader (the `frql....nightside.tmp` entry) |
+| folder.md, Test vectors, F2 ignored: `{id} (1).nightside` | folder/index.json, listings | reader (the `frql... (1).nightside` entry) |
+| folder.md, Test vectors, F2 ignored: `{id}.NIGHTSIDE` | folder/index.json, listings | reader (the `seeo....NIGHTSIDE` entry) |
+| folder.md, Test vectors, F2 ignored: a directory named `{id}.nightside` | folder/index.json, listings and classify | reader (the directory `r5as....nightside` entry); classify (the directory `frql....nightside` entry) |
+| folder.md, Test vectors, F4: a valid file (open, then remove) | folder/index.json, listings | reader (the `frql....nightside` file entry) |
+| folder.md, Test vectors, F4: a file whose id the owner holds (skip, remove) | folder/index.json, listings | reader (the `cd2k....nightside` entry, id in `held`) |
+| folder.md, Test vectors, F4: a truncated file (leave) | folder/index.json, listings | reader (the `v7vw....nightside` entry) |
+| folder.md, Test vectors, F4: armor text under a message name (leave) | folder/index.json, listings | reader (the `vfzt....nightside` entry) |
+| folder.md, Test vectors, F4: a valid envelope under another envelope's name (report, do not open) | folder/index.json, listings | reader (the `cev6....nightside` entry) |
+| folder.md, Test vectors, F4: a temporary name older than 86,400 seconds (remove) | folder/index.json, listings | reader (the `.frql....abcdefgh.tmp` entry); stale (second and fifth entries) |
+| folder.md, Test vectors, F4: a temporary name younger than 86,400 seconds (keep) | folder/index.json, listings | reader (the `.v7vw....qrstuvwx.tmp` entry); stale (first, third and fourth entries) |
+| folder.md, Test vectors, F3: sender finds `{id}.nightside` present and writes nothing | folder/index.json, writes | the two entries with `present: true` (xwing-one-recipient, mlkem1024-p384-one-recipient) |
+| folder.md, Test vectors, F6: `nightside-descriptor.cbor` that verifies | folder/index.json, descriptors | verifies-unpinned, verifies-pinned |
+| folder.md, Test vectors, F6: one with a changed signature byte (refused) | folder/index.json, descriptors | signature-byte-changed |
+| folder.md, Test vectors, F6: one that verifies against another fingerprint than the pinned one (refused) | folder/index.json, descriptors | other-fingerprint |
+
+### spec/carriers/qr.md
+
+| Spec section and bullet | Index | Entries |
+|---|---|---|
+| qr.md, Test vectors, Writer: xwing-one-recipient at F 1,000 (two frames) | qr/index.json, writer | xwing-one-recipient-f1000 |
+| qr.md, Test vectors, Writer: xwing-one-recipient at F 2,667 (one frame) | qr/index.json, writer | xwing-one-recipient-f2667 |
+| qr.md, Test vectors, Writer: signed/minimal at F 1,000 (nine frames) | qr/index.json, writer | minimal-descriptor-f1000 |
+| qr.md, Test vectors, Writer: base32 remainder 0 | qr/index.json, writer | base32-remainder-0 |
+| qr.md, Test vectors, Writer: base32 remainder 2 | qr/index.json, writer | base32-remainder-2 |
+| qr.md, Test vectors, Writer: base32 remainder 4 | qr/index.json, writer | base32-remainder-4 |
+| qr.md, Test vectors, Writer: base32 remainder 5 | qr/index.json, writer | base32-remainder-5 |
+| qr.md, Test vectors, Writer: base32 remainder 7 | qr/index.json, writer | base32-remainder-7 |
+| qr.md, Test vectors, Writer: a payload of exactly 32,768 bytes at F 2,667 | qr/index.json, writer | max-payload-f2667 |
+| qr.md, Test vectors, Writer: a payload of 32,769 bytes (refused) | qr/index.json, writer | over-max-payload |
+| qr.md, Test vectors, Writer: a payload needing 100 frames at a small F (refused) | qr/index.json, writer | over-max-frames |
+| qr.md, Test vectors, Reader valid: xwing-one-recipient-f1000 in order, in reverse, shuffled | qr/index.json, reader | xwing-one-recipient-f1000-in-order, xwing-one-recipient-f1000-reverse (two frames: every order is one of these two) |
+| qr.md, Test vectors, Reader valid: xwing-one-recipient-f1000 with repeats | qr/index.json, reader | xwing-one-recipient-f1000-repeats |
+| qr.md, Test vectors, Reader valid: xwing-one-recipient-f1000 interleaved with another set | qr/index.json, reader | interleaved-two-sets |
+| qr.md, Test vectors, Reader valid: xwing-one-recipient-f2667 in order, in reverse, shuffled | qr/index.json, reader | xwing-one-recipient-f2667-in-order (one frame: every order is the same scan) |
+| qr.md, Test vectors, Reader valid: xwing-one-recipient-f2667 with repeats | qr/index.json, reader | none |
+| qr.md, Test vectors, Reader valid: xwing-one-recipient-f2667 interleaved with another set | qr/index.json, reader | none |
+| qr.md, Test vectors, Reader valid: minimal-descriptor-f1000 in order, in reverse, shuffled | qr/index.json, reader | minimal-descriptor-f1000-in-order, minimal-descriptor-f1000-reverse, minimal-descriptor-f1000-shuffled |
+| qr.md, Test vectors, Reader valid: minimal-descriptor-f1000 with repeats | qr/index.json, reader | minimal-descriptor-f1000-repeats |
+| qr.md, Test vectors, Reader valid: minimal-descriptor-f1000 interleaved with another set | qr/index.json, reader | interleaved-two-sets |
+| qr.md, Test vectors, Reader valid: base32-remainder-0, 2, 4, 5 and 7 in order, in reverse, shuffled | qr/index.json, reader | base32-remainder-0-in-order, base32-remainder-2-in-order, base32-remainder-4-in-order, base32-remainder-5-in-order, base32-remainder-7-in-order (one frame each: every order is the same scan) |
+| qr.md, Test vectors, Reader valid: base32-remainder-0, 2, 4, 5 and 7 with repeats | qr/index.json, reader | none |
+| qr.md, Test vectors, Reader valid: base32-remainder-0, 2, 4, 5 and 7 interleaved with another set | qr/index.json, reader | none |
+| qr.md, Test vectors, Reader valid: max-payload-f2667 in order, in reverse, shuffled | qr/index.json, reader | max-payload-f2667-in-order, max-payload-f2667-reverse, max-payload-f2667-shuffled |
+| qr.md, Test vectors, Reader valid: max-payload-f2667 with repeats | qr/index.json, reader | max-payload-f2667-repeats |
+| qr.md, Test vectors, Reader valid: max-payload-f2667 interleaved with another set | qr/index.json, reader | none |
+| qr.md, Test vectors, Reader valid: frames in lowercase | qr/index.json, reader | lowercase |
+| qr.md, Test vectors, Reader valid: frames with leading and trailing whitespace | qr/index.json, reader | surrounding-whitespace |
+| qr.md, Test vectors, Reader valid: slices of unequal lengths | qr/index.json, reader | unequal-slices |
+| qr.md, Test vectors, Reader valid: a plain key address text passed through | qr/index.json, reader | key-address |
+| qr.md, Test vectors, Reader invalid: `NS1X/1/1/...` (unknown kind) | qr/index.json, reader | unknown-kind |
+| qr.md, Test vectors, Reader invalid: `NS1M/0/1/...` | qr/index.json, reader | index-zero |
+| qr.md, Test vectors, Reader invalid: `NS1M/2/1/...` | qr/index.json, reader | index-over-count |
+| qr.md, Test vectors, Reader invalid: `NS1M/01/2/...` | qr/index.json, reader | leading-zero |
+| qr.md, Test vectors, Reader invalid: `NS1M/1/100/...` | qr/index.json, reader | count-100 |
+| qr.md, Test vectors, Reader invalid: a tag of 15 characters | qr/index.json, reader | tag-15-characters |
+| qr.md, Test vectors, Reader invalid: an empty data field | qr/index.json, reader | empty-data |
+| qr.md, Test vectors, Reader invalid: a `1`, `8`, `9` or `=` in data | qr/index.json, reader | data-with-1, data-with-8, data-with-9, data-with-equals |
+| qr.md, Test vectors, Reader invalid: a data length with remainder 1, 3 or 6 | qr/index.json, reader | data-length-1, data-length-3, data-length-6 |
+| qr.md, Test vectors, Reader invalid: non-zero pad bits | qr/index.json, reader | non-zero-pad-bits |
+| qr.md, Test vectors, Reader invalid: one frame's data changed (tag check fails, set dropped) | qr/index.json, reader | changed-data |
+| qr.md, Test vectors, Reader invalid: same index, different data, second right (dropped, then completed on rescan) | qr/index.json, reader | conflict-then-rescan |
+| qr.md, Test vectors, Reader invalid: a complete M set whose payload is a descriptor | qr/index.json, reader | message-set-holds-descriptor |
+| qr.md, Test vectors, Reader invalid: a D set whose payload is an envelope | qr/index.json, reader | descriptor-set-holds-message |
+
+### spec/carriers/dns.md
+
+| Spec section and bullet | Index | Entries |
+|---|---|---|
+| dns.md, Test vectors, Sender: xwing-one-recipient for zone `in.drop.example.com` | dns/index.json, senders | xwing-one-recipient-zone-19 |
+| dns.md, Test vectors, Sender: mlkem1024-p384-one-recipient for zone `in.drop.example.com` | dns/index.json, senders | mlkem1024-p384-one-recipient-zone-19 |
+| dns.md, Test vectors, Sender: xwing-one-recipient for a zone of exactly 100 characters | dns/index.json, senders | xwing-one-recipient-zone-100 |
+| dns.md, Test vectors, Sender: mlkem1024-p384-one-recipient for a zone of exactly 100 characters | dns/index.json, senders | mlkem1024-p384-one-recipient-zone-100 |
+| dns.md, Test vectors, Sender: last frame's base32 remainder 0 | dns/index.json, senders | remainder-0 (a fixed byte pattern, not an envelope) |
+| dns.md, Test vectors, Sender: last frame's base32 remainder 2 | dns/index.json, senders | remainder-2 (a fixed byte pattern, not an envelope) |
+| dns.md, Test vectors, Sender: last frame's base32 remainder 4 | dns/index.json, senders | remainder-4 (a fixed byte pattern, not an envelope) |
+| dns.md, Test vectors, Sender: last frame's base32 remainder 5 | dns/index.json, senders | remainder-5 (a fixed byte pattern, not an envelope) |
+| dns.md, Test vectors, Sender: last frame's base32 remainder 7 | dns/index.json, senders | remainder-7 (a fixed byte pattern, not an envelope) |
+| dns.md, Test vectors, Sender: exactly 4,096 bytes | dns/index.json, senders | exactly-4096 (a fixed byte pattern, not an envelope) |
+| dns.md, Test vectors, Sender: 4,097 bytes (refused) | dns/index.json, refused | over-4096 (a fixed byte pattern, not an envelope) |
+| dns.md, Test vectors, Drop: every frame in order (last `done`, others `more`) | dns/index.json, scripts | xwing-in-order, mlkem1024-p384-in-order |
+| dns.md, Test vectors, Drop: every frame in reverse | dns/index.json, scripts | xwing-reverse |
+| dns.md, Test vectors, Drop: every frame shuffled | dns/index.json, scripts | xwing-shuffled |
+| dns.md, Test vectors, Drop: any frame of the set asked again gets `done` | dns/index.json, scripts | xwing-in-order, xwing-reverse, xwing-shuffled |
+| dns.md, Test vectors, Drop: a frame asked twice before completion (`more` both times) | dns/index.json, scripts | xwing-repeat-and-mixed-case |
+| dns.md, Test vectors, Drop: mixed case names | dns/index.json, scripts | xwing-repeat-and-mixed-case |
+| dns.md, Test vectors, Drop: `index` of 0 (`malformed`) | dns/index.json, scripts | grammar |
+| dns.md, Test vectors, Drop: `index` over `count` (`malformed`) | dns/index.json, scripts | grammar |
+| dns.md, Test vectors, Drop: `count` of 100 (`malformed`) | dns/index.json, scripts | grammar |
+| dns.md, Test vectors, Drop: a leading zero (`malformed`) | dns/index.json, scripts | grammar |
+| dns.md, Test vectors, Drop: a 15-character tag (`malformed`) | dns/index.json, scripts | grammar |
+| dns.md, Test vectors, Drop: a 64-character data label in a name given as text (`malformed`) | dns/index.json, scripts | grammar |
+| dns.md, Test vectors, Drop: a `1`, `8`, `9` or `-` in data (`malformed`) | dns/index.json, scripts | grammar |
+| dns.md, Test vectors, Drop: non-zero pad bits (`malformed`) | dns/index.json, scripts | grammar |
+| dns.md, Test vectors, Drop: two frames of one tag with different `count` (`malformed`) | dns/index.json, scripts | count-mismatch |
+| dns.md, Test vectors, Drop: same index, different data (`conflict`) | dns/index.json, scripts | conflict |
+| dns.md, Test vectors, Drop: stored data passes C (`too-large`) | dns/index.json, scripts | too-large |
+| dns.md, Test vectors, Drop: joined bytes do not match the tag (`malformed`) | dns/index.json, scripts | tag-mismatch |
+| dns.md, Test vectors, Drop: complete set failing H6 step 4 | dns/index.json, scripts | h6-step-4-malformed |
+| dns.md, Test vectors, Drop: complete set failing H6 step 5 | dns/index.json, scripts | h6-step-5-suite |
+| dns.md, Test vectors, Drop: complete set failing H6 step 6 | dns/index.json, scripts | h6-step-6-profile |
+| dns.md, Test vectors, Drop: complete set failing H6 step 7 | dns/index.json, scripts | h6-step-7-sealed |
+| dns.md, Test vectors, Drop: complete set failing H6 step 8 | dns/index.json, scripts | h6-step-8-recipient |
+| dns.md, Test vectors, Drop: complete set failing H6 step 9 | dns/index.json, scripts | h6-step-9-layout |
+| dns.md, Test vectors, Drop: a complete set the drop already holds (`done`, one stored copy) | dns/index.json, scripts | already-held |
+| dns.md, Test vectors, Drop: an `A` query for a frame name | dns/index.json, scripts | not-frames |
+| dns.md, Test vectors, Drop: a TXT query for `{tag}.{zone}` | dns/index.json, scripts | not-frames |
+| dns.md, Test vectors, Drop: a TXT query for `{zone}` | dns/index.json, scripts | not-frames |
+
+The DNS sender cases for the base32 remainders and for 4,096 and 4,097 bytes are covered with fixed byte patterns in `dns/blobs/`, where the spec says "envelopes". The frames carry any bytes, so the cases are the same, but no envelope of those lengths is a vector.
+
+### Bullets with no vector
+
+- file.md, Test vectors, E2 names: no `{id}.nightside` entry for the streamed sealed vector `xwing-three-chunk-part` (it is defined by rule in sealed/index.json, `streamed`, and not stored as a file). The 8 stored valid sealed vectors are covered.
+- folder.md, Test vectors, F2: no `{id}.nightside` entry for the streamed sealed vector `xwing-three-chunk-part`. The 8 stored valid sealed vectors are covered.
+- qr.md, Test vectors, Reader valid: the frames of `xwing-one-recipient-f2667` with repeats.
+- qr.md, Test vectors, Reader valid: the frames of `xwing-one-recipient-f2667` interleaved with the frames of another set.
+- qr.md, Test vectors, Reader valid: the frames of `base32-remainder-0`, `base32-remainder-2`, `base32-remainder-4`, `base32-remainder-5` and `base32-remainder-7` with repeats (five cases).
+- qr.md, Test vectors, Reader valid: the frames of `base32-remainder-0`, `base32-remainder-2`, `base32-remainder-4`, `base32-remainder-5` and `base32-remainder-7` interleaved with the frames of another set (five cases).
+- qr.md, Test vectors, Reader valid: the frames of `max-payload-f2667` interleaved with the frames of another set.
+
+spec/armor.md and spec/carriers/dns.md have every case covered.

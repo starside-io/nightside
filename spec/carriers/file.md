@@ -145,4 +145,12 @@ The owner answers by number. Taken as defaults for 0.5 under the owner's standin
 | `text/plain` and the `charset` parameter | RFC 2046 | 4.1 | [rfc2046](https://www.rfc-editor.org/rfc/rfc2046.html) |
 | Base32 text form of ids | RFC 4648 | 6 | [rfc4648](https://www.rfc-editor.org/rfc/rfc4648.html) |
 
-Not re-fetched for this draft: the sources above, and the platform behavior described under Threat notes (macOS quarantine and download attributes, the Windows zone identifier stream), which is stated from general knowledge and should be checked before 1.0.
+Fetched on 14 December 2026 and read through a summary of each page, not word for word:
+
+- RFC 8949: section 9.3, "Media Types Registry", names `application/cbor` for a single encoded CBOR data item. The page shows no "Obsoleted by".
+- RFC 2046: section 4.1, "Text Media Type", holds the `charset` parameter (4.1.2, which makes US-ASCII the default) and `text/plain` (4.1.3).
+- RFC 4648: section 6, "Base 32 Encoding", gives the alphabet in upper case (`A` to `Z`, `2` to `7`) with `=` padding; section 3.2 lets a referring specification leave padding out, as H3 does. The RFC does not define a lower case alphabet; it calls base32 suited to a form that needs to be case insensitive.
+- The Windows zone identifier: Microsoft's [MS-FSCC], "Zone.Identifier Stream Name" ([learn.microsoft.com](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fscc/6e3f7352-d11c-4d76-8c39-2516a9df36e8)), describes the `Zone.Identifier` stream holding a `ZoneId` (3 for the Internet zone).
+- The macOS attributes: no Apple page with the text could be read. Secondary sources (Eclectic Light, [eclecticlight.co](https://eclecticlight.co/2025/12/05/quarantine-macl-and-provenance-what-are-they-up-to/)) describe `com.apple.quarantine` added to downloaded files, easy to remove, and a newer provenance attribute that System Integrity Protection keeps from being removed directly; forum answers describe macOS keeping extended attributes in `._` AppleDouble files when it copies to FAT or exFAT, so a copy made by a Mac does not drop them. Threat notes, "Platform metadata", is unchanged and should be read with that in mind.
+
+The citations above were found right; none is changed.

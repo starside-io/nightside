@@ -161,6 +161,14 @@ The owner answers by number. Taken as defaults for 0.5 under the owner's standin
 | Base32 | RFC 4648 | 6 | [rfc4648](https://www.rfc-editor.org/rfc/rfc4648.html) |
 | Base45 (the alternative) | RFC 9285 | 4 | [rfc9285](https://www.rfc-editor.org/rfc/rfc9285.html) |
 | ABNF | RFC 5234 | whole | [rfc5234](https://www.rfc-editor.org/rfc/rfc5234.html) |
-| `BarcodeDetector` | WICG Shape Detection API | 3 | [wicg.github.io](https://wicg.github.io/shape-detection-api/) |
+| `BarcodeDetector` | WICG Shape Detection API | 2.3 | [wicg.github.io](https://wicg.github.io/shape-detection-api/) |
 
-Not re-fetched for this draft. ISO/IEC 18004 is not freely available: the capacity of a version 40 symbol at level L in alphanumeric mode (4,296 characters) is the commonly published figure from its table 7 and should be checked against the standard before 1.0.
+Fetched on 14 December 2026 and read through a summary of each page, not word for word:
+
+- ISO/IEC 18004:2015: ISO's committee page ([committee.iso.org](https://committee.iso.org/standard/62021.html)) gives it as withdrawn on 15 August 2024, replaced by ISO/IEC 18004:2024 (the iso.org page above refused the request). Neither edition is freely available, so its section and table numbers were not checked, against either edition. The capacities this document uses (version 40 in alphanumeric mode: 4,296 characters at level L, 3,391 at level M) match the commonly published table ([thonky.com](https://www.thonky.com/qr-code-tutorial/character-capacities)), not the standard itself.
+- RFC 4648: section 6, "Base 32 Encoding", upper case alphabet with padding; section 3.2 lets a referring specification leave padding out, as this one does.
+- RFC 9285: section 4, "The Base45 Encoding"; its alphabet (4.2, "The Alphabet Used in Base45") is the 45 characters of QR alphanumeric mode, space, `/` and `:` among them.
+- RFC 5234: the core rule `DIGIT` is in appendix B.1, "Core Rules".
+- WICG Shape Detection API (Draft Community Group Report, 21 November 2026, not a W3C Standard): `BarcodeDetector` is section 2.3, "Barcode Detection API", and `qr_code` a `BarcodeFormat` of 2.3.3. Section 3 is "Security and Privacy Considerations".
+
+Corrected: the `BarcodeDetector` row named section 3; it is section 2.3. The others were found right.
