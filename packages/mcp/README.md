@@ -76,7 +76,7 @@ The folder is the layout `nightside inbox --out-dir` writes, so the CLI and the 
 | `{id}/message.json` | Server         | The checked facts and the sender data of the manifest                    |
 | `{id}/results.json` | Server         | The processors' results and the agent's labels                           |
 
-The server writes a message into `{id}.partial` and renames it once every part and `message.json` are written. A message the CLI stored has no `message.json`: the tools show its parts by number, treat its profile as unknown, and do not show it. The folder holds no key, no drop address and no receipt phrase.
+From 0.8 the server writes a message into a working directory of its own, `{id}.collect-{r}` (`{r}` 16 random hex characters, new for each attempt), and gives it the name `{id}` by one rename once every part and `message.json` are written. It never touches `{id}.partial`, the CLI's resume cache. If another writer stored `{id}` first, its rename loses: it removes its working directory and counts the message as already stored. Each `nightside_collect` call first removes any `{id}.collect-{r}` last changed more than a day ago, which only a crashed server leaves (spec/plugins.md, P10). A message the CLI stored has no `message.json`: the tools show its parts by number, treat its profile as unknown, and do not show it. The folder holds no key, no drop address and no receipt phrase.
 
 ## Processors
 
