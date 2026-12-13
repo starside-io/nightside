@@ -1,6 +1,6 @@
 # Plugin points, the MCP tools and the plugin-seed module
 
-Specified for 0.7, built in `@starside-io/nightside-mcp`. Sections P1 to P17 below are the owner side of the 0.7 roadmap step. Everything here runs on the owner's own machine, where the owner's key is, after a message has been opened. Nothing here changes the wire: no new field in any object, no new endpoint, no new error code, no change on any drop (decision 1). Normative together with [spec/carriers/http.md](carriers/http.md), whose owner rules (H7 to H10, H33, H39 and H40) the tools reuse unchanged.
+Specified for 0.7, built in `@starside-io/nightside-mcp`. The rules for two writers on one messages folder in P10 (decisions 30 to 32) are specified for 0.8, not built yet. Sections P1 to P17 below are the owner side of the 0.7 roadmap step. Everything here runs on the owner's own machine, where the owner's key is, after a message has been opened. Nothing here changes the wire: no new field in any object, no new endpoint, no new error code, no change on any drop (decision 1). Normative together with [spec/carriers/http.md](carriers/http.md), whose owner rules (H7 to H10, H33, H39 and H40) the tools reuse unchanged.
 
 ## Scope
 
@@ -278,9 +278,20 @@ Seals, signs and posts one text reply to a stored message that can be answered (
 | `{id}/results.json` | Server | `{"v": 1, "results": [{"name", "failed"?, "labels"?, "note"?, "advice"?}]}`, one entry per processor and one named `agent` |
 
 - A directory `{id}` that holds files is a message taken (H39): the tools never fetch it again, as the CLI does not. Its lifetime rule is H39's.
-- The server writes a message into `{id}.partial` and renames it to `{id}` once every part and `message.json` are written, as the CLI does for large messages. An `{id}.partial` already there is removed first, and the message is fetched from the start. Then it runs the processors and writes `results.json`.
-- A message the CLI stored has no `message.json`: the tools show its parts by number with no sender data, and treat its profile as unknown, so it is not shown (P15, rule 3). The CLI does not change in 0.7.
+- The server writes a message into `{id}.partial` and renames it to `{id}` once every part and `message.json` are written, as the CLI does for large messages. An `{id}.partial` already there is removed first, and the message is fetched from the start. Then it runs the processors and writes `results.json`. This is the 0.7 rule; from 0.8 the server writes into a directory of its own instead ("Two writers on one folder", below).
+- A message the CLI stored has no `message.json`: the tools show its parts by number with no sender data, and treat its profile as unknown, so it is not shown (P15, rule 3). The CLI does not change in 0.7; in 0.8 it changes only how it writes into the folder (rules 2 to 4 below).
 - The folder holds no key, no address of where a copy came from, and no receipt phrase.
+
+**Two writers on one folder** (specified for 0.8, not built yet; decisions 30 to 32). In 0.7 the server removes an `{id}.partial` it finds and fetches from the start. That `{id}.partial` may be the resume cache of a `nightside inbox --out-dir` run on the same folder, at the same time or interrupted earlier: the server then throws away sealed chunks the CLI already downloaded, and a CLI run still writing into it fails. The CLI also writes a message that fits the compact cap straight into `{id}`, part by part, so a CLI killed between two parts leaves an `{id}` that holds files: a message taken (H39) that the next run acknowledges at every drop, with parts missing. From 0.8 both writers keep these rules, which change nothing on the wire and nothing in a finished `{id}`:
+
+1. **Each writer has its own working directory.** `{id}.partial` belongs to the CLI and is its resume cache for a large message, as in 0.7. The server writes into `{id}.collect-{r}`, where `{r}` is 16 lowercase hex characters from a random source, new for each attempt. The server MUST NOT remove, rename, read or write an `{id}.partial`, and the CLI MUST NOT remove, rename, read or write an `{id}.collect-{r}`.
+2. **A message gets its `{id}` by one rename, and only when it is whole.** Every part, `reply-to` and (for the server) `message.json` are written and synced into the writer's working directory, which is then renamed to `{id}`. The CLI does this for every message from 0.8, the ones that fit the compact cap included: it writes them into `{id}.partial` and renames it, as it already does for large ones. So an `{id}` that holds files is always a whole message, whoever wrote it, and a writer killed at any point leaves only its own working directory.
+3. **The first rename wins.** Before the rename a writer removes an empty `{id}`, as both do in 0.7. If the rename fails because `{id}` exists and holds files, another writer stored the message first: the writer removes its own working directory and counts the id as taken, exactly as if `{id}` had been there when it started (the CLI says the message is already in the folder and acknowledges it as H39 says; the server counts it in `already`). This is not an error of the run.
+4. **Leftovers.** The server removes an `{id}.collect-{r}` whose last change is more than 24 hours old when a `nightside.collect` call starts, since only a crashed server leaves one. The CLI keeps an `{id}.partial` between runs, as in 0.7, and removes it when it rejects that copy or once its rename succeeds or loses (rule 3).
+5. **No lock.** Neither writer takes a lock file, and the server does not skip an id because an `{id}.partial` exists: two writers may fetch the same message at the same time, and rule 3 keeps one copy. The cost is a message fetched twice when both run at once.
+6. Names that are not `{id}` (52 base32 characters) are never a message: `nightside.messages`, `nightside.read` and the CLI's record of ids taken ignore `{id}.partial`, `{id}.collect-{r}` and anything else.
+
+**How it is shown** (P17, from 0.8): a test runs `nightside inbox --out-dir` interrupted in the middle of a large message, then `nightside.collect` on the same folder, then `nightside inbox` again, and checks that the CLI's second run fetched only the chunks it lacked, that one `{id}` holds the message and opens, and that no `{id}.collect-{r}` is left; a test starts both on the same folder at once, for a compact and a large message, and checks one whole `{id}` and nothing left over; a test kills the CLI between two part writes of a compact message and checks that no `{id}` exists and the next run stores the whole message.
 
 ## Results (P11)
 
@@ -421,7 +432,7 @@ Informative. What a build of 0.7 must show, in this repository's tests, against 
 
 ## Decisions
 
-The owner answers by number. Taken as defaults for 0.7 under the owner's standing instruction; each can be overturned by number. Decisions 9, 10, 11, 12 and 17 are the owner's security and packaging policy, and are defaults only until the owner gives a word on them.
+The owner answers by number. Taken as defaults for 0.7 under the owner's standing instruction; each can be overturned by number. Decisions 30 to 32 are proposed for 0.8, as defaults: they change only how two programs on the owner's own machine share one folder. Decisions 9, 10, 11, 12 and 17 are the owner's security and packaging policy, and are defaults only until the owner gives a word on them.
 
 | # | Decision | Draft proposes | Alternatives | Why |
 |---|---|---|---|---|
@@ -454,6 +465,9 @@ The owner answers by number. Taken as defaults for 0.7 under the owner's standin
 | 27 | Out of scope for 0.7 | Sorting, Emissary, gates, workflow, witness, processor loaders, processors in the CLI or Rust, remote MCP transports | Build Emissary's sorting here | The protocol never depends on Emissary; anyone can build their own owner app |
 | 28 | Reading parts | `text` and `json` as UTF-8 text in 65,536-byte pieces; `file` and `ref` as a path; `secret` never | Every part as base64; no paths | Text is what an agent reads; a path lets the owner's own tools open a document; a secret is shown once to a person |
 | 29 | Key file | The CLI's `key.cbor`, version 1, read through `@starside-io/nightside` | A key format of the server's own; a keychain | One key file and one decoder for the owner's CLI and tools |
+| 30 | Working directories (0.8) | `{id}.partial` stays the CLI's; the server writes into `{id}.collect-{r}` with a fresh random `{r}`; neither touches the other's | One shared `{id}.partial` with a lock file; the server reusing the CLI's chunk cache | No lock to leave behind after a crash, no format shared between a Rust and a JavaScript cache, and the CLI's resume cache is never lost |
+| 31 | Whole messages only (0.8) | Every message, compact ones included, is written into a working directory and renamed to `{id}` once whole; the first rename wins and the other writer counts the id as taken | Keep writing compact messages straight into `{id}`; a marker file written last | `{id}` holding files is the record of ids taken (H39) and leads to an acknowledgement, so it must never exist for a half-written message; a rename is atomic on one file system |
+| 32 | Two writers at once (0.8) | Both may fetch the same message; no lock, no skip; stale `{id}.collect-{r}` removed after 24 hours | The server skips an id with an `{id}.partial`; a lock file per id | A skip would let an interrupted CLI run hide a message from the tools until the CLI runs again; a fetch done twice costs bandwidth, never a message |
 
 ## Sources
 
