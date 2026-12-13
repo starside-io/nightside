@@ -48,6 +48,14 @@ Semantic versions, all built from one tag so every target ships the same core. T
 | **7. Publish** | GitHub release, npm, crates.io, the Homebrew tap and the onion mirror. Other channels come later; the Install tab lists them. In 0.1, 0.2, 0.4, 0.5, 0.6 and 0.7 every publishing job runs in the `release` GitHub environment, waits for its approval when a reviewer is required, and publishes with its token secrets: the GitHub release, npm with provenance, crates.io and the Homebrew formula, and from 0.2 the drop image to `ghcr.io/starside-io/nightside-drop` (its package stays private until the owner sets it public, once). From 0.8, npm publishes by trusted publishing (OIDC) only: no npm token is used, the jobs stop unless the runner has npm 11.5.1 or later and Node 22.14.0 or later, and the libraries are packed by pnpm, checked, then published by `npm publish`, with provenance. A release fails at its first npm publish until the owner has added the trusted publisher to each of the sixteen npm packages on npmjs.com (organization `starside-io`, repository `nightside`, workflow `release.yml`, environment `release`, `npm publish` allowed), no more than a day before the release, since an unused configuration expires after 2 days; then, once that release has published, turned on "Require two-factor authentication and disallow tokens" on each package, deleted the `NPM_TOKEN` secret and revoked the token. The steps, and what to do if a publish fails half way, are in `packaging/README.md`, "npm trusted publishing". The onion mirror is not built yet. | The mirror and the clearnet hashes differ (no mirror yet) |
 | **8. Announce** | Release notes, plus a security advisory when a suite or default changes. |  |
 
+#### Before tagging
+
+Part of step 1, by hand:
+
+- Search the docs (`README.md`, `docs/`, `spec/`, the crate and package READMEs, `THREAT_MODEL.md`, `SECURITY.md`) for "planned", "not built", "not yet", "not released" and "specified for", and check each against what the release ships.
+- `CHANGELOG.md` has a section for the version.
+- Every version constant matches the tag: the workspace version and the path dependency versions in `Cargo.toml`, the `package.json` of each JavaScript library, and `packages/mcp/src/version.ts`.
+
 #### The CLI download is part of the threat model
 
 A source with scripts off needs the CLI first. It has to be downloadable over the onion mirror (not built yet), verifiable against the release's `SHA256SUMS` and its GitHub build attestation (`gh attestation verify`), and small enough to carry on a USB stick. A source should never need the clearnet to get it.
