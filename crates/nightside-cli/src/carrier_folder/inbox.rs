@@ -15,7 +15,7 @@ use nightside_carriers::folder::{
 use nightside_core::{EnvelopeId, open_head};
 
 use super::{folder_dir, now, only, unix};
-use crate::cmd_inbox::{already_stored, message_comment};
+use crate::cmd_inbox::{already_stored, message_comment, settle, taken_line};
 use crate::cmd_open::{PartFail, open_message, open_part, place, write_parts};
 use crate::envfile::EnvelopeFile;
 use crate::error::CliError;
@@ -215,6 +215,9 @@ fn message(
             ),
         )?;
         tally.held += 1;
+        // A working directory an interrupted run left for this id is not
+        // needed any more (P10, rule 4).
+        let _ = fs::remove_dir_all(work_dir(run, id));
         return remove(run, &path, tally, io);
     }
     let size = fs::symlink_metadata(&path).map_or(0, |m| m.len());
@@ -353,14 +356,41 @@ fn open_small(
             );
         }
     };
-    let dir = run.out_dir.join(id);
-    write_parts(&dir, &opened.parts)?;
-    replyfile::write(&dir, opened.reply.as_ref())?;
+    // spec/plugins.md, P10, rule 2: written whole into the working
+    // directory, then given its name by one rename, as for a large one.
+    let work = work_dir(run, id);
+    let _ = fs::remove_dir_all(&work);
+    let written = write_parts(&work, &opened.parts)
+        .and_then(|()| replyfile::write(&work, opened.reply.as_ref()));
+    if let Err(e) = written {
+        let _ = fs::remove_dir_all(&work);
+        return Err(e);
+    }
+    if !settle(&work, &run.out_dir.join(id))? {
+        return taken(run, id, tally, io);
+    }
     let mut out = diag::comment(&message_comment(id, opened.reply.is_some()));
     out.push('\n');
     out.push_str(&opened.manifest);
     write_out(io, out.as_bytes())?;
     tally.opened += 1;
+    Ok(true)
+}
+
+/// The working directory of message `id` in the output directory, where
+/// it is written before it gets the name `DIR/{id}` (spec/plugins.md,
+/// P10, rules 1 and 2). It holds nothing worth keeping between runs: the
+/// message file stays in the folder until the message is stored.
+fn work_dir(run: &Run<'_>, id: &str) -> PathBuf {
+    run.out_dir.join(format!(".{id}.opening"))
+}
+
+/// Another writer gave `DIR/{id}` a whole message first (spec/plugins.md,
+/// P10, rule 3): counted as held, as if it had been there, and the
+/// message file is removed. Not an error of the run.
+fn taken(run: &Run<'_>, id: &str, tally: &mut Tally, io: &mut Io<'_>) -> Result<bool, CliError> {
+    note(io, &taken_line(id, &run.out_dir.join(id)))?;
+    tally.held += 1;
     Ok(true)
 }
 
@@ -413,7 +443,7 @@ fn open_large(
             );
         }
     };
-    let work = run.out_dir.join(format!(".{id}.opening"));
+    let work = work_dir(run, id);
     let _ = fs::remove_dir_all(&work);
     create_private_dir(&work)?;
     let parts = opened.header().sizes.len() as u64;
@@ -448,11 +478,9 @@ fn open_large(
     }
     let reply = replyfile::target(opened.header(), opened.manifest());
     replyfile::write(&work, reply.as_ref())?;
-    let final_dir = run.out_dir.join(id);
-    // An empty directory left by an earlier failed write is replaced.
-    let _ = fs::remove_dir(&final_dir);
-    fs::rename(&work, &final_dir)
-        .map_err(|e| CliError::failure(format!("cannot rename {}: {e}", work.display())))?;
+    if !settle(&work, &run.out_dir.join(id))? {
+        return taken(run, id, tally, io);
+    }
     let mut out = diag::comment(&message_comment(id, reply.is_some()));
     out.push('\n');
     out.push_str(&diag::render(&diag::manifest(opened.manifest()), false));

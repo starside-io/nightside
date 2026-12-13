@@ -532,7 +532,7 @@ fn remove_work(work: &Path) -> Result<(), CliError> {
 /// leaves, is replaced. Returns false when the rename lost: another
 /// writer (`nightside.collect`) stored the message first, so `work` is
 /// removed and the id is taken.
-fn settle(work: &Path, final_dir: &Path) -> Result<bool, CliError> {
+pub(crate) fn settle(work: &Path, final_dir: &Path) -> Result<bool, CliError> {
     let _ = fs::remove_dir(final_dir);
     match fs::rename(work, final_dir) {
         Ok(()) => Ok(true),
@@ -550,7 +550,7 @@ fn settle(work: &Path, final_dir: &Path) -> Result<bool, CliError> {
 }
 
 /// The line for a message another writer stored first.
-fn taken_line(text: &str, dir: &Path) -> String {
+pub(crate) fn taken_line(text: &str, dir: &Path) -> String {
     format!(
         "message {text} is already in {}; another writer stored it first, and this copy is not kept",
         dir.display()
