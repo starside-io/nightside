@@ -81,7 +81,8 @@ Usage: nightside-drop --descriptor FILE --store DIR [--listen ADDR:PORT]
          [--form-script FILE --form-wasm FILE
           [--form-reply-wasm FILE] [--form-discovery-wasm FILE]]
          [--no-uploads | --max-open-uploads COUNT] [--no-receipts]
-         [--dns-listen ADDR:PORT]
+         [--dns-listen ADDR:PORT [--dns-rate PER_SECOND]
+          [--dns-burst COUNT] [--dns-open-per-source COUNT]]
 
 Serve the owner's signed descriptor and take sealed envelopes for the
 owner, over plain HTTP. Put a TLS reverse proxy or an onion service in
@@ -165,6 +166,18 @@ Options:
                      dns carrier. ADDR is an IP address, such as
                      0.0.0.0:53. Only in a nightside-drop built with the
                      dns feature. Off by default
+  --dns-rate PER_SECOND, --dns-burst COUNT
+                     With --dns-listen: answer each source (an IPv4 /24 or
+                     an IPv6 /56) at most PER_SECOND times a second over
+                     UDP on average, in bursts of at most COUNT. Over it,
+                     a query is not processed, and of two in turn the
+                     first gets a truncated answer (TC, no record) and the
+                     second nothing (spec/carriers/dns.md N12). 0 turns
+                     the limit off. Default: 50 and 200
+  --dns-open-per-source COUNT
+                     With --dns-listen: let each source hold at most COUNT
+                     unfinished messages per zone; a first frame over it
+                     gets busy. 0 turns the limit off. Default: 8
   -h, --help         Print this help
   -V, --version      Print the version
 
@@ -196,7 +209,22 @@ pub struct Options {
     /// `--dns-listen`: where the DNS carrier's name server listens, UDP
     /// and TCP, if it is on. Only set with the `dns` feature.
     pub dns_listen: Option<SocketAddr>,
+    /// `--dns-rate`: the name server's answers per second per source key
+    /// over UDP (spec/carriers/dns.md N12, rule 3); 0 is no limit.
+    pub dns_rate: u32,
+    /// `--dns-burst`: the burst of that rate; 0 is no limit.
+    pub dns_burst: u32,
+    /// `--dns-open-per-source`: the open assemblies per source key per
+    /// zone (N12, rule 4); 0 is no limit.
+    pub dns_open_per_source: u32,
 }
+
+/// The default of `--dns-rate` (spec/carriers/dns.md N12, decision 21).
+pub const DEFAULT_DNS_RATE: u32 = 50;
+/// The default of `--dns-burst` (N12, decision 21).
+pub const DEFAULT_DNS_BURST: u32 = 200;
+/// The default of `--dns-open-per-source` (N12, decision 21).
+pub const DEFAULT_DNS_OPEN_PER_SOURCE: u32 = 8;
 
 impl Default for Options {
     fn default() -> Self {
@@ -208,6 +236,9 @@ impl Default for Options {
             max_open_uploads: None,
             receipts: true,
             dns_listen: None,
+            dns_rate: DEFAULT_DNS_RATE,
+            dns_burst: DEFAULT_DNS_BURST,
+            dns_open_per_source: DEFAULT_DNS_OPEN_PER_SOURCE,
         }
     }
 }
@@ -291,7 +322,7 @@ fn number(name: &str, value: &OsStr) -> Result<u64, Failure> {
 /// [`Failure::Usage`] for an unknown, repeated or malformed option, or a
 /// missing required one.
 pub fn parse_args(args: &[OsString]) -> Result<Command, Failure> {
-    const VALUED: [&str; 12] = [
+    const VALUED: [&str; 15] = [
         "form-reply-wasm",
         "form-discovery-wasm",
         "descriptor",
@@ -304,6 +335,9 @@ pub fn parse_args(args: &[OsString]) -> Result<Command, Failure> {
         "form-wasm",
         "max-open-uploads",
         "dns-listen",
+        "dns-rate",
+        "dns-burst",
+        "dns-open-per-source",
     ];
     const FLAGS: [&str; 4] = ["log", "no-script", "no-uploads", "no-receipts"];
     let mut values: Vec<(&'static str, Option<OsString>)> = Vec::new();
@@ -385,6 +419,15 @@ pub fn parse_args(args: &[OsString]) -> Result<Command, Failure> {
         None => None,
     };
     let dns_listen = value("dns-listen").map(dns_listen).transpose()?;
+    let dns_limit = |name: &str, default: u32| match value(name) {
+        Some(_) if dns_listen.is_none() => Err(usage(format!("--{name} needs --dns-listen"))),
+        Some(v) => u32::try_from(number(name, v)?)
+            .map_err(|_| usage(format!("--{name} is at most 4294967295"))),
+        None => Ok(default),
+    };
+    let dns_rate = dns_limit("dns-rate", DEFAULT_DNS_RATE)?;
+    let dns_burst = dns_limit("dns-burst", DEFAULT_DNS_BURST)?;
+    let dns_open_per_source = dns_limit("dns-open-per-source", DEFAULT_DNS_OPEN_PER_SOURCE)?;
     let no_script = values.iter().any(|(n, _)| *n == "no-script");
     let onion_location = match value("onion-location") {
         Some(v) if no_script => Some(
@@ -420,6 +463,9 @@ pub fn parse_args(args: &[OsString]) -> Result<Command, Failure> {
             max_open_uploads,
             receipts: !values.iter().any(|(n, _)| *n == "no-receipts"),
             dns_listen,
+            dns_rate,
+            dns_burst,
+            dns_open_per_source,
         },
         pages: Pages {
             no_script,
@@ -594,7 +640,7 @@ pub fn run_server(
     // same context: the same descriptor, handler and store.
     #[cfg(feature = "dns")]
     let dns = match options.dns_listen {
-        Some(addr) => match dns::spawn(addr, &context, out, stop) {
+        Some(addr) => match dns::spawn(addr, &context, dns_limits(options), out, stop) {
             Ok(threads) => threads,
             Err(failure) => {
                 stop.store(true, Ordering::Relaxed);
@@ -612,6 +658,17 @@ pub fn run_server(
         let _ = thread.join();
     }
     Ok(())
+}
+
+/// The limits of the DNS name server (spec/carriers/dns.md N12) from
+/// `--dns-rate`, `--dns-burst` and `--dns-open-per-source`.
+#[cfg(feature = "dns")]
+fn dns_limits(options: &Options) -> nightside_carriers::dns::Limits {
+    nightside_carriers::dns::Limits {
+        rate: options.dns_rate,
+        burst: options.dns_burst,
+        open: usize::try_from(options.dns_open_per_source).unwrap_or(usize::MAX),
+    }
 }
 
 /// Runs the command line `args` (without the program name), printing to
@@ -736,7 +793,54 @@ mod tests {
                 "localhost:53",
             ]));
             assert!(matches!(bad, Err(Failure::Usage(_))));
+            // The limits of N12: numbers, 0 included, and only with
+            // --dns-listen.
+            let Ok(Command::Serve(a)) = parse_args(&os(&[
+                "--descriptor",
+                "d",
+                "--store",
+                "s",
+                "--dns-listen",
+                "127.0.0.1:5353",
+                "--dns-rate",
+                "0",
+                "--dns-burst=10",
+                "--dns-open-per-source",
+                "3",
+            ])) else {
+                panic!("did not parse");
+            };
+            assert_eq!(
+                (
+                    a.options.dns_rate,
+                    a.options.dns_burst,
+                    a.options.dns_open_per_source
+                ),
+                (0, 10, 3)
+            );
+            for bad in [
+                ["--dns-rate", "-1"],
+                ["--dns-burst", "4294967296"],
+                ["--dns-open-per-source", "many"],
+            ] {
+                let mut args = vec!["--descriptor", "d", "--store", "s"];
+                args.extend(["--dns-listen", "127.0.0.1:5353"]);
+                args.extend(bad);
+                assert!(matches!(parse_args(&os(&args)), Err(Failure::Usage(_))));
+            }
         }
+        let alone = parse_args(&os(&[
+            "--descriptor",
+            "d",
+            "--store",
+            "s",
+            "--dns-open-per-source",
+            "3",
+        ]));
+        let Err(Failure::Usage(text)) = alone else {
+            panic!("{alone:?}");
+        };
+        assert!(text.contains("needs --dns-listen"), "{text}");
         #[cfg(not(feature = "dns"))]
         assert!(matches!(parsed, Err(Failure::Usage(_))));
     }
@@ -766,6 +870,9 @@ mod tests {
                 max_open_uploads: None,
                 receipts: true,
                 dns_listen: None,
+                dns_rate: 50,
+                dns_burst: 200,
+                dns_open_per_source: 8,
             }
         );
         assert_eq!(parse_args(&os(&["--help"])), Ok(Command::Help));
