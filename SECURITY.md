@@ -4,6 +4,10 @@ Nightside 0.7.0 is released, on specification draft 2. Nothing in this repositor
 
 Do not rely on it to protect sources yet.
 
+## Supported versions
+
+Only the latest release gets security fixes, and a fix ships as a new release. Older releases and release candidates get none.
+
 ## Reporting a vulnerability
 
 Report privately through GitHub private vulnerability reporting on [github.com/starside-io/nightside](https://github.com/starside-io/nightside): open the Security tab and choose "Report a vulnerability".
