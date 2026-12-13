@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { loadMessage } from "../../../conformance/lib/uploads.mjs";
 import {
   classify,
   decide,
@@ -48,9 +49,14 @@ function fresh(t) {
 const names = (dir) => readdirSync(dir).sort();
 
 test("names of every sealed vector (F2)", async () => {
-  assert.equal(vectors.names.length, 8);
+  // The 8 stored valid vectors and xwing-three-chunk-part, which
+  // sealed/index.json defines by rule (`streamed:` in place of a path).
+  assert.equal(vectors.names.length, 9);
   for (const v of vectors.names) {
-    const id = await envelopeId(read(v.envelope));
+    const envelope = v.envelope.startsWith("streamed:")
+      ? loadMessage(v1, v.envelope).envelope
+      : read(v.envelope);
+    const id = await envelopeId(envelope);
     assert.equal(id, v.id, v.envelope);
     assert.equal(messageName(id), v.name);
   }

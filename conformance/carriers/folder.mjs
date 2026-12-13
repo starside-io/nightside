@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFile
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { encode } from "../lib/cbor.mjs";
+import { loadMessage } from "../lib/uploads.mjs";
 import { makeTemp, run as runProgram } from "../lib/util.mjs";
 
 export const check = { key: "folder", title: "15 folder carrier" };
@@ -27,7 +28,10 @@ export function loadVectors({ readJson, name }) {
   const index = readJson("folder/index.json");
   const by = "folder/index.json";
   for (const v of index.names) {
-    name(v.envelope, by);
+    // `streamed:NAME` is a vector sealed/index.json defines by rule.
+    if (!v.envelope.startsWith("streamed:")) {
+      name(v.envelope, by);
+    }
   }
   for (const v of index.temp_names) {
     name(v.envelope, by);
@@ -163,7 +167,10 @@ export async function run(ctx) {
   if (folder !== undefined) {
     await attempt(key, ["js"], "F2 names of every sealed vector", async () => {
       for (const v of vectors.names) {
-        const id = await folder.envelopeId(read(v.envelope));
+        const envelope = v.envelope.startsWith("streamed:")
+          ? loadMessage(vectorsRoot, v.envelope).envelope
+          : read(v.envelope);
+        const id = await folder.envelopeId(envelope);
         if (id !== v.id || folder.messageName(id) !== v.name) {
           throw new Error(`${v.envelope}: got ${id}, expected ${v.id}`);
         }

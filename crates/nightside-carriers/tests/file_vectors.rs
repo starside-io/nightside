@@ -123,15 +123,22 @@ fn expected_kinds_are_refused() {
 #[test]
 fn names_match_the_sealed_sidecars() {
     let v = support::vectors();
-    assert_eq!(v.names.len(), 8);
+    // The 8 stored valid vectors and xwing-three-chunk-part.
+    assert_eq!(v.names.len(), 9);
     for n in &v.names {
-        let sidecar =
-            fs::read_to_string(v1_dir().join(n.envelope.replace(".cbor", ".json"))).unwrap();
+        let sidecar = if n.envelope == support::streamed::REF {
+            // Its entry in sealed/index.json, `streamed`, holds what a
+            // sidecar holds.
+            let index = fs::read_to_string(v1_dir().join("sealed/index.json")).unwrap();
+            index[index.find("\"streamed\"").unwrap()..index.find("\"valid\"").unwrap()].to_owned()
+        } else {
+            fs::read_to_string(v1_dir().join(n.envelope.replace(".cbor", ".json"))).unwrap()
+        };
         let id: [u8; 32] = unhex(&sidecar_field(&sidecar, "envelope_id"))
             .try_into()
             .unwrap();
         assert_eq!(message_file_name(&id), n.file_name, "{}", n.name);
-        let bytes = read_v1(&n.envelope);
+        let bytes = n.bytes();
         let m = read_message(&bytes, u64::MAX).unwrap();
         assert_eq!(m.id().unwrap().as_bytes(), &id);
         assert_eq!(m.file_name().unwrap(), n.file_name);

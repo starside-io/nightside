@@ -20,6 +20,9 @@ use std::vec::Vec;
 use nightside_carriers::file::read_message;
 use nightside_core::Descriptor;
 
+#[path = "streamed.rs"]
+pub mod streamed;
+
 /// test-vectors/v1/.
 pub fn v1_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/v1")
@@ -81,8 +84,27 @@ pub struct ExpectedVector {
 #[derive(Clone, Debug)]
 pub struct NameVector {
     pub name: String,
+    /// A path under test-vectors/v1/, or [`streamed::REF`] for the vector
+    /// sealed/index.json defines by rule.
     pub envelope: String,
     pub file_name: String,
+}
+
+impl NameVector {
+    /// The envelope's bytes.
+    pub fn bytes(&self) -> Vec<u8> {
+        if self.envelope == streamed::REF {
+            streamed_envelope().to_vec()
+        } else {
+            read_v1(&self.envelope)
+        }
+    }
+}
+
+/// `xwing-three-chunk-part`, sealed again from sealed/index.json.
+pub fn streamed_envelope() -> &'static [u8] {
+    let index = String::from_utf8(read_v1("sealed/index.json")).unwrap();
+    streamed::envelope(&index)
 }
 
 /// An E5 vector: a multi-part envelope, the number of chunks of each
@@ -269,7 +291,7 @@ pub fn vectors() -> Vectors {
         },
     ];
 
-    let names = sealed_envelopes()
+    let mut names: Vec<NameVector> = sealed_envelopes()
         .into_iter()
         .map(|file| {
             let envelope = format!("sealed/{file}");
@@ -282,6 +304,20 @@ pub fn vectors() -> Vectors {
             }
         })
         .collect();
+    // The vector defined by rule, in name order among the stored ones.
+    let file_name = read_message(streamed_envelope(), u64::MAX)
+        .unwrap()
+        .file_name()
+        .unwrap();
+    let at = names.partition_point(|n| n.name.as_str() < streamed::NAME);
+    names.insert(
+        at,
+        NameVector {
+            name: streamed::NAME.to_owned(),
+            envelope: streamed::REF.to_owned(),
+            file_name,
+        },
+    );
 
     let large = read_v1(LARGE);
     let read = read_message(&large, u64::MAX).unwrap();

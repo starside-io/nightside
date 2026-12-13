@@ -9,6 +9,7 @@
     {"envelope": "sealed/mlkem1024-p384-zero-and-one-byte-parts.cbor", "id": "hdgcisjj3bzlrela4bannh4ehaj7fmy3wfgx3v4vtc5yir6m77gq", "name": "hdgcisjj3bzlrela4bannh4ehaj7fmy3wfgx3v4vtc5yir6m77gq.nightside"},
     {"envelope": "sealed/xwing-large-part.cbor", "id": "7czhdjio22wfk544updgq6di246xezazoo56ufa62v372e2t5bla", "name": "7czhdjio22wfk544updgq6di246xezazoo56ufa62v372e2t5bla.nightside"},
     {"envelope": "sealed/xwing-one-recipient.cbor", "id": "frqlngvmqrkidulnlg7tvcvykyvbr6de2ginyhssmjzxj4doxosq", "name": "frqlngvmqrkidulnlg7tvcvykyvbr6de2ginyhssmjzxj4doxosq.nightside"},
+    {"envelope": "streamed:xwing-three-chunk-part", "id": "wt5xnlranmu2zihd3lbzgr3fzjxo3h3p6kxahq3lr7gckg27ec2a", "name": "wt5xnlranmu2zihd3lbzgr3fzjxo3h3p6kxahq3lr7gckg27ec2a.nightside"},
     {"envelope": "sealed/xwing-three-recipients.cbor", "id": "cev6ifxfbaqopajmcsaxkbmhbohkfydhsgxeb2duuelyebyuzkbq", "name": "cev6ifxfbaqopajmcsaxkbmhbohkfydhsgxeb2duuelyebyuzkbq.nightside"},
     {"envelope": "sealed/xwing-zero-parts.cbor", "id": "cd2kpm6mkuob2yuzizvhspf7tnnkcfuy6d6w5uosrql4cmara7jq", "name": "cd2kpm6mkuob2yuzizvhspf7tnnkcfuy6d6w5uosrql4cmara7jq.nightside"}
   ],

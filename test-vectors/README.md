@@ -402,10 +402,10 @@ Four sets, one per carrier of 0.5, each with its own `index.json` whose `descrip
 
 | Set | Spec | What it holds |
 |---|---|---|
-| `file/` | `spec/carriers/file.md`, "Test vectors" | `kinds`: files and the kind their first byte gives (E3); `expected_kind`: a message where a descriptor is expected and the reverse, each refused; `names`: the default name `{id}.nightside` of each sealed vector (E2); `streaming`: a multi-part envelope read chunk by chunk (E5); `messages`: duplicates, a truncated file and trailing bytes (E7); `descriptors`: a valid descriptor file, a changed signature byte and a wrong pinned fingerprint (E6). Inputs under `kinds/` and `messages/`. |
+| `file/` | `spec/carriers/file.md`, "Test vectors" | `kinds`: files and the kind their first byte gives (E3); `expected_kind`: a message where a descriptor is expected and the reverse, each refused; `names`: the default name `{id}.nightside` of each valid sealed vector (E2), `xwing-three-chunk-part` included, whose `envelope` is `streamed:xwing-three-chunk-part` (built again as "Vectors defined by rule" says, as the upload vectors name it); `streaming`: a multi-part envelope read chunk by chunk (E5); `messages`: duplicates, a truncated file and trailing bytes (E7); `descriptors`: a valid descriptor file, a changed signature byte and a wrong pinned fingerprint (E6). Inputs under `kinds/` and `messages/`. |
 | `qr/` | `spec/carriers/qr.md`, "Test vectors" | `writer`: a payload, `F` and the exact frame texts, or the refusal (Q3, Q6); `reader`: frame texts in scan order and the result of each scan, valid and invalid (Q4, Q5); `encoder`: a text, a level and the module matrix of the project's QR encoder, under `encoder/`; `svg`: the SVG string of a frame, under `svg/`. |
 | `dns/` | `spec/carriers/dns.md`, "Test vectors" | `senders`: the frame names of an envelope for a zone, byte for byte, with the tag (N3); `refused`: an envelope over the cap (N7); `scripts`: queries in order against a fresh DNS drop and the answer each gets, as the text of the one TXT record or `null` for an empty NOERROR answer, with what the store holds afterwards (N4, N5). Envelopes built by rule are under `blobs/`. |
-| `folder/` | `spec/carriers/folder.md`, "Test vectors" | `names` and `temp_names` (F2), `classify`: names and what a reader makes of them (F2, F4 step 1); `stale` and `start_of_hour`: the clock rules (F3 step 5, F4 steps 3 and 6); `listings`: a folder and the reader's decision for every name (F4); `writes`: what a sender writes, or not (F3); `descriptors`: `nightside-descriptor.cbor` verdicts (F6). Inputs under `files/` and `descriptors/`. |
+| `folder/` | `spec/carriers/folder.md`, "Test vectors" | `names` (F2, each valid sealed vector, `xwing-three-chunk-part` included under `streamed:xwing-three-chunk-part`) and `temp_names` (F2), `classify`: names and what a reader makes of them (F2, F4 step 1); `stale` and `start_of_hour`: the clock rules (F3 step 5, F4 steps 3 and 6); `listings`: a folder and the reader's decision for every name (F4); `writes`: what a sender writes, or not (F3); `descriptors`: `nightside-descriptor.cbor` verdicts (F6). Inputs under `files/` and `descriptors/`. |
 
 ### What an implementation must do
 
@@ -502,7 +502,7 @@ Only five specs have such a list: spec/armor.md, spec/carriers/file.md, spec/car
 | file.md, Test vectors, E3 expected kind: a descriptor where a message is expected | file/index.json, expected_kind | descriptor-as-message |
 | file.md, Test vectors, E3 expected kind: a message where a descriptor is expected | file/index.json, expected_kind | envelope-as-descriptor, armor-as-descriptor |
 | file.md, Test vectors, E2 names: `{id}.nightside` for each stored valid sealed vector (8) | file/index.json, names | mlkem1024-p384-all-fields, mlkem1024-p384-one-recipient, mlkem1024-p384-three-recipients, mlkem1024-p384-zero-and-one-byte-parts, xwing-large-part, xwing-one-recipient, xwing-three-recipients, xwing-zero-parts |
-| file.md, Test vectors, E2 names: `{id}.nightside` for the streamed sealed vector xwing-three-chunk-part | file/index.json, names | none |
+| file.md, Test vectors, E2 names: `{id}.nightside` for the streamed sealed vector xwing-three-chunk-part | file/index.json, names | xwing-three-chunk-part (`envelope` is `streamed:xwing-three-chunk-part`) |
 | file.md, Test vectors, E5: multi-part envelope read chunk by chunk equals read whole | file/index.json, streaming | xwing-large-part |
 | file.md, Test vectors, E7: the same envelope given twice is opened once | file/index.json, messages | same-envelope-twice |
 | file.md, Test vectors, E7: a truncated binary file fails the strict decode | file/index.json, messages | truncated |
@@ -515,7 +515,7 @@ Only five specs have such a list: spec/armor.md, spec/carriers/file.md, spec/car
 | Spec section and bullet | Index | Entries |
 |---|---|---|
 | folder.md, Test vectors, F2: `{id}.nightside` for each stored valid sealed vector (8) | folder/index.json, names | the 8 entries, one per stored valid vector in sealed/ (entries carry `envelope`, `id` and `name`, no own name) |
-| folder.md, Test vectors, F2: `{id}.nightside` for the streamed sealed vector xwing-three-chunk-part | folder/index.json, names | none |
+| folder.md, Test vectors, F2: `{id}.nightside` for the streamed sealed vector xwing-three-chunk-part | folder/index.json, names | the entry whose `envelope` is `streamed:xwing-three-chunk-part` |
 | folder.md, Test vectors, F2 ignored: uppercase `{id}` | folder/index.json, listings | reader (the `2LHW...4MQ.nightside` entry) |
 | folder.md, Test vectors, F2 ignored: a 51-character id | folder/index.json, listings | reader (the `5yab...lisz.nightside` entry) |
 | folder.md, Test vectors, F2 ignored: a 53-character id | folder/index.json, listings | reader (the `5yab...liszaa.nightside` entry) |
@@ -555,17 +555,17 @@ Only five specs have such a list: spec/armor.md, spec/carriers/file.md, spec/car
 | qr.md, Test vectors, Reader valid: xwing-one-recipient-f1000 with repeats | qr/index.json, reader | xwing-one-recipient-f1000-repeats |
 | qr.md, Test vectors, Reader valid: xwing-one-recipient-f1000 interleaved with another set | qr/index.json, reader | interleaved-two-sets |
 | qr.md, Test vectors, Reader valid: xwing-one-recipient-f2667 in order, in reverse, shuffled | qr/index.json, reader | xwing-one-recipient-f2667-in-order (one frame: every order is the same scan) |
-| qr.md, Test vectors, Reader valid: xwing-one-recipient-f2667 with repeats | qr/index.json, reader | none |
-| qr.md, Test vectors, Reader valid: xwing-one-recipient-f2667 interleaved with another set | qr/index.json, reader | none |
+| qr.md, Test vectors, Reader valid: xwing-one-recipient-f2667 with repeats | qr/index.json, reader | xwing-one-recipient-f2667-in-order (one frame: the set completes on its first scan, so no repeat comes before completion; see below) |
+| qr.md, Test vectors, Reader valid: xwing-one-recipient-f2667 interleaved with another set | qr/index.json, reader | xwing-one-recipient-f2667-interleaved |
 | qr.md, Test vectors, Reader valid: minimal-descriptor-f1000 in order, in reverse, shuffled | qr/index.json, reader | minimal-descriptor-f1000-in-order, minimal-descriptor-f1000-reverse, minimal-descriptor-f1000-shuffled |
 | qr.md, Test vectors, Reader valid: minimal-descriptor-f1000 with repeats | qr/index.json, reader | minimal-descriptor-f1000-repeats |
 | qr.md, Test vectors, Reader valid: minimal-descriptor-f1000 interleaved with another set | qr/index.json, reader | interleaved-two-sets |
 | qr.md, Test vectors, Reader valid: base32-remainder-0, 2, 4, 5 and 7 in order, in reverse, shuffled | qr/index.json, reader | base32-remainder-0-in-order, base32-remainder-2-in-order, base32-remainder-4-in-order, base32-remainder-5-in-order, base32-remainder-7-in-order (one frame each: every order is the same scan) |
-| qr.md, Test vectors, Reader valid: base32-remainder-0, 2, 4, 5 and 7 with repeats | qr/index.json, reader | none |
-| qr.md, Test vectors, Reader valid: base32-remainder-0, 2, 4, 5 and 7 interleaved with another set | qr/index.json, reader | none |
+| qr.md, Test vectors, Reader valid: base32-remainder-0, 2, 4, 5 and 7 with repeats | qr/index.json, reader | base32-remainder-0-in-order, base32-remainder-2-in-order, base32-remainder-4-in-order, base32-remainder-5-in-order, base32-remainder-7-in-order (one frame each: no repeat comes before completion; see below) |
+| qr.md, Test vectors, Reader valid: base32-remainder-0, 2, 4, 5 and 7 interleaved with another set | qr/index.json, reader | base32-remainder-0-interleaved, base32-remainder-2-interleaved, base32-remainder-4-interleaved, base32-remainder-5-interleaved, base32-remainder-7-interleaved |
 | qr.md, Test vectors, Reader valid: max-payload-f2667 in order, in reverse, shuffled | qr/index.json, reader | max-payload-f2667-in-order, max-payload-f2667-reverse, max-payload-f2667-shuffled |
 | qr.md, Test vectors, Reader valid: max-payload-f2667 with repeats | qr/index.json, reader | max-payload-f2667-repeats |
-| qr.md, Test vectors, Reader valid: max-payload-f2667 interleaved with another set | qr/index.json, reader | none |
+| qr.md, Test vectors, Reader valid: max-payload-f2667 interleaved with another set | qr/index.json, reader | max-payload-f2667-interleaved |
 | qr.md, Test vectors, Reader valid: frames in lowercase | qr/index.json, reader | lowercase |
 | qr.md, Test vectors, Reader valid: frames with leading and trailing whitespace | qr/index.json, reader | surrounding-whitespace |
 | qr.md, Test vectors, Reader valid: slices of unequal lengths | qr/index.json, reader | unequal-slices |
@@ -633,12 +633,6 @@ The DNS sender cases for the base32 remainders and for 4,096 and 4,097 bytes are
 
 ### Bullets with no vector
 
-- file.md, Test vectors, E2 names: no `{id}.nightside` entry for the streamed sealed vector `xwing-three-chunk-part` (it is defined by rule in sealed/index.json, `streamed`, and not stored as a file). The 8 stored valid sealed vectors are covered.
-- folder.md, Test vectors, F2: no `{id}.nightside` entry for the streamed sealed vector `xwing-three-chunk-part`. The 8 stored valid sealed vectors are covered.
-- qr.md, Test vectors, Reader valid: the frames of `xwing-one-recipient-f2667` with repeats.
-- qr.md, Test vectors, Reader valid: the frames of `xwing-one-recipient-f2667` interleaved with the frames of another set.
-- qr.md, Test vectors, Reader valid: the frames of `base32-remainder-0`, `base32-remainder-2`, `base32-remainder-4`, `base32-remainder-5` and `base32-remainder-7` with repeats (five cases).
-- qr.md, Test vectors, Reader valid: the frames of `base32-remainder-0`, `base32-remainder-2`, `base32-remainder-4`, `base32-remainder-5` and `base32-remainder-7` interleaved with the frames of another set (five cases).
-- qr.md, Test vectors, Reader valid: the frames of `max-payload-f2667` interleaved with the frames of another set.
+None. Every bullet of the five specs has a vector.
 
-spec/armor.md and spec/carriers/dns.md have every case covered.
+A writer vector of one frame (`xwing-one-recipient-f2667` and the five `base32-remainder-*`) has no "with repeats" entry: its set completes on the first scan, so a repeat comes after completion and starts a new set that a reader MAY ignore by its tag (spec/carriers/qr.md, Q4), and no vector can fix either result. The rule of the multi-frame `-repeats` entries, each frame twice and the last once, gives for one frame the single scan of its `-in-order` entry.

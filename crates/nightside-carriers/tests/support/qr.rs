@@ -417,6 +417,86 @@ pub fn readers() -> Vec<ReaderVector> {
         description: "The frames of the descriptor interleaved with those of the message: each set completes on its own.",
     });
 
+    // The other writer vectors, each interleaved with another set. A set
+    // of one frame is scanned between the two frames of x; the frame of
+    // xwing-one-recipient-f2667 between frames of m, since it carries
+    // the same payload, and so the same tag, as x.
+    let rule_set = |length: usize| Completed {
+        kind: Kind::Message,
+        payload: Source::Rule(length),
+        accepted: false,
+    };
+    out.push(ReaderVector {
+        name: "xwing-one-recipient-f2667-interleaved",
+        valid: true,
+        scans: vec![
+            ScanText::Ref(m, 1),
+            ScanText::Ref(m, 2),
+            ScanText::Ref(m, 3),
+            ScanText::Ref("xwing-one-recipient-f2667", 1),
+            ScanText::Ref(m, 4),
+            ScanText::Ref(m, 5),
+            ScanText::Ref(m, 6),
+            ScanText::Ref(m, 7),
+            ScanText::Ref(m, 8),
+            ScanText::Ref(m, 9),
+        ],
+        results: vec![
+            "added", "added", "added", "complete", "added", "added", "added", "added", "added",
+            "complete",
+        ],
+        completed: vec![
+            accept(Kind::Message, XWING),
+            accept(Kind::Descriptor, MINIMAL),
+        ],
+        rule: "Q4",
+        description: "The frame of the writer vector between frames of minimal-descriptor-f1000: each set completes on its own.",
+    });
+    for (name, length) in [
+        ("base32-remainder-0", 20),
+        ("base32-remainder-2", 16),
+        ("base32-remainder-4", 17),
+        ("base32-remainder-5", 18),
+        ("base32-remainder-7", 19),
+    ] {
+        out.push(ReaderVector {
+            name: Box::leak(format!("{name}-interleaved").into_boxed_str()),
+            valid: true,
+            scans: vec![
+                ScanText::Ref(x, 2),
+                ScanText::Ref(name, 1),
+                ScanText::Ref(x, 1),
+            ],
+            results: vec!["added", "complete", "complete"],
+            completed: vec![rule_set(length), accept(Kind::Message, XWING)],
+            rule: "Q4",
+            description: "The frame of the writer vector between the two frames of xwing-one-recipient-f1000: each set completes on its own.",
+        });
+    }
+    let big = "max-payload-f2667";
+    let mut scans = vec![ScanText::Ref(x, 1)];
+    let mut results = vec!["added"];
+    for i in 1..=6 {
+        scans.push(ScanText::Ref(big, i));
+        results.push("added");
+    }
+    scans.push(ScanText::Ref(x, 2));
+    results.push("complete");
+    for i in 7..=13 {
+        scans.push(ScanText::Ref(big, i));
+        results.push("added");
+    }
+    *results.last_mut().unwrap() = "complete";
+    out.push(ReaderVector {
+        name: "max-payload-f2667-interleaved",
+        valid: true,
+        scans,
+        results,
+        completed: vec![accept(Kind::Message, XWING), rule_set(32_768)],
+        rule: "Q4",
+        description: "The frames of the writer vector with those of xwing-one-recipient-f1000 among them: each set completes on its own.",
+    });
+
     let xf = writer_frames(x);
     out.push(ReaderVector {
         name: "lowercase",
