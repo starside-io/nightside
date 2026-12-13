@@ -363,7 +363,12 @@ test("the 9th opening from one source gets busy, another source opens", async (t
   }
 });
 
-test("at most 64 udp answers in flight: the 65th datagram gets nothing, a query after them is answered", async () => {
+/**
+ * Holds 64 UDP answers in flight and checks the 65th datagram gets
+ * nothing and a query after them is answered. With `throwOnce`, a first
+ * query meets a clock that throws, which must not keep a slot taken.
+ */
+async function inFlight({ throwOnce = false } = {}) {
   // Each query is the one frame of its own envelope, so each waits on a
   // commit of its own, which the test holds open until it releases them.
   const calls = [];
@@ -384,6 +389,7 @@ test("at most 64 udp answers in flight: the 65th datagram gets nothing, a query 
     return bind.apply(this, args);
   };
   let server;
+  let throwing = false;
   try {
     server = await serveDns({
       drop: {
@@ -397,7 +403,14 @@ test("at most 64 udp answers in flight: the 65th datagram gets nothing, a query 
       },
       zones: [{ zone: ZONE, cap: 4096 }],
       port: 0,
-      now: () => NOW,
+      // The sweep's clock (from a timer) never throws, only an answer's.
+      now: () => {
+        if (throwing && !new Error().stack.includes("listOnTimeout")) {
+          throwing = false;
+          throw new Error("the clock failed");
+        }
+        return NOW;
+      },
     });
   } finally {
     Socket.prototype.bind = bind;
@@ -418,11 +431,27 @@ test("at most 64 udp answers in flight: the 65th datagram gets nothing, a query 
     for (const n of names) {
       assert.equal(n.length, 1);
     }
+    if (throwOnce) {
+      throwing = true;
+      await sent(rawQuery(ZONE, "SOA", 100));
+      await until(serverUdp, () => emitted.has(100));
+      assert.equal(throwing, false);
+    }
     for (let i = 1; i <= 64; i++) {
       await sent(rawQuery(names[i - 1][0], "TXT", i));
     }
-    // 64 commits called and none answered: 64 answers in flight.
-    await all;
+    // 64 commits called and none answered: 64 answers in flight. A slot
+    // kept by the throw would drop the 64th, and this would never hold.
+    await Promise.race([
+      all,
+      new Promise((_, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error(`${calls.length} commits in flight`)),
+          5000,
+        );
+        all.then(() => clearTimeout(timer));
+      }),
+    ]);
     // The 65th datagram, while they are held: once the server's socket
     // has emitted it, the server's handler has run on it.
     await sent(rawQuery(names[64][0], "TXT", 65));
@@ -441,12 +470,18 @@ test("at most 64 udp answers in flight: the 65th datagram gets nothing, a query 
     await until(socket, () => replies.has(66));
     assert.equal(txt(replies.get(66)), "done");
     assert.equal(replies.has(65), false);
+    assert.equal(replies.has(100), false);
     assert.deepEqual(calls.slice(64), [65]);
   } finally {
     socket.close();
     await server.close();
   }
-});
+}
+
+test("at most 64 udp answers in flight: the 65th datagram gets nothing, a query after them is answered", () =>
+  inFlight());
+
+test("a clock that throws once leaves every udp slot free", () => inFlight({ throwOnce: true }));
 
 test("port 0 picks again when TCP holds the port UDP got", async () => {
   const held = createServer();

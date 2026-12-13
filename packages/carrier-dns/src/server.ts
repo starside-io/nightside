@@ -768,12 +768,18 @@ export async function serveDns(options: ServeDnsOptions): Promise<DnsServer> {
       return;
     }
     inFlight += 1;
-    void answer(msg, undefined, sourceKey(rinfo.address)).then((reply) => {
-      inFlight -= 1;
-      if (reply !== undefined) {
-        udp.send(reply, rinfo.port, rinfo.address);
+    void (async () => {
+      try {
+        const reply = await answer(msg, undefined, sourceKey(rinfo.address));
+        if (reply !== undefined) {
+          udp.send(reply, rinfo.port, rinfo.address);
+        }
+      } catch {
+        // A clock that throws, or a send on a closed socket: no answer.
+      } finally {
+        inFlight -= 1;
       }
-    });
+    })();
   });
   tcp.on("error", () => {});
   // Source keys and assemblies go on time even when no query comes (N12 rule 1).
