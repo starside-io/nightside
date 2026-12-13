@@ -63,7 +63,12 @@ fn run(args: &[&str], stdin: &[u8]) -> Out {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    // `qr --read` may exit before reading all its input (a set is complete,
+    // or the output is refused first); a closed pipe is then not a failure,
+    // since each test still checks the exit code and the output.
+    if let Err(e) = child.stdin.take().unwrap().write_all(stdin) {
+        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
+    }
     let output = child.wait_with_output().unwrap();
     Out {
         code: output.status.code().unwrap_or(-1),
