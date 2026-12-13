@@ -5,7 +5,8 @@
 // limits of N12; a repeat is done with one stored copy; the zone's records
 // and other names; random, truncated and mutated packets that never stop
 // the server; a flood from one source and the opening limit, with a second
-// source on another loopback address.
+// source on another loopback address; the bound of 64 UDP answers in
+// flight, with commits the test holds open.
 //
 // Where a test claims that the server answers, a UDP query is sent again
 // until it is answered, within a deadline; nothing waits on a sleep.
@@ -358,6 +359,91 @@ test("the 9th opening from one source gets busy, another source opens", async (t
     // Frames of an assembly the source holds are not limited.
     assert.equal(await udpFrame(sets[0][0], two.a, 12), "more");
   } finally {
+    await server.close();
+  }
+});
+
+test("at most 64 udp answers in flight: the 65th datagram gets nothing, a query after them is answered", async () => {
+  // Each query is the one frame of its own envelope, so each waits on a
+  // commit of its own, which the test holds open until it releases them.
+  const calls = [];
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  let reached;
+  const all = new Promise((resolve) => {
+    reached = resolve;
+  });
+  // The server's UDP socket, the first one bound: a listener added to it
+  // after the server's own runs after it, for each datagram.
+  const bind = Socket.prototype.bind;
+  let serverUdp;
+  Socket.prototype.bind = function (...args) {
+    serverUdp ??= this;
+    return bind.apply(this, args);
+  };
+  let server;
+  try {
+    server = await serveDns({
+      drop: {
+        commit: (envelope) => {
+          calls.push(envelope[0]);
+          if (calls.length === 64) {
+            reached();
+          }
+          return held.then(() => ({ status: 201 }));
+        },
+      },
+      zones: [{ zone: ZONE, cap: 4096 }],
+      port: 0,
+      now: () => NOW,
+    });
+  } finally {
+    Socket.prototype.bind = bind;
+  }
+  const emitted = new Set();
+  serverUdp.on("message", (m) => emitted.add(idOf(m)));
+  const socket = await bound("127.0.0.1");
+  const replies = new Map();
+  socket.on("message", (m) => replies.set(idOf(m), new Uint8Array(m)));
+  const sent = (msg) =>
+    new Promise((resolve, reject) =>
+      socket.send(msg, server.port, "127.0.0.1", (e) => (e ? reject(e) : resolve())),
+    );
+  try {
+    const names = await Promise.all(
+      Array.from({ length: 65 }, (_, i) => frameNames(new Uint8Array(16).fill(i + 1), ZONE)),
+    );
+    for (const n of names) {
+      assert.equal(n.length, 1);
+    }
+    for (let i = 1; i <= 64; i++) {
+      await sent(rawQuery(names[i - 1][0], "TXT", i));
+    }
+    // 64 commits called and none answered: 64 answers in flight.
+    await all;
+    // The 65th datagram, while they are held: once the server's socket
+    // has emitted it, the server's handler has run on it.
+    await sent(rawQuery(names[64][0], "TXT", 65));
+    await until(serverUdp, () => emitted.has(65));
+    assert.equal(calls.length, 64);
+    assert.equal(replies.size, 0);
+    release();
+    await until(socket, () => replies.size >= 64);
+    for (let i = 1; i <= 64; i++) {
+      assert.equal(txt(replies.get(i)), "done", `query ${i}`);
+    }
+    // After release a new query is answered: the 65th envelope's frame
+    // again, committed now for the first time, so the 65th datagram was
+    // never processed. Had it been, its answer would have come first.
+    await sent(rawQuery(names[64][0], "TXT", 66));
+    await until(socket, () => replies.has(66));
+    assert.equal(txt(replies.get(66)), "done");
+    assert.equal(replies.has(65), false);
+    assert.deepEqual(calls.slice(64), [65]);
+  } finally {
+    socket.close();
     await server.close();
   }
 });
