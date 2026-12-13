@@ -272,7 +272,7 @@ export async function run(ctx) {
       tried: counts ? Number(counts[2]) : undefined,
       failed,
       stays,
-      phrase: out.stderr.match(/^nightside: {5}([a-z ]+)$/m)?.[1],
+      phrase: out.stderr.match(/^nightside: {5}([a-z -]+)$/m)?.[1],
       error: out.code === 0 ? undefined : out.stderr.trim().split("\n").at(-1),
       raw: out,
     };
