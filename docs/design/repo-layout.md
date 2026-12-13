@@ -67,7 +67,7 @@ In 0.1 the form's `to` is a drop URL, and from 0.2 the no-script paste page is s
 |---|---|
 | Home | `github.com/starside-io/nightside`, Homebrew tap in `starside-io/homebrew-tap` (both free, checked 2 December 2026) |
 | Rust crates | `nightside-protocol` plus `nightside-core`, `-cli`, `-wasm` and the rest (free). Published at 0.6.0: `nightside-core`, `nightside-discovery`, `nightside-armor`, `nightside-protocol`, `nightside-carriers`, `nightside-drop` and `nightside-cli`. `nightside-discovery` is published for the first time at 0.4.0. Rust 1.94 or newer. The plain `nightside` name is held by an abandoned 2022 placeholder whose owner offers to hand it over; if it transfers, it becomes an alias. |
-| npm | `@starside-io` scope (the owner's existing scope), package names prefixed `nightside-` (`@starside-io/nightside`, `@starside-io/nightside-cli`, ...). Published at 0.6.0: the CLI and the eight libraries `@starside-io/nightside`, `-carrier-http`, `-drop`, `-form`, `-carrier-file`, `-carrier-qr`, `-carrier-dns` and `-carrier-folder` |
+| npm | `@starside-io` scope (the owner's existing scope), package names prefixed `nightside-` (`@starside-io/nightside`, `@starside-io/nightside-cli`, ...). Published at 0.6.0: the CLI and the nine libraries `@starside-io/nightside`, `-carrier-http`, `-drop`, `-form`, `-carrier-file`, `-carrier-qr`, `-carrier-dns`, `-carrier-folder` and `-mcp` (published for the first time at 0.7.0) |
 | PyPI | `nightside` (free) |
 | License | Code under Apache-2.0 OR MIT, the Rust convention, so GPLv2 projects can use it too. Spec under CC BY 4.0. |
 | Encoding | Deterministic CBOR on the wire, readable text through `nightside inspect` |
@@ -87,7 +87,7 @@ nightside/
 │   ├── discovery.md           key address, DNS, well-known
 │   ├── carriers/              http and onion; file, qr, dns, folder from 0.5; relay a reserved kind
 │   ├── archive.md             archive on tip, several drops for one message (from 0.6)
-│   ├── plugins.md             plugin points, the MCP tools, the plugin-seed module (specified for 0.7, not built yet)
+│   ├── plugins.md             plugin points, the MCP tools, the plugin-seed module (from 0.7)
 │   └── LICENSE                spec: CC BY 4.0
 ├── test-vectors/              CBOR vectors every implementation must match byte for byte
 ├── crates/
@@ -110,7 +110,7 @@ nightside/
 │   ├── form/                  @starside-io/nightside-form: web components for sending and receipts (the paste page is on the drop)
 │   ├── drop/                  @starside-io/nightside-drop: web-standard handler, stores, no-script paths, uploads, receipts
 │   ├── cli/                   @starside-io/nightside-cli: npm wrapper for the native binary
-│   └── mcp/                   @starside-io/nightside-mcp: tools for Emissary and agents (specified for 0.7, not built yet: private stub)
+│   └── mcp/                   @starside-io/nightside-mcp: stdio MCP server and tools for Emissary and agents (from 0.7)
 ├── bindings/                  planned, not in the repository yet
 │   └── python/                PyO3 wheel
 ├── packaging/                 build and release scripts, Homebrew formula template, npm platform packages
@@ -126,7 +126,7 @@ nightside/
 ├── docs/                      install.md and design/; guides for owners, senders and drop operators planned
 ├── research/                  benches behind the crypto and encoding picks
 ├── scripts/
-│   └── publish.sh             fallback publish of the eight JavaScript libraries
+│   └── publish.sh             fallback publish of the nine JavaScript libraries
 ├── THREAT_MODEL.md
 ├── SECURITY.md                disclosure policy and advisory process
 ├── RELEASING.md
@@ -153,4 +153,4 @@ A new carrier, if one is ever added (IPFS, say), means a new carrier crate and p
 
 #### Emissary sits outside
 
-Emissary is a plugin-seed app that uses the Rust crate through Tauri and `@starside-io/nightside-mcp`. The protocol never depends on it, so anyone can build their own owner app. What `@starside-io/nightside-mcp` gives it, the MCP tools and the same tools for a plugin-seed app, is specified for 0.7 in [spec/plugins.md](../../spec/plugins.md), not built yet.
+Emissary is a plugin-seed app that uses the Rust crate through Tauri and `@starside-io/nightside-mcp`. The protocol never depends on it, so anyone can build their own owner app. What `@starside-io/nightside-mcp` gives it, the MCP tools and the same tools for a plugin-seed app, is specified in [spec/plugins.md](../../spec/plugins.md) and built from 0.7.

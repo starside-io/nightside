@@ -34,7 +34,7 @@ Same envelope, different type, profile and carrier.
 
 *contact/v1*
 
-A visitor writes from your site. Emissary on your Mac collects it and sorts it with Fellowship and Reverie: known people, work, spam. What Nightside gives for this (message references, labels, events and the tools) is specified for 0.7 in [spec/plugins.md, P13 and P14](../../spec/plugins.md#context-from-other-modules-p14), not built yet; the sorting is Emissary's.
+A visitor writes from your site. Emissary on your Mac collects it and sorts it with Fellowship and Reverie: known people, work, spam. What Nightside gives for this (message references, labels, events and the tools) is built in 0.7, in `@starside-io/nightside-mcp` ([spec/plugins.md, P13 and P14](../../spec/plugins.md#context-from-other-modules-p14)); the sorting is Emissary's.
 
 ### Regulated whistleblowing channel
 
@@ -76,7 +76,7 @@ A short sealed note leaves a network that blocks everything but name lookups.
 
 *agent/v1 · signed sender*
 
-Another person's agent drops a signed proposal; your Emissary answers through the reply channel. An agent's reply tool is specified for 0.7 in [spec/plugins.md, P9](../../spec/plugins.md#nightsidereply), not built yet; the `agent` profile and signed sender keys are not built ([spec/carriers/http.md, Deferred](../../spec/carriers/http.md#deferred)).
+Another person's agent drops a signed proposal; your Emissary answers through the reply channel. An agent's reply tool is built in 0.7 ([spec/plugins.md, P9](../../spec/plugins.md#nightsidereply)), off unless the owner turns it on; the `agent` profile and signed sender keys are not built ([spec/carriers/http.md, Deferred](../../spec/carriers/http.md#deferred)).
 
 ### Human rights documentation
 
