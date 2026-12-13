@@ -3,17 +3,21 @@
 // client against the Rust drop (target/debug/nightside-drop), and the Rust
 // CLI (nightside send and inbox) against this package's serve.js. Their
 // flags may still change; if a binary does not start with the ones below,
-// the test is skipped with the reason. Children are stopped by their handle.
+// the test is skipped with the reason. With NIGHTSIDE_REQUIRE_BINARIES=1 (CI)
+// a missing binary, or one that does not start, fails the test instead.
+// Children are stopped by their handle.
 
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { promisify } from "node:util";
 import { ack, fetchMessage, getDescriptor, inbox, open, seal, send } from "@starside-io/nightside";
 import {
+  assertBuilt,
   dropKeys,
   nightsideDrop,
   nightsideDropPresent,
@@ -21,12 +25,13 @@ import {
   ownerKey,
   root,
   serveJs,
+  skipOrFail,
+  skipUnlessBuilt,
   vectors,
 } from "./helpers.js";
 
-const skip = nightsideDropPresent
-  ? false
-  : `native drop not found at ${nightsideDrop}; run "cargo build -p nightside-drop" to run this test`;
+const dropMissing = `native drop not found at ${nightsideDrop}; run "cargo build -p nightside-drop" to run this test`;
+const skip = skipUnlessBuilt(nightsideDropPresent, dropMissing);
 
 /** Starts the Rust drop and resolves its port, or undefined if it does not start. */
 function start(dir) {
@@ -64,12 +69,13 @@ function start(dir) {
 }
 
 test("JS client against the Rust drop", { skip }, async (t) => {
+  assertBuilt(nightsideDropPresent, dropMissing);
   const dir = mkdtempSync(join(tmpdir(), "nightside-cross-"));
   const drop = start(dir);
   try {
     const port = await drop.port;
     if (port === undefined) {
-      t.skip(`nightside-drop did not start with the flags this test uses: ${drop.output()}`);
+      skipOrFail(t, `nightside-drop did not start with the flags this test uses: ${drop.output()}`);
       return;
     }
     const origin = "http://exampleabcxyz.onion";
@@ -104,37 +110,77 @@ try {
 } catch {
   // Missing: skipped below.
 }
-const cliSkip =
-  /^\s+send\s/m.test(cliHelp) && /^\s+inbox\s/m.test(cliHelp)
-    ? false
-    : `native CLI with send and inbox not found at ${cli}; run "cargo build -p nightside-cli" to run this test`;
+const execFileAsync = promisify(execFile);
+const cliPresent = /^\s+send\s/m.test(cliHelp) && /^\s+inbox\s/m.test(cliHelp);
+const cliMissing = `native CLI with send and inbox not found at ${cli}; run "cargo build -p nightside-cli" to run this test`;
 
-/** A port nothing listens on right now. */
-async function freePort() {
-  const server = createServer();
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address();
-  await new Promise((resolve) => server.close(resolve));
-  return port;
+/**
+ * A TCP forwarder on 127.0.0.1, on a port the system picks, bound before
+ * the descriptor that names it is made; `to` sets the port it forwards to
+ * once serve.js has bound its own. Bytes pass through unchanged.
+ */
+async function forwarder() {
+  let target;
+  const sockets = new Set();
+  const server = createServer((inbound) => {
+    const outbound = connect({ host: "127.0.0.1", port: target });
+    for (const [a, b] of [
+      [inbound, outbound],
+      [outbound, inbound],
+    ]) {
+      sockets.add(a);
+      a.pipe(b);
+      a.on("error", () => b.destroy());
+      a.on("close", () => {
+        sockets.delete(a);
+        b.destroy();
+      });
+    }
+  });
+  const port = await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", reject);
+      resolve(server.address().port);
+    });
+  });
+  return {
+    port,
+    to: (p) => {
+      target = p;
+    },
+    close: () =>
+      new Promise((resolve) => {
+        for (const s of sockets) {
+          s.destroy();
+        }
+        server.close(resolve);
+      }),
+  };
 }
 
 test("Rust CLI send and inbox against the JS drop, and the JS client next to it", {
-  skip: cliSkip,
+  skip: skipUnlessBuilt(cliPresent, cliMissing),
 }, async (t) => {
+  assertBuilt(cliPresent, cliMissing);
   const dir = mkdtempSync(join(tmpdir(), "nightside-cross-cli-"));
-  const run = (...args) =>
-    execFileSync(cli, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  // Asynchronous: the forwarder runs in this process and must keep serving
+  // while the CLI talks through it.
+  const run = async (...args) => (await execFileAsync(cli, args, { encoding: "utf8" })).stdout;
   let child;
+  const front = await forwarder();
   try {
     const keys = join(dir, "keys");
-    const fingerprint = run("init", "--dir", keys).match(/^fingerprint ([a-z2-7]{52})$/m)[1];
-    const port = await freePort();
+    const fingerprint = (await run("init", "--dir", keys)).match(
+      /^fingerprint ([a-z2-7]{52})$/m,
+    )[1];
     // An https address on a loopback host: the CLI's test-only switch sends
     // it as plain http, and the JS client goes through a fetch that does the
-    // same. No address check is weakened.
-    const addr = `https://127.0.0.1:${port}/v1`;
+    // same. No address check is weakened. The port is the forwarder's, held
+    // since it was picked; serve.js binds a port of its own behind it.
+    const addr = `https://127.0.0.1:${front.port}/v1`;
     const descriptor = join(dir, "descriptor.cbor");
-    run(
+    await run(
       "descriptor",
       "--key",
       join(keys, "key.cbor"),
@@ -160,36 +206,36 @@ test("Rust CLI send and inbox against the JS drop, and the JS client next to it"
         "--store",
         join(dir, "store"),
         "--listen",
-        `127.0.0.1:${port}`,
+        "127.0.0.1:0",
       ],
       { stdio: ["ignore", "pipe", "pipe"] },
     );
     let output = "";
-    const listening = await new Promise((resolve) => {
+    const port = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(undefined), 20_000);
       child.stdout.on("data", (chunk) => {
         output += chunk;
-        if (output.includes("listening")) {
-          resolve(true);
+        const m = output.match(/listening on http:\/\/127\.0\.0\.1:(\d+)\n/);
+        if (m) {
+          clearTimeout(timer);
+          resolve(Number(m[1]));
         }
       });
-      child.on("exit", () => resolve(false));
+      child.on("exit", () => {
+        clearTimeout(timer);
+        resolve(undefined);
+      });
     });
-    if (!listening) {
-      t.skip(`serve.js did not start on port ${port}: ${output}`);
+    if (port === undefined) {
+      skipOrFail(t, `serve.js did not start in 20 s: ${output}`);
       return;
     }
+    front.to(port);
     const plain = ["--insecure-plain-http-loopback"];
     const message = join(dir, "message.txt");
     writeFileSync(message, "from the Rust CLI");
-    const sentByCli = run(
-      "send",
-      "--to",
-      addr,
-      "--fingerprint",
-      fingerprint,
-      "--message",
-      message,
-      ...plain,
+    const sentByCli = (
+      await run("send", "--to", addr, "--fingerprint", fingerprint, "--message", message, ...plain)
     )
       .trim()
       .split("\n")
@@ -203,13 +249,29 @@ test("Rust CLI send and inbox against the JS drop, and the JS client next to it"
       fetch: toPlain,
     });
 
-    const listed = run("inbox", "--at", addr, "--key", join(keys, "key.cbor"), "--list", ...plain);
+    const listed = await run(
+      "inbox",
+      "--at",
+      addr,
+      "--key",
+      join(keys, "key.cbor"),
+      "--list",
+      ...plain,
+    );
     assert.ok(listed.includes(sentByCli) && listed.includes(sentByJs.idText), listed);
     const out = join(dir, "out");
-    run("inbox", "--at", addr, "--key", join(keys, "key.cbor"), "--out-dir", out, ...plain);
+    await run("inbox", "--at", addr, "--key", join(keys, "key.cbor"), "--out-dir", out, ...plain);
     assert.equal(readFileSync(join(out, sentByCli, "part-1"), "utf8"), "from the Rust CLI");
     assert.equal(readFileSync(join(out, sentByJs.idText, "part-1"), "utf8"), "from the JS client");
-    const after = run("inbox", "--at", addr, "--key", join(keys, "key.cbor"), "--list", ...plain);
+    const after = await run(
+      "inbox",
+      "--at",
+      addr,
+      "--key",
+      join(keys, "key.cbor"),
+      "--list",
+      ...plain,
+    );
     assert.ok(!after.includes(sentByCli) && !after.includes(sentByJs.idText), after);
     assert.match(output, /^nightside drop listening on http:\/\/127\.0\.0\.1:\d+\n$/);
   } finally {
@@ -218,6 +280,7 @@ test("Rust CLI send and inbox against the JS drop, and the JS client next to it"
       child.kill("SIGTERM");
       await gone;
     }
+    await front.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

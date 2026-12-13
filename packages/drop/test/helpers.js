@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Paths, vectors and keys shared by the tests. Test code only.
 
+import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -93,3 +94,31 @@ export function checkFixedHeaders(assert, response) {
 
 export const nightsideDrop = `${root}target/debug/nightside-drop`;
 export const nightsideDropPresent = existsSync(nightsideDrop);
+
+/**
+ * Set in CI: a test that needs a native binary fails without it instead of
+ * skipping, so that a run cannot pass having run less.
+ */
+export const requireBinaries = process.env.NIGHTSIDE_REQUIRE_BINARIES === "1";
+
+/**
+ * The `skip` option of a test that needs a binary: false when `present`, or
+ * when NIGHTSIDE_REQUIRE_BINARIES=1 (the test then fails in assertBuilt);
+ * otherwise `reason`, which the run prints.
+ */
+export function skipUnlessBuilt(present, reason) {
+  return present || requireBinaries
+    ? false
+    : `${reason} (with NIGHTSIDE_REQUIRE_BINARIES=1 this is a failure)`;
+}
+
+/** First thing in a test gated by skipUnlessBuilt: fails when what it needs is missing. */
+export function assertBuilt(present, reason) {
+  assert.ok(present, `NIGHTSIDE_REQUIRE_BINARIES=1 and ${reason}`);
+}
+
+/** A binary there that does not start as the test needs: skipped with `reason`, or failed in CI. */
+export function skipOrFail(t, reason) {
+  assert.ok(!requireBinaries, `NIGHTSIDE_REQUIRE_BINARIES=1 and ${reason}`);
+  t.skip(`${reason} (with NIGHTSIDE_REQUIRE_BINARIES=1 this is a failure)`);
+}
