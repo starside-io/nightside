@@ -256,65 +256,73 @@ test("zone records, other names and hostile packets", async () => {
   }
 });
 
-test("a flood from one source: 200 answers, then TC and nothing in turn; another source gets every answer", async (t) => {
+test("a flood from one source: at most the burst plus the rate answered, then TC and nothing in turn; another source gets every answer", async (t) => {
   const two = await twoSources();
   if (two === undefined) {
     t.skip(NO_SECOND_SOURCE);
     return;
   }
-  // The clock stands still: no token comes back during the flood.
+  // The response rate runs on the server's own clock in milliseconds, so
+  // over loopback the bound is the burst plus the rate times the time the
+  // flood took (spec/carriers/dns.md, N12, "How it is shown", a).
   const { server } = await start({ host: two.host });
   const port = server.port;
   const a = await bound(two.host, two.a);
   const replies = new Map();
   a.on("message", (m) => replies.set(idOf(m), new Uint8Array(m)));
-  const kind = (i) => (i <= 200 ? "full" : (i - 200) % 2 === 1 ? "tc" : "none");
   try {
     const N = 1000;
     const BATCH = 50;
+    const began = performance.now();
     for (let first = 1; first <= N; first += BATCH) {
-      let want = 0;
       for (let i = first; i < first + BATCH; i++) {
         a.send(rawQuery(ZONE, "SOA", i), port, two.host);
-        want += kind(i) === "none" ? 0 : 1;
       }
-      // Wait for this batch's answers before the next, so no datagram is
-      // lost to a full socket buffer.
-      const got = () => {
-        let n = 0;
-        for (let i = first; i < first + BATCH; i++) {
-          n += replies.has(i) ? 1 : 0;
-        }
-        return n >= want;
-      };
-      await until(a, got);
-      // The other source, during the flood: a full answer.
+      // The other source, during the flood: a full answer. It is answered
+      // after this batch, so the batch's answers are on their way: one
+      // turn of the event loop takes them in, and no datagram is lost to
+      // a full socket buffer.
       const other = await ask(port, rawQuery(ZONE, "SOA", 60_000 + first), {
         host: two.host,
         from: two.b,
       });
       assert.deepEqual(header(other), [0, 1, 0]);
       assert.equal(truncated(other), false);
+      await new Promise((resolve) => setImmediate(resolve));
     }
-    // Query 1,001 is over the rate and gets TC; its answer comes after any
-    // answer to the queries before it.
-    a.send(rawQuery(ZONE, "SOA", N + 1), port, two.host);
-    await until(a, () => replies.has(N + 1));
-    const counts = { full: 0, tc: 0, none: 0 };
+    const seconds = (performance.now() - began) / 1000;
+    const kinds = [];
     for (let i = 1; i <= N; i++) {
       const r = replies.get(i);
-      const got = r === undefined ? "none" : truncated(r) ? "tc" : "full";
-      assert.equal(got, kind(i), `query ${i}`);
-      counts[got] += 1;
-      if (got === "tc") {
+      const kind = r === undefined ? "none" : truncated(r) ? "tc" : "full";
+      kinds.push(kind);
+      if (kind === "tc") {
         assert.deepEqual(header(r), [0, 0, 0]);
       }
       if (r !== undefined) {
         assert.ok(r.length <= 4 * rawQuery(ZONE, "SOA", i).length);
       }
     }
-    assert.deepEqual(counts, { full: 200, tc: 400, none: 400 });
-    assert.equal(truncated(replies.get(N + 1)), true);
+    const counts = { full: 0, tc: 0, none: 0 };
+    for (const k of kinds) {
+      counts[k] += 1;
+    }
+    const detail = `${JSON.stringify(counts)} in ${seconds.toFixed(3)} s`;
+    // The burst first, all answered.
+    assert.deepEqual(kinds.slice(0, 200), Array(200).fill("full"), detail);
+    assert.ok(counts.full <= 200 + Math.ceil(50 * seconds) + 1, detail);
+    // Over the rate, pairs in a row: TC then nothing; an answer within the
+    // rate ends a pair, so the next refused query gets TC again.
+    for (let i = 200; i < N; i++) {
+      if (kinds[i] === "tc") {
+        assert.notEqual(kinds[i - 1], "tc", `query ${i + 1}: ${detail}`);
+      } else if (kinds[i] === "none") {
+        assert.equal(kinds[i - 1], "tc", `query ${i + 1}: ${detail}`);
+      }
+    }
+    assert.equal(counts.full + counts.tc + counts.none, N);
+    assert.ok(counts.tc >= counts.none, detail);
+    assert.ok(counts.tc - counts.none <= counts.full - 200 + 1, detail);
   } finally {
     a.close();
     await server.close();

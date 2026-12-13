@@ -291,12 +291,16 @@ export class NameServer {
     });
   }
 
-  /** Forgets every assembly and source key whose time is over at `now` (seconds). */
-  expire(now: number): void {
+  /**
+   * Forgets every assembly whose time is over at `now` (seconds), and
+   * every source key idle for 600 seconds at `nowMs`, the clock of the
+   * response rate (default: `now` in milliseconds).
+   */
+  expire(now: number, nowMs = now * 1000): void {
     for (const zone of this.#zones) {
       zone.assembler.expire(now);
     }
-    this.#sources.expire(now);
+    this.#sources.expire(nowMs);
   }
 
   /**
@@ -304,7 +308,9 @@ export class NameServer {
    * source key of the sender's address (`sourceKey`), or from no source
    * for no per-source limit. `maxLen` is the transport's limit (TCP); over
    * UDP, leave it out. `commit` gets each envelope an assembly completes,
-   * with its zone's cap.
+   * with its zone's cap. `nowMs` is the time of the response rate, in
+   * milliseconds of a clock that does not go back (default: `now` in
+   * milliseconds).
    */
   async answer(
     msg: Uint8Array,
@@ -312,20 +318,22 @@ export class NameServer {
     maxLen: number | undefined,
     commit: (envelope: Uint8Array, cap: number) => Promise<Answer>,
     source?: string,
+    nowMs = now * 1000,
   ): Promise<Exchange> {
     const parsed = parseQuery(msg);
-    if ("ignored" in parsed) {
-      return {};
-    }
     if (maxLen === undefined && source !== undefined) {
-      // N12 rule 3: over the rate, not processed: the question alone with
-      // TC, or nothing. A message with no question to send back gets nothing.
-      const turn = this.#sources.take(source, now);
+      // N12 rule 3: every datagram counts. Over the rate it is not
+      // processed: the question alone with TC, or nothing, in turn; a
+      // message that cannot be read as a query gets nothing in either turn.
+      const turn = this.#sources.take(source, Math.floor(nowMs));
       if (turn !== "answer") {
         return turn === "truncate" && "query" in parsed
           ? { reply: encodeResponse(parsed.query, RCODE_NOERROR, [], [], 0) }
           : {};
       }
+    }
+    if ("ignored" in parsed) {
+      return {};
     }
     if ("reply" in parsed) {
       return { reply: parsed.reply };
@@ -437,10 +445,14 @@ export async function serveDns(options: ServeDnsOptions): Promise<DnsServer> {
       return "full";
     }
   };
+  // The response rate has a clock of its own that never goes back, as the
+  // drop's clock may be fixed (tests) or step (a system clock).
+  const started = performance.now();
+  const clockMs = () => Math.floor(performance.now() - started);
   const answer = async (msg: Uint8Array, maxLen: number | undefined, source: string) => {
     const now = clock();
     try {
-      const ex = await server.answer(msg, now, maxLen, commit, source);
+      const ex = await server.answer(msg, now, maxLen, commit, source, clockMs());
       if (ex.frame !== undefined && options.log !== undefined) {
         options.log(`${hour(now)} dns ${ex.frame}`);
       }
@@ -544,7 +556,7 @@ export async function serveDns(options: ServeDnsOptions): Promise<DnsServer> {
   });
   tcp.on("error", () => {});
   // Source keys and assemblies go on time even when no query comes (N12 rule 1).
-  const sweep = setInterval(() => server.expire(clock()), 1000);
+  const sweep = setInterval(() => server.expire(clock(), clockMs()), 1000);
   (sweep as unknown as { unref(): void }).unref();
 
   return {

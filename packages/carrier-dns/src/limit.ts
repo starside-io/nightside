@@ -63,15 +63,20 @@ export function sourceKey(address: string): string {
 /** What a UDP query gets: within the rate, or over it the question with TC, or nothing, in turn. */
 export type Turn = "answer" | "truncate" | "drop";
 
+/** One token, in thousandths: a millisecond refills exactly `rate` thousandths. */
+const TOKEN = 1000;
+
 /**
- * Token buckets per source key: `burst` tokens refilled at `rate` per
- * second; at most `max` keys, the one idle longest forgotten first; a key
- * forgotten SOURCE_IDLE seconds after its last query. A `rate` or `burst`
- * of 0 turns it off.
+ * Token buckets per source key, the time in milliseconds of a clock that
+ * does not go back: `burst` tokens refilled at `rate` per second; at most
+ * `max` keys, the one idle longest forgotten first; a key forgotten
+ * SOURCE_IDLE seconds after its last query. Over the rate, queries in a
+ * row go in pairs, `truncate` then `drop`; one within the rate ends a
+ * pair. A `rate` or `burst` of 0 turns it off.
  */
 export class Sources {
   // Idle longest first.
-  readonly #keys = new Map<string, { tokens: number; last: number; over: number }>();
+  readonly #keys = new Map<string, { tokens: number; last: number; truncated: boolean }>();
 
   constructor(
     readonly rate = DEFAULT_RATE,
@@ -83,34 +88,37 @@ export class Sources {
     return this.#keys.size;
   }
 
-  expire(now: number): void {
+  /** Forgets every key whose last query is SOURCE_IDLE seconds or more before `nowMs`. */
+  expire(nowMs: number): void {
     for (const [key, b] of this.#keys) {
-      if (now - b.last < SOURCE_IDLE) {
+      if (nowMs - b.last < SOURCE_IDLE * 1000) {
         return;
       }
       this.#keys.delete(key);
     }
   }
 
-  /** Counts one UDP query from `key` at `now` (seconds). */
-  take(key: string, now: number): Turn {
+  /** Counts one UDP query from `key` at `nowMs` (milliseconds). */
+  take(key: string, nowMs: number): Turn {
     if (this.rate <= 0 || this.burst <= 0) {
       return "answer";
     }
-    this.expire(now);
-    const b = this.#keys.get(key) ?? { tokens: this.burst, last: now, over: 0 };
+    this.expire(nowMs);
+    const full = this.burst * TOKEN;
+    const b = this.#keys.get(key) ?? { tokens: full, last: nowMs, truncated: false };
     this.#keys.delete(key);
     if (this.#keys.size >= this.max) {
       this.#keys.delete(this.#keys.keys().next().value as string);
     }
     this.#keys.set(key, b);
-    b.tokens = Math.min(this.burst, b.tokens + Math.max(0, now - b.last) * this.rate);
-    b.last = now;
-    if (b.tokens >= 1) {
-      b.tokens -= 1;
+    b.tokens = Math.min(full, b.tokens + Math.max(0, nowMs - b.last) * this.rate);
+    b.last = Math.max(b.last, nowMs);
+    if (b.tokens >= TOKEN) {
+      b.tokens -= TOKEN;
+      b.truncated = false;
       return "answer";
     }
-    b.over += 1;
-    return b.over % 2 ? "truncate" : "drop";
+    b.truncated = !b.truncated;
+    return b.truncated ? "truncate" : "drop";
   }
 }

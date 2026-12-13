@@ -61,86 +61,156 @@ test("source keys: IPv4 /24, IPv6 /56, IPv4-mapped as IPv4", () => {
   assert.notEqual(sourceKey("::ffff:127.0.0.1"), sourceKey("::ffff:127.0.1.1"));
   // IPv4 and IPv6 keys never meet.
   assert.notEqual(sourceKey("0.0.0.1"), sourceKey("::"));
+  // The cases of crates/nightside-carriers/src/dns/limit.rs.
+  assert.equal(sourceKey("2001:db8:0:ff00::1"), sourceKey("2001:db8:0:ffff:1:2:3:4"));
+  assert.notEqual(sourceKey("2001:db8:0:ff00::1"), sourceKey("2001:db8:0:fe00::1"));
+  assert.notEqual(sourceKey("2001:db8::1"), sourceKey("2001:db9::1"));
+  assert.equal(sourceKey("::ffff:192.0.2.7"), sourceKey("192.0.2.9"));
+  assert.notEqual(sourceKey("c000:200::"), sourceKey("192.0.2.0"));
+  assert.notEqual(sourceKey("::1"), sourceKey("127.0.0.1"));
   // Text that is not an address: one shared key.
   for (const bad of ["", "localhost", "1.2.3", "1.2.3.256", "1:2:3", "1::2::3", "::g"]) {
     assert.equal(sourceKey(bad), "?", bad);
   }
 });
 
-test("rate: a burst of 200, then every other query truncated and the rest dropped", () => {
-  const sources = new Sources();
-  const got = turns(sources, "a", NOW, 260);
+// The rate tests below are the cases of
+// crates/nightside-carriers/src/dns/limit.rs, with the same numbers, so
+// both bindings are pinned to one table. Times are milliseconds.
+
+test("rate: queries 1 to 260 at one instant, 200 answers then TC and nothing in turn", () => {
+  const sources = new Sources(50, 200);
+  const got = turns(sources, "a", 1_000, 260);
   assert.deepEqual(got.slice(0, 200), Array(200).fill("answer"));
-  for (let i = 200; i < 260; i++) {
-    assert.equal(got[i], (i - 200) % 2 === 0 ? "truncate" : "drop", `query ${i + 1}`);
+  for (let k = 0; k < 60; k++) {
+    assert.equal(got[200 + k], k % 2 === 0 ? "truncate" : "drop", `query ${201 + k}`);
   }
-  // Another key has its own bucket.
-  assert.deepEqual(turns(sources, "b", NOW, 200), Array(200).fill("answer"));
-  assert.equal(sources.take("b", NOW), "truncate");
+  // Another source key is not affected.
+  assert.deepEqual(turns(sources, "b", 1_000, 200), Array(200).fill("answer"));
+  assert.equal(sources.take("b", 1_000), "truncate");
 });
 
-test("rate: refills at 50 per second, never past the burst", () => {
-  const sources = new Sources();
-  turns(sources, "a", NOW, 200);
-  assert.equal(sources.take("a", NOW), "truncate");
-  // One second: 50 more answers, then over again, the alternation going on.
-  assert.deepEqual(turns(sources, "a", NOW + 1, 50), Array(50).fill("answer"));
-  assert.equal(sources.take("a", NOW + 1), "drop");
-  assert.equal(sources.take("a", NOW + 1), "truncate");
-  // Half a second: 25.
-  assert.deepEqual(turns(sources, "a", NOW + 1.5, 25), Array(25).fill("answer"));
-  assert.equal(sources.take("a", NOW + 1.5), "drop");
-  // A long idle time still gives at most the burst.
-  const later = NOW + 100;
-  assert.deepEqual(turns(sources, "a", later, 200), Array(200).fill("answer"));
-  assert.notEqual(sources.take("a", later), "answer");
-  // A clock that goes back refills nothing.
-  assert.notEqual(sources.take("a", later - 50), "answer");
+test("rate: one token per 20 ms, a query within the rate starts the pairs again", () => {
+  const sources = new Sources(50, 200);
+  turns(sources, "a", 0, 200);
+  assert.equal(sources.take("a", 0), "truncate");
+  // 20 ms is one token.
+  assert.equal(sources.take("a", 19), "drop");
+  assert.equal(sources.take("a", 20), "answer");
+  // A query within the rate between two refused ones: TC again after it.
+  assert.equal(sources.take("a", 20), "truncate");
+  assert.equal(sources.take("a", 20), "drop");
+  // One second later: 50 tokens, no more.
+  const second = turns(sources, "a", 1_020, 51);
+  assert.deepEqual(second.slice(0, 50), Array(50).fill("answer"));
+  assert.equal(second[50], "truncate");
+  // Never more than the burst, however long the wait.
+  const later = turns(sources, "a", 500_000, 201);
+  assert.deepEqual(later.slice(0, 200), Array(200).fill("answer"));
+  assert.equal(later[200], "truncate");
+  // A clock that goes back refills nothing and breaks nothing.
+  assert.equal(sources.take("a", 400_000), "drop");
+  assert.equal(sources.take("a", 400_000), "truncate");
+});
+
+test("rate: one query per millisecond over 0 to 999 ms gives 249 full answers", () => {
+  const sources = new Sources(50, 200);
+  const counts = { answer: 0, truncate: 0, drop: 0 };
+  for (let at = 0; at < 1_000; at++) {
+    counts[sources.take("a", at)] += 1;
+  }
+  assert.equal(counts.answer, 249);
+  assert.equal(counts.answer + counts.truncate + counts.drop, 1_000);
+});
+
+test("rate: a flood over 2 seconds gets at most the burst plus the rate", () => {
+  // 1,000 queries, one every 2 ms: at most 200 + 50 * 2 answered, half of
+  // the rest truncated, half dropped.
+  const sources = new Sources(50, 200);
+  const counts = { answer: 0, truncate: 0, drop: 0 };
+  for (let i = 0; i < 1_000; i++) {
+    counts[sources.take("a", i * 2)] += 1;
+  }
+  assert.ok(counts.answer <= 200 + 50 * 2, JSON.stringify(counts));
+  assert.ok(counts.answer >= 200 + 50 * 2 - 2, JSON.stringify(counts));
+  assert.ok(Math.abs(counts.truncate - counts.drop) <= counts.answer, JSON.stringify(counts));
+  assert.equal(counts.answer + counts.truncate + counts.drop, 1_000);
 });
 
 test("rate: a source key is forgotten 600 seconds after its last query", () => {
-  const sources = new Sources();
-  turns(sources, "a", NOW, 201);
-  sources.expire(NOW + SOURCE_IDLE - 1);
+  const IDLE = SOURCE_IDLE * 1000;
+  const sources = new Sources(50, 200);
+  turns(sources, "a", 0, 201);
   assert.equal(sources.size, 1);
-  sources.expire(NOW + SOURCE_IDLE);
-  assert.equal(sources.size, 0);
-  // Each query restarts the 600 seconds.
-  sources.take("b", NOW);
-  sources.take("b", NOW + 500);
-  sources.expire(NOW + 700);
+  // A query at 599,999 keeps the key alive from then on.
+  sources.take("a", IDLE - 1);
+  sources.expire(IDLE + 10);
   assert.equal(sources.size, 1);
-  sources.expire(NOW + 1100);
+  sources.expire(2 * IDLE - 2);
+  assert.equal(sources.size, 1);
+  sources.expire(2 * IDLE - 1);
   assert.equal(sources.size, 0);
+  // A key seen again after it was forgotten starts with a full bucket.
+  turns(sources, "a", 3 * IDLE, 1);
+  assert.equal(sources.size, 1);
+  // take expires the others too.
+  sources.take("b", 4 * IDLE);
+  assert.equal(sources.size, 1);
 });
 
 test("rate: a full table forgets the key idle longest", () => {
-  const sources = new Sources();
-  turns(sources, "first", NOW, 201);
-  for (let i = 1; i < MAX_SOURCES; i++) {
-    sources.take(`k${i}`, NOW);
+  const sources = new Sources(50, 200);
+  const key = (i) => `k${i}`;
+  // Key 0 is drained at 0; key 1 is seen at 1; key 2 is drained at 2;
+  // every other key is seen once at 2.
+  turns(sources, key(0), 0, 200);
+  assert.equal(sources.take(key(0), 0), "truncate");
+  sources.take(key(1), 1);
+  turns(sources, key(2), 2, 200);
+  for (let i = 3; i < MAX_SOURCES; i++) {
+    sources.take(key(i), 2);
   }
   assert.equal(sources.size, MAX_SOURCES);
-  // Within the table, `first` is still over its rate.
-  assert.notEqual(sources.take("first", NOW), "answer");
-  // `first` was just asked again: `k1` is now idle longest and goes.
-  sources.take("new", NOW);
+  // A new key forgets key 0, the one idle longest.
+  sources.take(key(MAX_SOURCES), 2);
   assert.equal(sources.size, MAX_SOURCES);
-  assert.notEqual(sources.take("first", NOW), "answer");
-  // A small table shows the order plainly.
-  const small = new Sources(DEFAULT_RATE, DEFAULT_BURST, 2);
-  turns(small, "x", NOW, 201);
-  small.take("y", NOW);
-  small.take("z", NOW);
-  assert.equal(small.size, 2);
-  assert.equal(small.take("x", NOW), "answer");
+  // Key 0 comes back with a full bucket, and forgets key 1.
+  assert.deepEqual(turns(sources, key(0), 2, 200), Array(200).fill("answer"));
+  assert.equal(sources.size, MAX_SOURCES);
+  // Key 2 was kept: its bucket is the one it had, empty.
+  assert.equal(sources.take(key(2), 2), "truncate");
+  // Key 1 was forgotten: it comes back full, and forgets another.
+  assert.equal(sources.take(key(1), 2), "answer");
+  assert.equal(sources.size, MAX_SOURCES);
 });
 
 test("rate: 0 turns it off and keeps no key", () => {
-  for (const sources of [new Sources(0), new Sources(DEFAULT_RATE, 0)]) {
-    assert.deepEqual(turns(sources, "a", NOW, 1000), Array(1000).fill("answer"));
+  for (const sources of [new Sources(0, 200), new Sources(DEFAULT_RATE, 0)]) {
+    assert.deepEqual(turns(sources, "a", 0, 1000), Array(1000).fill("answer"));
     assert.equal(sources.size, 0);
   }
+});
+
+test("name server: every UDP datagram counts, one that cannot be read included", async () => {
+  const server = new NameServer([{ zone: ZONE }], { burst: 1 });
+  const soa = rawQuery(ZONE, "SOA", 1);
+  // A datagram too short to be a query takes the one token, and gets nothing.
+  assert.deepEqual(await server.answer(soa.slice(0, 5), NOW, undefined, commit, "a"), {});
+  // So the next query is over the rate: TC.
+  assert.equal(truncated((await server.answer(soa, NOW, undefined, commit, "a")).reply), true);
+  // A response over the rate takes its turn (nothing), then TC again.
+  const response = soa.slice();
+  response[2] |= 0x80;
+  assert.deepEqual(await server.answer(response, NOW, undefined, commit, "a"), {});
+  assert.equal(truncated((await server.answer(soa, NOW, undefined, commit, "a")).reply), true);
+  // Unreadable on a TC turn: still nothing, and the turn is spent.
+  assert.deepEqual(await server.answer(soa, NOW, undefined, commit, "a"), {});
+  assert.deepEqual(await server.answer(soa.slice(0, 5), NOW, undefined, commit, "a"), {});
+  assert.deepEqual(await server.answer(soa, NOW, undefined, commit, "a"), {});
+  // The rate's own clock in milliseconds: 20 ms later, one token.
+  const later = await server.answer(soa, NOW, undefined, commit, "a", NOW * 1000 + 20);
+  assert.equal(truncated(later.reply), false);
+  assert.deepEqual(header(later.reply), [0, 1, 0]);
 });
 
 test("name server: a query over the rate is not processed, TC or nothing", async () => {
