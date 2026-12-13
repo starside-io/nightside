@@ -74,7 +74,7 @@ function runWith(file, args, input) {
 const LEVELS = ["L", "M", "Q", "H"];
 
 export async function run(ctx) {
-  const { adapters, vectors, root, attempt, record, section } = ctx;
+  const { adapters, vectors, root, attempt, record, notApplicable, section } = ctx;
   section(check.title);
   if (vectors === undefined) {
     record(check.key, [], "vectors", "fail", "qr/index.json is missing");
@@ -83,6 +83,13 @@ export async function run(ctx) {
   const writers = new Map(vectors.writer.map((w) => [w.name, w]));
   const scanText = (s) => (typeof s === "string" ? s : writers.get(s[0]).frames[s[1] - 1]);
   const names = adapters.map((a) => a.name);
+  for (const a of adapters.filter((a) => a.name !== "rust" && a.name !== "js")) {
+    notApplicable(check.key, [a.name], "QR carrier vectors", {
+      suite: "glue-by-name",
+      adapter: a,
+      need: "glue:qr",
+    });
+  }
 
   let qr;
   const qrDist = join(root, "packages/carrier-qr/dist/index.js");
@@ -94,7 +101,14 @@ export async function run(ctx) {
     }
   }
   const cli = process.env.NIGHTSIDE_CLI ?? join(root, "target/debug/nightside");
-  const rust = names.includes("rust") && existsSync(cli);
+  let rust = false;
+  if (names.includes("rust")) {
+    if (existsSync(cli)) {
+      rust = true;
+    } else {
+      record(check.key, ["rust"], "the CLI is built", "fail", `${cli} not found; run "cargo build -p nightside-cli"`);
+    }
+  }
 
   if (qr !== undefined) {
     for (const w of vectors.writer) {
@@ -165,7 +179,8 @@ export async function run(ctx) {
   if (rust) {
     const nightside = (args, input = "") => runWith(cli, ["qr", ...args], input);
     for (const w of vectors.writer) {
-      if (w.payload.path === undefined || w.error !== undefined) {
+      if (w.payload.path === undefined) {
+        notApplicable(check.key, ["rust"], `writer ${w.name}`, { suite: "qr-rule-payload" });
         continue;
       }
       await attempt(check.key, ["rust"], `writer ${w.name}`, async () => {
@@ -239,7 +254,18 @@ export async function run(ctx) {
     }
   }
 
-  if (rust && qr !== undefined) {
+  if (!(rust && qr !== undefined)) {
+    const missing = ["rust", "js"].find((n) => !names.includes(n));
+    if (missing !== undefined) {
+      notApplicable(check.key, names, "rust and js frames and codes compared", {
+        suite: "needs-rust-and-js",
+        missing,
+      });
+    }
+    // Otherwise a failure is already recorded above (the CLI or the package is not built).
+    return;
+  }
+  {
     const payloads = [
       ["xwing-one-recipient", "M", join(ctx.vectorsRoot, "sealed/xwing-one-recipient.cbor")],
       ["minimal descriptor", "D", join(ctx.vectorsRoot, "signed/minimal.cbor")],

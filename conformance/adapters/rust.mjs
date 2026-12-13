@@ -273,6 +273,33 @@ export function create(root) {
 
   return {
     name: "rust",
+    // Every operation this adapter offers: a check that finds one of
+    // these not applicable fails (README.md, "Not applicable").
+    supports: [
+      "decode",
+      "readDescriptor",
+      "open",
+      "seal",
+      "deterministicSeal",
+      "makeOwner",
+      "dropStarts",
+      "startDrop",
+      "chunkFiles",
+      "storeEntries",
+      "dropVia",
+      "dropNoRoom",
+      "armor",
+      "receipts",
+      "receipts.seal",
+      "receipts.reply",
+      "replies",
+      "discovery",
+      "client",
+      "glue:file",
+      "glue:qr",
+      "glue:dns",
+      "glue:folder",
+    ],
 
     available() {
       for (const [bin, crate] of [
@@ -392,10 +419,31 @@ export function create(root) {
       response: (path, name) => discoveryTool$(["response", path, name]),
     },
 
-    // Check 2.
-    deterministicSeal:
-      "the CLI reads its entropy from the OS (getrandom) and has no option to supply it; " +
-      "the sealed vectors also set media text/plain on the text part, which `seal` never sets",
+    // Check 2. The sealed vectors cannot be reproduced: the CLI reads its
+    // entropy from the OS and takes none from its caller, and the one entry
+    // point that takes entropy (receipt-tool `seal`) seals a tip with a
+    // receipt to a descriptor, never to bare keys or with a media type.
+    sealVector:
+      "no entry point seals a sealed vector's message: the CLI reads its entropy from the OS " +
+      "(getrandom) and has no option to supply it, and receipt-tool `seal`, which takes entropy, " +
+      "seals a tip with a receipt to a descriptor's keys, while the sealed vectors seal to bare " +
+      "recipient keys, with no receipt and media text/plain on the text part",
+    // Check 2, one message with given entropy, through receipt-tool `seal`
+    // (crates/nightside-core/examples/receipt-tool.rs), which sets the last
+    // entropy byte to 0x01 itself; check 2 gives entropy that ends in 0x01.
+    async deterministicSeal(owner, { phraseHex, text, entropyHex }) {
+      if (!entropyHex.endsWith("01")) {
+        throw Object.assign(new Error("receipt-tool seal replaces the last entropy byte with 01"), {
+          harness: true,
+        });
+      }
+      const dir = fresh("deterministic");
+      const descriptor = join(dir, "descriptor.cbor");
+      writeFileSync(descriptor, owner.descriptor);
+      const out = join(dir, "message.nightside");
+      await receiptTool$(["seal", descriptor, phraseHex, inFile("text", text), entropyHex, out]);
+      return new Uint8Array(readFileSync(out));
+    },
 
     // Check 3.
     async seal(owner, message, suite) {

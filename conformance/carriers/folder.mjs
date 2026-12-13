@@ -119,13 +119,29 @@ function layOut(listing, vectorsRoot, dir) {
 const harness = (message) => Object.assign(new Error(message), { harness: true });
 
 export async function run(ctx) {
-  const { adapters, vectors, vectorsRoot, root, attempt, record, rejects, section } = ctx;
+  const { adapters, vectors, vectorsRoot, root, attempt, record, notApplicable, rejects, section } =
+    ctx;
   section(check.title);
   if (vectors === undefined) {
     return;
   }
   const js = adapters.find((a) => a.name === "js");
   const rust = adapters.find((a) => a.name === "rust");
+  for (const a of adapters.filter((a) => a !== js && a !== rust)) {
+    notApplicable(check.key, [a.name], "folder carrier vectors", {
+      suite: "glue-by-name",
+      adapter: a,
+      need: "glue:folder",
+    });
+  }
+  const names = adapters.map((a) => a.name);
+  const missing = ["rust", "js"].find((n) => !names.includes(n));
+  if (missing !== undefined) {
+    notApplicable(check.key, names, "CLI and package write and read each other's messages", {
+      suite: "needs-rust-and-js",
+      missing,
+    });
+  }
   const read = (rel) => new Uint8Array(readFileSync(join(vectorsRoot, rel)));
   const key = check.key;
 
@@ -330,6 +346,9 @@ export async function run(ctx) {
   });
 
   // ------------------------------------------------------------ across
+  // Without js, its not applicable case is recorded above; without the
+  // package or a maker, a failure is (the package is not built, or "owner
+  // keys" in check 3).
   if (folder === undefined || ctx.maker === undefined) {
     return;
   }

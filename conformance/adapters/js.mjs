@@ -137,6 +137,30 @@ export function create(root) {
 
   return {
     name: "js",
+    // Every operation this adapter offers: a check that finds one of
+    // these not applicable fails (README.md, "Not applicable").
+    supports: [
+      "readDescriptor",
+      "open",
+      "seal",
+      "deterministicSeal",
+      "dropStarts",
+      "startDrop",
+      "chunkFiles",
+      "storeEntries",
+      "dropNoRoom",
+      "armor",
+      "receipts",
+      "receipts.seal",
+      "receipts.reply",
+      "replies",
+      "discovery",
+      "client",
+      "glue:file",
+      "glue:qr",
+      "glue:dns",
+      "glue:folder",
+    ],
 
     available() {
       for (const path of [jsDist, dropDist, serveJs]) {
@@ -440,10 +464,45 @@ export function create(root) {
       },
     },
 
-    deterministicSeal:
-      "seal() reads its 32 bytes of entropy from crypto.getRandomValues and has no option to " +
-      "supply them; the sealed vectors also set media text/plain on the text part, which " +
-      "seal() never sets",
+    // Check 2. The sealed vectors cannot be reproduced: seal() takes no
+    // entropy, and the build export that does (below) seals to a
+    // descriptor's keys with no media type on the text part.
+    sealVector:
+      "no entry point seals a sealed vector's message: seal() reads its 32 bytes of entropy from " +
+      "crypto.getRandomValues and has no option to supply them, and the sender WebAssembly " +
+      "build's `seal`, which takes entropy, seals to a descriptor's keys, while the sealed " +
+      "vectors seal to bare recipient keys with media text/plain on the text part",
+    // Check 2, one message with given entropy: the `seal` export of the
+    // sender WebAssembly build (an internal module of the built package),
+    // the call seal() makes with its own entropy, given the request layout
+    // seal() writes (packages/js/src/seal.ts, internal/layout.ts).
+    async deterministicSeal(owner, { phraseHex, text, entropyHex }) {
+      await load();
+      const parts = [];
+      const u32 = (n) => {
+        const b = new Uint8Array(4);
+        new DataView(b.buffer).setUint32(0, n, true);
+        parts.push(b);
+      };
+      const bytes = (b) => {
+        u32(b.length);
+        parts.push(b);
+      };
+      const absent = () => u32(0xffff_ffff);
+      absent(); // fingerprint
+      bytes(new TextEncoder().encode("tip/v1"));
+      bytes(new TextEncoder().encode("tip"));
+      bytes(new TextEncoder().encode("xwing"));
+      absent(); // from
+      bytes(new TextEncoder().encode(text));
+      u32(0); // files
+      bytes(fromHex(phraseHex));
+      const request = new Uint8Array(Buffer.concat(parts));
+      const out = await refusable(() =>
+        internal.sender.seal(new Uint8Array(owner.descriptor), request, fromHex(entropyHex)),
+      );
+      return new Uint8Array(out.subarray(32));
+    },
 
     async seal(owner, message, suite) {
       await load();

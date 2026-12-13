@@ -95,12 +95,19 @@ function treeBytes(dir) {
 }
 
 export async function run(ctx) {
-  const { adapters, vectors, vectorsRoot, root, record, attempt, section } = ctx;
+  const { adapters, vectors, vectorsRoot, root, record, notApplicable, attempt, section } = ctx;
   section(check.title);
   const names = adapters.map((a) => a.name);
   const read = (rel) => new Uint8Array(readFileSync(join(vectorsRoot, rel)));
   const rust = names.includes("rust");
   const js = names.includes("js");
+  for (const a of adapters.filter((a) => a.name !== "rust" && a.name !== "js")) {
+    notApplicable(check.key, [a.name], "DNS carrier vectors and scripts", {
+      suite: "glue-by-name",
+      adapter: a,
+      need: "glue:dns",
+    });
+  }
 
   if (rust) {
     await attempt(check.key, ["rust"], "frame names and scripted answers (dns-vectors --check)", async () => {
@@ -197,7 +204,14 @@ export async function run(ctx) {
   }
 
   if (!rust || pkg === undefined) {
-    record(check.key, names, "rust -> js and js -> rust over DNS", "na", "needs both bindings built");
+    const missing = ["rust", "js"].find((n) => !names.includes(n));
+    if (missing !== undefined) {
+      notApplicable(check.key, names, "rust -> js and js -> rust over DNS", {
+        suite: "needs-rust-and-js",
+        missing,
+      });
+    }
+    // Otherwise the package is not built, a failure recorded above.
     return;
   }
   const cli = process.env.NIGHTSIDE_CLI ?? join(root, "target/debug/nightside");
@@ -268,16 +282,9 @@ export async function run(ctx) {
       drop0 = await startServer(dropBin, args);
     }
     try {
-      let port;
-      for (let i = 0; i < 100 && port === undefined; i++) {
-        port = drop0.output().match(/dns listening 127\.0\.0\.1:(\d+)/)?.[1];
-        if (port === undefined) {
-          await new Promise((r) => setTimeout(r, 20));
-        }
-      }
-      if (port === undefined) {
-        throw new Error("the drop did not listen for DNS");
-      }
+      // The drop prints `dns listening ADDR` once its sockets are bound;
+      // wait for that line itself (20 s at most), not for a fixed time.
+      const port = (await drop0.waitFor(/dns listening 127\.0\.0\.1:(\d+)/))[1];
       await nightside(["seal", "--to", descriptorPath, "--message", "m.txt", "--no-receipt", "--out", "e2.nightside"]);
       const envelope = readFileSync(join(dir, "e2.nightside"));
       const servers = [`127.0.0.1:${port}`];
