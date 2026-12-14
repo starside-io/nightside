@@ -11,14 +11,14 @@ No wire change is planned, and none is needed: no new field in any object, no ne
 - [Decisions](#decisions): the plan's own decisions, numbered from 1
 - [Needs the owner's word](#needs-the-owners-word): every decision that is security or dependency policy
 - [Work packages and build order](#work-packages-and-build-order)
-- [Left for 1.0](#left-for-10)
+- [After 1.0](#after-10)
 - [Sources](#sources)
 
 Sizes: small is a day or less of one agent's work, medium a few days, large a week or more or work in more than one language.
 
 ## Status
 
-What each item came to on the 0.8 branch (`phase-20-0.8`), checked against the commits and files named. Done: what the item says 0.8 does is in the repository, with its proof. Partly done: some of it is. Left: none of it; what is left of each item is also under [Left for 1.0](#left-for-10).
+What each item came to on the 0.8 branch (`phase-20-0.8`), checked against the commits and files named. Done: what the item says 0.8 does is in the repository, with its proof. Partly done: some of it is. Left: none of it; what is left of each item is also under [After 1.0](#after-10).
 
 | Item | Status | Shown by |
 |---|---|---|
@@ -330,7 +330,9 @@ Build order:
 5. WP9 and WP11 whenever the owner has answered; WP11's owner steps right before the 0.8 release candidate.
 6. The proofs of item 10 in `starside-io/nightside-proofs`, against the latest published release, then the roadmap's proofs table (in WP8, or a last docs commit).
 
-## Left for 1.0
+## After 1.0
+
+This section was "Left for 1.0". The 0.8 work shipped in 1.0.0 (there was no 0.8.0 release, only release candidates), and 1.0.0 shipped without any of the items below: none of them is done, and all of them are left for after 1.0. The roadmap lists them too ([docs/design/roadmap.md, After 1.0](roadmap.md#after-10)).
 
 - An outside security audit, with its report published in full.
 - Byte-identical sealing across implementations (conformance check 2): an entropy input for test builds only, in the bindings or in the example tools, without letting a release build take caller entropy.

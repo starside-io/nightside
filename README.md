@@ -2,7 +2,7 @@
 
 A protocol for sealed drops: a sender encrypts a message to an owner's keys before it leaves the device, any carrier moves the sealed bytes (HTTP drops, onion services, DNS, a file, a QR code), and only the owner opens it.
 
-Status: version 0.8.0, built on specification draft 2. It carries the 0.7 work (tools for an agent on the owner's machine, `@starside-io/nightside-mcp`) and the 0.8 work (hardening for 1.0) together, on top of 0.6.0: there was no 0.7.0 release, only a release candidate. 0.6.0 added several drops for one inbox to 0.5.0, which added the file, QR, DNS and folder carriers to 0.4.0, which carried the 0.3 work (multi-part messages) and the 0.4 work (receipts, replies and discovery) together: there was no 0.3.0 release. Nothing has been audited: do not rely on it to protect sources yet ([SECURITY.md](SECURITY.md)).
+Status: version 1.0.0, built on specification draft 2. Wire version 1 and the public API (the crates, the npm packages and the CLI) are stable from 1.0.0: a breaking change needs a new wire version or a 2.0. Version 1.0.0 carries the 0.7 work (tools for an agent on the owner's machine, `@starside-io/nightside-mcp`) and the 0.8 work (hardening for 1.0) together, on top of 0.6.0: there was no 0.7.0 or 0.8.0 release, only release candidates (0.7.0-rc.1; 0.8.0-rc.1, whose npm publish failed; 0.8.0-rc.2), and 1.0.0 is the code of 0.8.0-rc.2 with the version set to 1.0.0. 0.6.0 added several drops for one inbox to 0.5.0, which added the file, QR, DNS and folder carriers to 0.4.0, which carried the 0.3 work (multi-part messages) and the 0.4 work (receipts, replies and discovery) together: there was no 0.3.0 release. Nothing has been audited by an outside party, and 1.0.0 shipped without an outside audit: do not rely on it to protect sources yet ([SECURITY.md](SECURITY.md)).
 
 ## Install
 
@@ -14,7 +14,7 @@ cargo install nightside-cli        # needs Rust 1.94 or newer
 
 Every channel, what each one checks, and the GitHub release archives: [docs/install.md](docs/install.md).
 
-Libraries on npm, version 0.8.0:
+Libraries on npm, version 1.0.0:
 
 - `@starside-io/nightside`: seal, send, list, fetch, open and acknowledge from a browser or Node, through WebAssembly, and the armor text block (`@starside-io/nightside/armor`).
 - `@starside-io/nightside-carrier-http`: the HTTP carrier on its own (`getDescriptor`, `send`, `inbox`, `fetchMessage`, `ack`).
@@ -41,9 +41,11 @@ Rust crates on crates.io: `nightside-protocol` (the public crate), `nightside-co
 - Tools for an agent (from 0.7): [`@starside-io/nightside-mcp`](packages/mcp/), a stdio MCP server that lists, collects, reads and labels messages on the owner's machine, and acknowledges and answers them only when the owner turns that on ([spec/plugins.md](spec/plugins.md)).
 - Test vectors ([test-vectors/](test-vectors/)) and a cross-implementation conformance suite: `node conformance/run.mjs` ([conformance/](conformance/)).
 
-## New in 0.8.0
+## New in 1.0.0
 
-Version 0.8.0 ships the 0.8 work below and the 0.7 work of the next section together; there was no 0.7.0 release, only a release candidate (0.7.0-rc.1).
+Version 1.0.0 ships the 0.8 work below and the 0.7 work of the next section together; there was no 0.7.0 or 0.8.0 release, only release candidates (0.7.0-rc.1, 0.8.0-rc.1 and 0.8.0-rc.2). 1.0.0 adds nothing to 0.8.0-rc.2 but the version: wire version 1 and the public API are stable from 1.0.0, and nothing has been audited by an outside party. What is left is listed under "After 1.0" in [docs/design/roadmap.md](docs/design/roadmap.md#after-10).
+
+### The 0.8 work
 
 Hardening for 1.0: no new feature, and no change to wire version 1 ([docs/design/hardening-0.8.md](docs/design/hardening-0.8.md)):
 
@@ -57,9 +59,9 @@ Hardening for 1.0: no new feature, and no change to wire version 1 ([docs/design
 - Test vectors: seven QR reader vectors that interleave each remaining writer vector with another set; the streamed envelope `xwing-three-chunk-part` in the file and folder name lists ([test-vectors/README.md](test-vectors/README.md)).
 - The file carrier's threat note on platform metadata is corrected: a copy from a Mac to FAT or exFAT keeps the extended attributes in `._` files, and the note says how a sender avoids them ([spec/carriers/file.md, Threat notes](spec/carriers/file.md#threat-notes)).
 
-## The 0.7 work, new in 0.8.0
+### The 0.7 work
 
-There was no 0.7.0 release: the 0.7 work below ships in 0.8.0, with the 0.8 work above.
+There was no 0.7.0 release: the 0.7 work below ships in 1.0.0, with the 0.8 work above.
 
 The owner's operations as tools for an agent, all on the owner's own machine, after a message is opened, with no change to wire version 1 or to any drop ([spec/plugins.md](spec/plugins.md)):
 

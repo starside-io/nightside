@@ -399,7 +399,7 @@ The record's name, its full grammar and the key address are specified for 0.4 in
 
 The owner answers by number.
 
-The owner accepted decisions 1 to 37 as proposed for wire version 1. Decision 38 is a default taken for 0.3, decisions 39 to 41 defaults taken for 0.4, and decision 42 a default taken for 0.5, under the owner's standing instruction, with no change to the wire format; each can be overturned by number.
+The owner accepted decisions 1 to 37 as proposed for wire version 1. Decision 38 is a default taken for 0.3, decisions 39 to 41 defaults taken for 0.4, decision 42 a default taken for 0.5, and decision 43 a default taken for 1.0, under the owner's standing instruction, with no change to the wire format; each can be overturned by number.
 
 | # | Decision | Draft proposes | Alternatives | Why |
 |---|---|---|---|---|
@@ -445,6 +445,7 @@ The owner accepted decisions 1 to 37 as proposed for wire version 1. Decision 38
 | 40 | Receipt id | Exactly 32 bytes when set: SHA-256 of a context string and the receipt token; other lengths still decode and are ignored by drops | 16 bytes; the token itself | Large enough to be a lookup key with no collisions; the drop checks the token against it without the header ever carrying the token |
 | 41 | Reply object | `[envelope, owner-sig]`: the reply's compact envelope and the owner's signature over it (spec/sealing.md S19); no new field in the header or manifest | A signature part inside the sealed reply; no signature | The sender checks the owner before opening anything; the drop checks it too and refuses forgeries |
 | 42 | Carrier kinds for 0.5 | `dns` (3) as already registered, its `addrs` a zone ([spec/carriers/dns.md, N2](carriers/dns.md#address-in-the-descriptor-n2)); the file, QR and folder carriers get no carrier kind and are never listed in `carriers` | Register `file`, `qr` and `folder` as kinds 5, 6 and 7 | A file or a QR code has no address to send to, and a folder's path means something only where it is mounted and would show internal names in a public descriptor; any sealed message reaches the owner by those carriers whatever the descriptor lists; and a new kind is a value every 0.4 decoder rejects, so a descriptor listing one would be refused whole (test vector `invalid/descriptor-unknown-carrier-kind`) |
+| 43 | Descriptor serial or expiry at 1.0 | Not part of wire version 1: decision 19 stands for wire version 1, and a serial or an expiry is deferred to a later wire version | Add a serial or an expiry to wire version 1 before 1.0 | Decision 35 rejects an unknown key in every object for wire version 1, so a new descriptor field needs a new `v`; adding one to wire version 1 would change its rules and its test vectors, which 1.0.0 keeps stable. The replay of an older signed descriptor that decision 19 names stays possible until a later wire version adds one; a descriptor is cached for at most 5 minutes (spec/carriers/http.md, decision 28) |
 
 ## Deferred
 
@@ -464,5 +465,5 @@ Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE
 | I2P carrier kind. The file, QR and folder carriers need none (decision 42) | When I2P ships |
 | Sending one message to several drops, and merging them on the owner side | Specified for 0.6 with no change to this schema ([spec/carriers/http.md, H36 to H43](carriers/http.md#several-drops-h36)), built in 0.6. Erasure coding, witness logs and Nostr wrapping are not planned |
 | SLH-DSA, for a signature made rarely and kept for a long time | No version: nothing signs with it today, release signatures are Sigstore attestations, and witness logs are not planned |
-| Descriptor serial or expiry (decision 19) | Before 1.0 |
+| Descriptor serial or expiry (decision 19) | Not in wire version 1; a later wire version (decision 43) |
 | Test vectors | From code, in `test-vectors/` |

@@ -90,7 +90,7 @@ Sixteen packages, all under the `@starside-io` scope:
 
 pnpm packs each `workspace:*` dependency as an exact version pin, so the libraries that depend on `@starside-io/nightside` (`-carrier-http`, `-form`, `-carrier-file`, `-carrier-folder` and `-mcp`) require exactly the version published with them. The nine libraries are therefore always published together, at one version. Packages marked `"private": true` (the repository copy of `packages/cli`) are never published.
 
-The four carrier packages are new in 0.5.0, and `@starside-io/nightside-mcp` in 0.8.0, which carries the 0.7 work (there was no 0.7.0 release). The first publish of a new package name needs the `NPM_TOKEN` secret, and the token must be allowed to create packages in the `@starside-io` scope.
+The four carrier packages are new in 0.5.0, and `@starside-io/nightside-mcp` in 1.0.0, which carries the 0.7 work and the 0.8 work (there was no 0.7.0 or 0.8.0 release, only release candidates). The first publish of a new package name needs the `NPM_TOKEN` secret, and the token must be allowed to create packages in the `@starside-io` scope.
 
 ## npm token
 

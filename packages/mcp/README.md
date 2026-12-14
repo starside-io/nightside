@@ -2,7 +2,7 @@
 
 The owner's Nightside operations as tools for an agent: a stdio MCP server that runs on the owner's machine next to the owner's key file, and the same tools as plain data and functions for an app that mounts them itself, such as a plugin-seed app. It lists what the drops hold, collects and opens messages into a folder on this machine, reads them back, labels them, and, only when the owner turns it on, acknowledges messages and answers them. See [spec/plugins.md](https://github.com/starside-io/nightside/blob/main/spec/plugins.md), P6 to P17.
 
-New in 0.7, first released in 0.8.0 (there was no 0.7.0 release). ESM only, Node only, no side effects at import. Its only runtime dependency is `@starside-io/nightside`: all cryptography, key file decoding, descriptor checks and owner requests run in its WebAssembly build. The server speaks JSON-RPC over stdio itself, with no MCP SDK and no schema library.
+New in 0.7, first released in 1.0.0 (there was no 0.7.0 or 0.8.0 release, only release candidates). ESM only, Node only, no side effects at import. Its only runtime dependency is `@starside-io/nightside`: all cryptography, key file decoding, descriptor checks and owner requests run in its WebAssembly build. The server speaks JSON-RPC over stdio itself, with no MCP SDK and no schema library.
 
 ## Install
 

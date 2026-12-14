@@ -1,8 +1,18 @@
 # Changelog
 
-## 0.8.0
+## 1.0.0
 
-This release ships the 0.7 work (the section below) and the 0.8 work together: there was no 0.7.0 release, only a release candidate, 0.7.0-rc.1.
+The code of 0.8.0-rc.2 with the version set to 1.0.0: no feature, no wire change, no behaviour change and no dependency change since that release candidate. This release ships the 0.7 work and the 0.8 work (the two sections below) together: there was no 0.7.0 or 0.8.0 release, only release candidates, 0.7.0-rc.1, 0.8.0-rc.1 (whose npm jobs failed) and 0.8.0-rc.2.
+
+- Wire version 1 is stable from 1.0.0: a breaking change to it needs a new wire version.
+- The public API of the crates, the npm packages and the CLI is stable from 1.0.0: a breaking change needs a 2.0.
+- Nothing has been audited by an outside party. There was no outside audit before 1.0, and 1.0.0 shipped without one.
+
+What the roadmap and docs/design/hardening-0.8.md had left for 1.0 and is not done is listed under "After 1.0" in docs/design/roadmap.md. spec/schema.md decision 43 keeps a descriptor serial or expiry out of wire version 1, for a later wire version; spec/carriers/http.md decision 29 records that nothing is registered at 1.0.0.
+
+## 0.8.0 (not released on its own: shipped in 1.0.0)
+
+There was no 0.8.0 release, only release candidates, 0.8.0-rc.1 and 0.8.0-rc.2. The 0.8 work below ships in 1.0.0, together with the 0.7 work (the section below).
 
 Hardening for 1.0: no new feature, close what is open (docs/design/hardening-0.8.md). Wire version 1 is unchanged: no field is added, no endpoint, no error code and no answer text. The only behaviour changes are the DNS drop's abuse limits (spec/carriers/dns.md, N12, decisions 17 to 23) and how two writers share one messages folder (spec/plugins.md, P10, decisions 30 to 32).
 
@@ -61,9 +71,9 @@ Hardening for 1.0: no new feature, close what is open (docs/design/hardening-0.8
 
 - The libraries are packed by pnpm, checked, and published by npm, with provenance. npm publishes with the `NPM_TOKEN` secret, as before: 0.8.0-rc.1 tried trusted publishing (OIDC) only and failed with `ENEEDAUTH`, since no trusted publisher is configured on npmjs.com, and 0.8.0-rc.2 restores the token (RELEASING.md, step 7; packaging/README.md). crates.io is unchanged.
 
-## 0.7.0 (not released on its own: shipped in 0.8.0)
+## 0.7.0 (not released on its own: shipped in 1.0.0)
 
-There was no 0.7.0 release, only a release candidate, 0.7.0-rc.1. The 0.7 work below ships in 0.8.0, together with the 0.8 work above.
+There was no 0.7.0 release, only a release candidate, 0.7.0-rc.1. The 0.7 work below ships in 1.0.0, together with the 0.8 work above.
 
 The owner's operations as tools for an agent, on the owner's own machine: a new package, `@starside-io/nightside-mcp`, with a stdio MCP server of nine tools, processors the owner's own program passes in, and the same tools for a plugin-seed app (spec/plugins.md, P1 to P17, decisions 1 to 29). Everything runs after a message is opened, where the owner's key is. Wire version 1 is unchanged: no field is added, no endpoint, no error code, and no drop changes.
 

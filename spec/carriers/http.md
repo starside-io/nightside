@@ -1332,7 +1332,7 @@ The owner accepted decisions 1 to 34 as proposed for wire version 1. Decisions 3
 | 26 | TLS | `https` only for `http` carriers, TLS 1.2 or later, 1.3 preferred; plain `http` only for `.onion` hosts | Require TLS 1.3; require `https` on onion too | BCP 195; an onion service already encrypts and authenticates |
 | 27 | CORS | `*` on every endpoint, no credentials, preflight cached 7,200 seconds | An origin allow list in the drop's configuration | Any form anywhere may post; signatures, not cookies, protect the owner calls |
 | 28 | Descriptor caching | `public, max-age=300`; everything else `no-store` | Longer, for fewer fetches; `no-cache` with `ETag` | A rotated or revoked key reaches senders within 5 minutes; the descriptor has no expiry of its own (schema decision 19) |
-| 29 | Registrations | Register nothing before 1.0: the well-known name `nightside` (not in the IANA registry today) and the `Nightside` authentication scheme stay unregistered | Request a provisional well-known registration now (RFC 8615, Specification Required) | The specification is still a draft; a registration should point at a stable document |
+| 29 | Registrations | Register nothing before 1.0, and nothing is registered at 1.0.0: the well-known name `nightside` (not in the IANA registry today) and the `Nightside` authentication scheme stay unregistered; registration is after 1.0 | Request a provisional well-known registration now (RFC 8615, Specification Required) | The specification is still a draft; a registration should point at a stable document |
 | 30 | `Authorization` size cap | 7,168 characters, under nginx's default 8 KiB per header field | No cap; 16,384 | Two signatures fit with room for the longest target, and default proxies pass it |
 | 31 | Bytes the form hash covers | The one published form script file, as its SRI digest; the script checks the WebAssembly module's SHA-256 before instantiating it | A hash over a bundle of several files; a hash of the module alone | One file, one digest, usable as an SRI attribute as is; the module check inside the script extends it to the module |
 | 32 | `to` in 0.1 | A drop URL; descriptor from `/.well-known/nightside` on its origin; optional `fingerprint` attribute, checked when present | A key address such as `tips@example.com` | Uses only H2 and H5; key addresses need discovery, which is 0.4 |
@@ -1423,7 +1423,7 @@ Specified for 0.2, and so no longer deferred: the no-JavaScript paths `POST {add
 | Signed app and agent keys (`report`, `agent`) and edge sealing (`hook`) on a drop | When those profiles ship; no roadmap step yet |
 | Several owners under one origin (decision 3) | When a host needs it |
 | A number for the random listing delay of H14 | Not in 0.1 |
-| Registration of the well-known name, the authentication scheme and the underscored DNS name `_nightside` (decision 29; spec/discovery.md, D8) | Before 1.0 |
+| Registration of the well-known name, the authentication scheme and the underscored DNS name `_nightside` (decision 29; spec/discovery.md, D8) | After 1.0: nothing is registered at 1.0.0 |
 
 ## Changes this implies for spec/schema.md
 

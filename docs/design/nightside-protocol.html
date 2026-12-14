@@ -907,7 +907,7 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
         <tr><td><b>0.6</b></td><td>Several drops, one inbox: the same sealed message held by several independent drops, read from whichever are reachable. No relay network deployed or bridged; the Nostr bridge, erasure coding and witness logs are not planned</td><td>A tip survives losing all but one drop</td></tr>
         <tr><td><b>0.7</b></td><td>Plugin points, plugin-seed module, MCP tools, Emissary on top</td><td>Fellowship and Reverie context sorts real messages</td></tr>
         <tr><td><b>0.8</b></td><td>Hardening for 1.0: no new feature, close what is open. The DNS drop's abuse limits, one messages folder shared safely by the CLI and the MCP tools, test harnesses and CI, documentation</td><td>A DNS drop under a flood from one source still answers another source</td></tr>
-        <tr><td><b>1.0</b></td><td>Written spec, test vectors, conformance suite, an outside audit</td><td>Others build compatible carriers and clients</td></tr>
+        <tr><td><b>1.0</b></td><td>Version 1.0.0: the 0.7 and 0.8 work, with wire version 1 and the public API stable. Written spec, test vectors, conformance suite. Not audited: 1.0.0 shipped without an outside audit</td><td>Others build compatible carriers and clients</td></tr>
       </tbody>
     </table>
   </div>
@@ -1098,7 +1098,7 @@ _nightside.example.com.       TXT  <span class="s">"v=ns1; k=ed25519:4fQk…; d=
 
   <div class="grid2">
     <div class="card"><h4>The CLI download is part of the threat model</h4><p>A source with scripts off needs the CLI first. It has to be downloadable over the onion mirror (not built yet), verifiable against the release's <code>SHA256SUMS</code> and its GitHub build attestation (<code>gh attestation verify</code>), and small enough to carry on a USB stick. A source should never need the clearnet to get it.</p></div>
-    <div class="card"><h4>Audits</h4><p>An outside audit before 1.0, and again whenever the core cryptography or a default suite changes. Reports are published in full.</p></div>
+    <div class="card"><h4>Audits</h4><p>Nothing has been audited by an outside party. There was no outside audit before 1.0, and 1.0.0 shipped without one. An outside audit is still wanted, and again whenever the core cryptography or a default suite changes. Reports are published in full when there are any.</p></div>
   </div>
 </section>
 
@@ -1347,7 +1347,7 @@ cargo binstall nightside-cli       <span class="c"># downloads the prebuilt bina
 </div>
 </main>
 
-<footer><div class="wrap">Nightside Protocol, draft 2. Version 0.8.0 released, not audited.</div></footer>
+<footer><div class="wrap">Nightside Protocol, draft 2. Version 1.0.0 released, not audited.</div></footer>
 
 <script>
 (function () {
