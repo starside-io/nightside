@@ -59,7 +59,7 @@ Hardening for 1.0: no new feature, close what is open (docs/design/hardening-0.8
 
 ### Release
 
-- npm publishes by trusted publishing (OIDC) only: no npm token is read. Both npm jobs stop unless the runner has npm 11.5.1 or later and Node 22.14.0 or later, and the libraries are packed by pnpm and published by npm, with provenance (RELEASING.md, step 7; packaging/README.md). crates.io is unchanged.
+- The libraries are packed by pnpm, checked, and published by npm, with provenance. npm publishes with the `NPM_TOKEN` secret, as before: 0.8.0-rc.1 tried trusted publishing (OIDC) only and failed with `ENEEDAUTH`, since no trusted publisher is configured on npmjs.com, and 0.8.0-rc.2 restores the token (RELEASING.md, step 7; packaging/README.md). crates.io is unchanged.
 
 ## 0.7.0 (not released on its own: shipped in 0.8.0)
 

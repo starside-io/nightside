@@ -41,8 +41,8 @@ plan -> build (six targets) -> checksums -> gate -> github-release -> homebrew
 - `gate` checks that `release-files` holds exactly one archive per target plus `SHA256SUMS`, rebuilds `SHA256SUMS` from the archives and requires it to match, and runs `gh attestation verify` on every file. Nothing publishes unless it passes.
 - The publishing jobs run in the `release` environment. The CLI ones use only `release-files` from the same run:
   - `github-release` publishes the release with its files (as a prerelease for a prerelease tag).
-  - `npm` publishes the six platform packages, then `@starside-io/nightside-cli`, with provenance, by trusted publishing (OIDC) only: no npm token is used (see "npm trusted publishing" below). Before anything else it checks that the runner's npm is 11.5.1 or later and its Node 22.14.0 or later, and stops otherwise; it never installs another npm.
-  - `npm-libs` makes the same version check, builds the nine JavaScript libraries from the tag (the WebAssembly builds included, with the same toolchain, `wasm-bindgen-cli` and `wasm-opt` as CI), runs their tests and `node size/measure.mjs`, packs each with pnpm and checks every tarball (no `workspace:` range left, and the content check of `scripts/publish.sh`), then publishes the tarballs with `npm publish`, with provenance and by trusted publishing only, in dependency order: `@starside-io/nightside`, `@starside-io/nightside-carrier-http`, `@starside-io/nightside-drop`, `@starside-io/nightside-form`, `@starside-io/nightside-carrier-file`, `@starside-io/nightside-carrier-qr`, `@starside-io/nightside-carrier-dns`, `@starside-io/nightside-carrier-folder`, `@starside-io/nightside-mcp`. All nine are packed and checked before the first is published.
+  - `npm` publishes the six platform packages, then `@starside-io/nightside-cli`, with provenance. It uses the `NPM_TOKEN` secret of the `release` environment when it is set, and trusted publishing (OIDC) when it is not; the log says which (see "npm token" below).
+  - `npm-libs` builds the nine JavaScript libraries from the tag (the WebAssembly builds included, with the same toolchain, `wasm-bindgen-cli` and `wasm-opt` as CI), runs their tests and `node size/measure.mjs`, packs each with pnpm and checks every tarball (no `workspace:` range left, and the content check of `scripts/publish.sh`), then publishes the tarballs with `npm publish`, with provenance, in dependency order: `@starside-io/nightside`, `@starside-io/nightside-carrier-http`, `@starside-io/nightside-drop`, `@starside-io/nightside-form`, `@starside-io/nightside-carrier-file`, `@starside-io/nightside-carrier-qr`, `@starside-io/nightside-carrier-dns`, `@starside-io/nightside-carrier-folder`, `@starside-io/nightside-mcp`. All nine are packed and checked before the first is published. Same token or trusted publishing choice as `npm`.
   - `crates` publishes `nightside-core`, `nightside-discovery`, `nightside-armor`, `nightside-protocol`, `nightside-carriers`, `nightside-drop` and `nightside-cli` in that order, skipping any with `publish = false`. The order lives in `crates.sh`, and the `plan` job checks with `crates.sh check` that it lists every publishable crate after the `nightside-*` crates it depends on. It uses the `CARGO_REGISTRY_TOKEN` secret of the `release` environment when it is set, and trusted publishing (OIDC) when it is not; the log says which.
   - `homebrew` commits the formula to `starside-io/homebrew-tap` once the GitHub release is published, since the formula points at its files.
   - `image` builds the drop image from the tag with `deploy/docker/Dockerfile` for `linux/amd64` and `linux/arm64`, with the drop's `dns` feature (the crate and the CLI archives keep default features), pushes it to `ghcr.io/starside-io/nightside-drop` by digest only, adds a GitHub build attestation for that digest, then tags it `<version>`, and `latest` for a release that is not a prerelease. It logs in with the job's `GITHUB_TOKEN` (`packages: write`); no secret is stored. A version tag that already exists means an earlier run finished, and the job does nothing.
@@ -90,49 +90,30 @@ Sixteen packages, all under the `@starside-io` scope:
 
 pnpm packs each `workspace:*` dependency as an exact version pin, so the libraries that depend on `@starside-io/nightside` (`-carrier-http`, `-form`, `-carrier-file`, `-carrier-folder` and `-mcp`) require exactly the version published with them. The nine libraries are therefore always published together, at one version. Packages marked `"private": true` (the repository copy of `packages/cli`) are never published.
 
-The four carrier packages are new in 0.5.0, and `@starside-io/nightside-mcp` in 0.8.0, which carries the 0.7 work (there was no 0.7.0 release). All sixteen were on npm by 0.7.0-rc.1, so each has the package settings page a trusted publisher is added on.
+The four carrier packages are new in 0.5.0, and `@starside-io/nightside-mcp` in 0.8.0, which carries the 0.7 work (there was no 0.7.0 release). The first publish of a new package name needs the `NPM_TOKEN` secret, and the token must be allowed to create packages in the `@starside-io` scope.
 
-A brand new package name: npm's page on trusted publishing does not say whether the first publish of a package that does not exist yet works by trusted publishing. It describes the trusted publisher as set in the package's settings on npmjs.com, which a package has only once it exists. Since the workflow has no token path, a release that adds a package name stops at that package; how its first version gets published is the owner's call, before that release.
+## npm token
 
-## npm trusted publishing
+Both npm jobs publish with the `NPM_TOKEN` secret of the `release` GitHub environment, with provenance (`id-token: write`). The token is an npm granular access token with read and write on the `@starside-io` scope and bypass 2FA enabled, so publishing asks for no one-time password; a token that needs a one-time code cannot publish from CI. Each job writes a throwaway npmrc under `$RUNNER_TEMP` that holds only a reference to `NODE_AUTH_TOKEN`, never the token itself, and the token is never printed. How to create and store it is one-time setup step 2 below.
 
-npm publishes by trusted publishing (OIDC) only: the `npm` and `npm-libs` jobs have `id-token: write`, run in the `release` environment, and npm exchanges the job's OIDC token for a short-lived publish token. The workflow reads no npm token, and once step 6 below is done none is stored. npm adds provenance; the workflow also passes `--provenance`.
-
-**A release fails at its first npm publish until the owner has done steps 1 to 4 below on npmjs.com.** npm does not check a configuration when it is saved; a mistake shows only when a publish fails.
-
-What npm requires (npm Docs, "Trusted publishing for npm packages", [docs.npmjs.com/trusted-publishers](https://docs.npmjs.com/trusted-publishers), read on 13 December 2026): npm 11.5.1 or later and Node 22.14.0 or later, a GitHub-hosted runner, and `id-token: write`. Both jobs check the two versions and stop before publishing if either is too old; they never install another npm. `setup-node` with `node-version: 26` takes the newest Node 26 it finds; the newest on 13 December 2026 is 26.15.0 (7 December 2026), which ships npm 11.21.3, and every Node 26 release ships npm 11.12.1 or later ([nodejs.org/dist/index.json](https://nodejs.org/dist/index.json), read on 13 December 2026). Each package's `repository.url` must match the GitHub repository exactly, which all sixteen do (`git+https://github.com/starside-io/nightside.git`). The workflow must keep running from the tag push: npm warns that with `workflow_call` the check uses the calling workflow's name.
-
-The owner's steps, on npmjs.com, for each of the sixteen packages of the table above:
-
-1. Open the package page, Settings, the "Trusted Publisher" section, and choose GitHub Actions.
-2. Fill in, exactly (every field is case-sensitive): Organization or user `starside-io`; Repository `nightside`; Workflow filename `release.yml` (the file name only, not `.github/workflows/release.yml`); Environment name `release`.
-3. Allowed actions: turn on `npm publish`. A configuration created after 3 September 2026 allows only `npm stage publish` unless `npm publish` is chosen, and the workflow runs `npm publish`. "Allow npm dist-tag" is not needed for the workflow, which sets the dist-tag at publish time with `--tag`; npm's page does not say whether `--tag next` at publish needs it, and the first release candidate published this way shows it.
-4. Save. A new configuration must complete its first successful publish within 2 days, or it expires and can no longer be used or edited, and has to be created again. So configure the sixteen packages no more than a day before the first release published this way (a release candidate is enough), and tag it that day.
-5. After that release has published all sixteen packages by trusted publishing: on each package, Settings, Publishing access, choose "Require two-factor authentication and disallow tokens". Trusted publishers keep working; only token publishing stops.
-6. Delete the `NPM_TOKEN` secret from the `release` environment (`gh secret delete NPM_TOKEN --env release --repo starside-io/nightside`), and revoke that token on npmjs.com.
-
-Each package can hold up to 10 trusted publishers, and an existing one cannot be changed: to correct one, remove it and add it again.
+0.8.0-rc.1 tried to publish to npm by trusted publishing (OIDC) only, with no token, and both npm jobs failed with `ENEEDAUTH`, because no trusted publisher is configured on npmjs.com for the packages. 0.8.0-rc.2 restores the token. Without the secret the jobs still try trusted publishing, which fails the same way until a trusted publisher is configured on each package.
 
 ### If an npm publish fails half way
 
-Both jobs publish one package at a time and skip every package already published at the release's version, so the packages published before the failure stay published and the rest are not.
-
-1. Read the failed step's log. A trusted publishing error names the package: check its configuration on npmjs.com against step 2 (and that `npm publish` is allowed, step 3, and that it has not expired, step 4), correct it, and use "Re-run failed jobs" on the run's page within 2 days of creating any new configuration. A re-run gets a fresh OIDC token and goes on from the first package not yet published.
-2. If the version check failed, nothing was published by that job: the runner's npm or Node is too old, and what to do about it is the owner's decision (the job never downloads a newer npm).
-3. Do not fall back to a token: the workflow has no token path, and after step 5 npm refuses one. `scripts/publish.sh` publishes with a token and so stops working after step 5; its `--dry-run` still works.
-4. npm never accepts the same version twice. If a package went out broken, the fix is a new version (and `npm deprecate` on the broken one), not a re-publish.
+Both jobs publish one package at a time and skip every package already published at the release's version, so the packages published before the failure stay published and the rest are not. Read the failed step's log, fix the cause, and use "Re-run failed jobs" on the run's page: the re-run goes on from the first package not yet published. npm never accepts the same version twice. If a package went out broken, the fix is a new version (and `npm deprecate` on the broken one), not a re-publish.
 
 The libraries are published in dependency order and the CLI wrapper after its six platform packages, so a stop half way never leaves a published package pointing at a version that is not there.
 
 ## Publishing the libraries by script
 
-CI is the normal path. `scripts/publish.sh` does the same build, tests and size check from a maintainer machine, then `pnpm pack` and the same tarball check, and with `--dry-run` publishes nothing:
+CI is the normal path. If the `npm-libs` job cannot publish, `scripts/publish.sh` does the same from a maintainer machine: same build, tests and size check, then `pnpm pack`, the same tarball check, and `npm publish` of each library in order, skipping versions already on npm, without provenance (that needs CI).
 
 ```
 pnpm release:libs:dry   # build, test, pack and list each tarball; no token, publishes nothing
+pnpm release:libs       # publish; refuses a dirty tree or a branch other than main without --force
 ```
 
-Without `--dry-run` it publishes with an npm token, without provenance. npm publishing is by trusted publishing only (above): once the packages disallow tokens, the script cannot publish, and no npm token is kept for it.
+It needs the npm token from one-time setup step 2, in `NPM_TOKEN` or in a git-ignored `.env` at the repository root (copy `.env.example`). The token goes through a throwaway npmrc, so `~/.npmrc` is never read or written, and it is never printed.
 
 ## What users can check
 
@@ -142,11 +123,17 @@ GitHub build attestations, npm provenance, crates.io checksums, the sha256 pinne
 
 Already done: the repositories `starside-io/nightside` and `starside-io/homebrew-tap` exist, the environment `release` exists limited to `main`, and its secret `HOMEBREW_TAP_DEPLOY_KEY` is set.
 
-Also done once by an owner, before 0.1.0 was published (kept here for a new token or a new environment), except step 2, which replaced the npm token in 0.8 and is still to do:
+Also done once by an owner, before 0.1.0 was published (kept here for a new token or a new environment):
 
 1. **Let tags deploy to `release`.** The workflow runs on the tag, not on `main`, so a `release` environment limited to `main` rejects every publishing job. In the environment's deployment branches and tags, add the tag rule `v*.*.*` (and drop `main` if nothing else uses the environment). Add a required reviewer there if a second person should approve each release.
 
-2. **npm trusted publishing.** The packages publish under the owner's existing `@starside-io` scope, by trusted publishing only: no npm token is created or stored. Set up each package as in "npm trusted publishing" above, right before the next release.
+2. **npm token.** The packages publish under the owner's existing `@starside-io` scope. On npmjs.com, create a granular access token: Packages and scopes read and write, scope `@starside-io`, bypass 2FA enabled, and an expiry date. Store it in the `release` environment:
+
+   ```
+   gh secret set NPM_TOKEN --env release --repo starside-io/nightside
+   ```
+
+   The command asks for the value, so it never lands in shell history. Replace the token before it expires.
 
 3. **crates.io token.** On crates.io, Account Settings, API Tokens: create a token with the scopes `publish-new` and `publish-update`, crate pattern `nightside-*`, and an expiry date. Store it in the `release` environment:
 
@@ -164,7 +151,7 @@ Still to do, once, by an owner: the first release that published the drop image,
 
 - **Drop image visibility.** The first `image` job creates the package `nightside-drop` on GitHub Container Registry. GitHub creates a container package as private on its first publish ("When you first publish a package, the default visibility is private", GitHub Docs, "Working with the Container registry"), so after the first release, once, by hand: on the organization's Packages tab, open `nightside-drop`, Package settings, Danger Zone, Change visibility, and set it to public. The image's `org.opencontainers.image.source` label links the package to this repository. Nothing to do on later releases.
 
-Optional, for crates.io: switch to trusted publishing and drop the stored token. Add a trusted publisher to each of the seven crates: repository `starside-io/nightside`, workflow `release.yml`, environment `release`. Then delete the secret (`gh secret delete CARGO_REGISTRY_TOKEN --env release --repo starside-io/nightside`) and revoke the token. The workflow needs no change: without the secret the `crates` job publishes with trusted publishing. npm needs no such switch: it publishes by trusted publishing only (see "npm trusted publishing" above).
+Optional, for crates.io: switch to trusted publishing and drop the stored token. Add a trusted publisher to each of the seven crates: repository `starside-io/nightside`, workflow `release.yml`, environment `release`. Then delete the secret (`gh secret delete CARGO_REGISTRY_TOKEN --env release --repo starside-io/nightside`) and revoke the token. The workflow needs no change: without the secret the `crates` job publishes with trusted publishing. npm publishes with the `NPM_TOKEN` secret (see "npm token" above).
 
 ## Tools
 
