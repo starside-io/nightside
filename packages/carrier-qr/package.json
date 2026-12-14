@@ -1,6 +1,6 @@
 {
   "name": "@starside-io/nightside-carrier-qr",
-  "version": "0.8.0-rc.2",
+  "version": "1.0.0",
   "description": "QR carrier for Nightside: a sealed message or descriptor as numbered QR frames, and the project's own alphanumeric QR encoder.",
   "license": "Apache-2.0 OR MIT",
   "repository": {

@@ -2,4 +2,4 @@
 // The package version, as `nightside.status` and `serverInfo` give it. A
 // test checks it against package.json.
 
-export const VERSION = "0.8.0-rc.2";
+export const VERSION = "1.0.0";
