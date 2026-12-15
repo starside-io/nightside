@@ -1,6 +1,6 @@
 # Security policy
 
-Nightside 1.0.0 is released, on specification draft 2. It carries the 0.7 work and the 0.8 work together: there was no 0.7.0 or 0.8.0 release, only release candidates (0.7.0-rc.1, 0.8.0-rc.1 and 0.8.0-rc.2). Wire version 1 and the public API (the crates, the npm packages and the CLI) are stable from 1.0.0.
+Nightside 1.0.0 is released, on specification draft 2. Wire version 1 and the public API (the crates, the npm packages and the CLI) are stable from 1.0.0.
 
 Nothing in this repository has been audited by an outside party. There was no outside audit before 1.0, and 1.0.0 shipped without one.
 
@@ -8,7 +8,7 @@ Do not rely on it to protect sources yet.
 
 ## Supported versions
 
-1.0.x is supported: only the latest 1.0.x release gets security fixes, and a fix ships as a new release. Older releases and release candidates get none.
+1.0.x is supported: only the latest 1.0.x release gets security fixes, and a fix ships as a new release. Older releases get none.
 
 ## Reporting a vulnerability
 

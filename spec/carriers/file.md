@@ -1,6 +1,6 @@
 # File carrier
 
-File carrier for wire version 1. Sections E1 to E8 below are normative for wire version 1 and built in 0.5. Normative together with [spec/schema.md](../schema.md), [spec/sealing.md](../sealing.md) and [spec/armor.md](../armor.md).
+File carrier for wire version 1. Sections E1 to E8 below are normative for wire version 1 and built. Normative together with [spec/schema.md](../schema.md), [spec/sealing.md](../sealing.md) and [spec/armor.md](../armor.md).
 
 ## Scope
 
@@ -126,7 +126,7 @@ Test vectors for the file carrier are under `test-vectors/v1/file/`, with an `in
 
 ## Decisions
 
-The owner answers by number. Taken as defaults for 0.5 under the owner's standing instruction; each can be overturned by number.
+The owner answers by number. Taken as defaults under the owner's standing instruction; each can be overturned by number.
 
 | # | Decision | Draft proposes | Alternatives | Why |
 |---|---|---|---|---|

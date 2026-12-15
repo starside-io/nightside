@@ -2,7 +2,7 @@
 
 The reference self-hosted drop of the HTTP carrier (`spec/carriers/http.md`): one binary, a folder, no database. It serves the owner's signed descriptor, takes sealed envelopes from senders, whole or as uploads in chunks, and answers the owner's signed inbox, fetch, head, chunk and ack calls. It never holds a private key and has no option to load one.
 
-The released packages are 1.0.0, which carries the 0.7 work and the 0.8 work together (there was no 0.7.0 or 0.8.0 release, only release candidates). The 0.3 work and the 0.4 work were released together in 0.4.0 (there was no 0.3.0 release). Uploads (0.3) and receipts and replies (0.4) ship from 0.4.0 on, and so does anything in sections marked "from 0.3" or "from 0.4".
+This page describes version 1.0.0.
 
 Every protocol rule lives in `nightside-carriers` (`http::HttpDrop`, feature `drop`). This crate is the I/O around it: an HTTP/1.1 server on the standard library, a folder store, the clock and an optional log.
 
@@ -22,13 +22,13 @@ nightside-drop --descriptor descriptor.cbor --store /var/lib/nightside --listen 
 | `--no-script` | Offer the no-script paths (H17 to H20): the page at `GET {addr}/paste`, and `POST {addr}/paste` and `POST {addr}/file`, which take a sealed message as an armor block or a `.nightside` file from a plain HTML form. Off by default: all three are 404. See [No-script paths](#no-script-paths). |
 | `--onion-location ADDR` | With `--no-script`: send `Onion-Location` on the no-script pages served through a clearnet `https` address, pointing to `ADDR` and the same endpoint (spec/carriers/onion.md, O7). `ADDR` must be an address of an `onion` carrier of the descriptor with a `.onion` host. |
 | `--form-script FILE`, `--form-wasm FILE` | Serve the form bundle (H21): `nightside-form.js` and `nightside-form.wasm` of `@starside-io/nightside-form`, at `{addr}/nightside-form.js` and `{addr}/nightside-form.wasm`, `Cache-Control: public, max-age=300`. Both or neither. The drop refuses to start unless the descriptor has a `form` hash equal to SHA-256 of the script (decision 48). Off by default: both are 404. |
-| `--form-reply-wasm FILE`, `--form-discovery-wasm FILE` | With `--form-script` and `--form-wasm` only (from 0.4, decision 78): also serve the two modules the form script loads on demand, `nightside-form-reply.wasm` (to open an owner's reply) and `nightside-form-discovery.wasm` (for a key or name address), at `{addr}/nightside-form-reply.wasm` and `{addr}/nightside-form-discovery.wasm`, as `--form-wasm` is served. Each on its own; a path whose file is not given is 404. Read with the same size cap as the other bundle files. Not checked against the descriptor: the pinned script checks the SHA-256 of each before it instantiates it. Give all four files of the form's `dist/` so a form loaded from the drop can open replies and use key and name addresses. |
+| `--form-reply-wasm FILE`, `--form-discovery-wasm FILE` | With `--form-script` and `--form-wasm` only (decision 78): also serve the two modules the form script loads on demand, `nightside-form-reply.wasm` (to open an owner's reply) and `nightside-form-discovery.wasm` (for a key or name address), at `{addr}/nightside-form-reply.wasm` and `{addr}/nightside-form-discovery.wasm`, as `--form-wasm` is served. Each on its own; a path whose file is not given is 404. Read with the same size cap as the other bundle files. Not checked against the descriptor: the pinned script checks the SHA-256 of each before it instantiates it. Give all four files of the form's `dist/` so a form loaded from the drop can open replies and use key and name addresses. |
 | `--no-uploads` | Take no uploads: `POST {addr}/uploads` and every path under `{addr}/uploads/` are 404. Uploads are otherwise on when the descriptor's `limits.message` is larger than its `limits.compact` (decision 51). Reading by head and chunk stays on. See [Uploads](#uploads). |
 | `--max-open-uploads COUNT` | Hold at most COUNT uploads at once; a new upload over it gets 503 `full` (H27). An upload counts until it expires, 25 hours after its open hour at most, committed or not. Default: no cap. Not with `--no-uploads`. |
-| `--no-receipts` | Keep no receipts: file none at commit or ack, and answer `GET {addr}/receipts/{token}` and `POST {addr}/replies/{receipt-id}` with 404, as a drop before 0.4 does. Messages are taken either way. See [Receipts and replies](#receipts-and-replies-from-04). |
-| `--dns-listen ADDR:PORT` | Only in a drop built with the `dns` feature (0.5; the Docker image has it): also answer DNS on ADDR:PORT, UDP and TCP, as the authoritative name server of every zone of the descriptor's `dns` carriers, committing the messages it receives into the same store. See [DNS](#dns-05). |
-| `--dns-rate PER_SECOND`, `--dns-burst COUNT` | With `--dns-listen` (from 0.8): answer each source at most PER_SECOND times a second over UDP on average, in bursts of at most COUNT (spec/carriers/dns.md, N12 rule 3). `0` turns the limit off. Default 50 and 200. See [Limits](#limits-from-08). |
-| `--dns-open-per-source COUNT` | With `--dns-listen` (from 0.8): let each source hold at most COUNT unfinished messages per zone; a first frame over it gets `busy` (N12 rule 4). `0` turns the limit off. Default 8. |
+| `--no-receipts` | Keep no receipts: file none at commit or ack, and answer `GET {addr}/receipts/{token}` and `POST {addr}/replies/{receipt-id}` with 404. Messages are taken either way. See [Receipts and replies](#receipts-and-replies). |
+| `--dns-listen ADDR:PORT` | Only in a drop built with the `dns` feature (the Docker image has it): also answer DNS on ADDR:PORT, UDP and TCP, as the authoritative name server of every zone of the descriptor's `dns` carriers, committing the messages it receives into the same store. See [DNS](#dns). |
+| `--dns-rate PER_SECOND`, `--dns-burst COUNT` | With `--dns-listen`: answer each source at most PER_SECOND times a second over UDP on average, in bursts of at most COUNT (spec/carriers/dns.md, N12 rule 3). `0` turns the limit off. Default 50 and 200. See [Limits](#limits). |
+| `--dns-open-per-source COUNT` | With `--dns-listen`: let each source hold at most COUNT unfinished messages per zone; a first frame over it gets `busy` (N12 rule 4). `0` turns the limit off. Default 8. |
 | `--insecure-test-clock SECONDS` | Test only: every request is handled as if the time were SECONDS. Prints a warning. Never for a real drop. |
 
 At start the drop decodes the descriptor, verifies both owner signatures, refuses a descriptor that offers `secret`, `report`, `hook` or `agent` (H11), and checks every `http` and `onion` address (H2). If any check fails it prints one line, `nightside-drop: refusing to start: <reason>`, and exits with 1. Otherwise it prints:
@@ -71,7 +71,7 @@ A message larger than the compact cap travels in pieces (spec/carriers/http.md H
 - Each new upload gets a random 16-byte generation from the operating system (`getrandom`), stored with it and in its chunks' keys, so chunks of an expired or acknowledged upload, waiting for the sweep, never count for a new upload of the same id (H29).
 - The sweep, at start and every 3,600 seconds, removes expired entries and then the chunks no upload or message holds any more (H29 allows 86,400 seconds).
 
-## Receipts and replies (from 0.4)
+## Receipts and replies
 
 On unless `--no-receipts` (spec/carriers/http.md H32 to H34). A sender who sealed its message with a receipt phrase (spec/sealing.md S17) asks `GET {addr}/receipts/{token}`, with the token its ten words give, whether the owner has the message: 200 with `receipt-state`, `held` until the owner acknowledges it and `acknowledged` after, with the owner's reply once there is one. Every miss is 404 `not-found`: a token that never existed, an expired receipt, and a path that does not even decode as a token get the same answer after the same work (one SHA-256, of a fixed token when the path is not one, and three reads of the store). The owner posts one reply per receipt at `POST {addr}/replies/{receipt-id}`, signed as every owner request; the drop checks owner authentication first, then the steps of H33 in order, verifies the reply's two owner signatures before it stores it, answers a repeat of the same bytes 204 and other bytes 409 `conflict`. The body cap is the compact cap plus 8,192 bytes (270,336 for a compact cap of 262,144). The handler is `nightside-carriers`', shared with `@starside-io/nightside-drop`, and both drops answer the vectors of `test-vectors/v1/http/receipts/` byte for byte.
 
@@ -106,7 +106,7 @@ STORE/a/<64 hex>   acknowledged: empty; the name is the receipt id
 STORE/p/<64 hex>   reply: the reply object as received; the name is the receipt id
 ```
 
-An index value of 4 bytes, as every store written before 0.3 holds, reads the same as before; sizes above 4 GiB, which no 4-byte value can hold, are written in 8 bytes. A listing of one upload's chunks, to build its state at open and to check it at commit, reads that upload's directory only.
+Index values of 4 bytes are read as well as 8-byte ones; sizes above 4 GiB, which no 4-byte value can hold, are written in 8 bytes. A listing of one upload's chunks, to build its state at open and to check it at commit, reads that upload's directory only.
 
 Each file starts with `be(expiry, 8)`, then the value. Directories are 0700 and files 0600. Nothing taken from a request other than the key ever becomes a path.
 
@@ -133,7 +133,7 @@ H14 allows the commit hour and nothing finer. The drop sets each new file's acce
 
 These fall under the specification's "What a drop cannot control". Put the store on an encrypted volume, mount it `noatime`, and keep it out of backups.
 
-## DNS (0.5)
+## DNS
 
 The `dns` feature, off by default and adding no crate, builds the DNS carrier's name server (spec/carriers/dns.md, N4): `cargo install nightside-drop --features dns`. With `--dns-listen 0.0.0.0:53` the drop answers frame queries for the zones of the descriptor's `dns` carriers, joins each message, checks it exactly as `POST {addr}/messages` does and commits it into the same store, so the owner reads it with `nightside inbox` over the drop's `http` or `onion` address. It refuses to start if the descriptor lists no `dns` carrier; `nightside descriptor` already refuses a `dns` carrier without an `http` or `onion` one. On start it also prints `dns listening ADDR:PORT`.
 
@@ -141,7 +141,7 @@ To delegate a zone, add `NS` records for it in the parent zone that point to a h
 
 Assemblies are kept in memory only, at most 64 open and 4,096 done per zone, each for 600 seconds; nothing about a frame is written to the store or the log. With `--log`, one line per frame: the hour, `dns` and the answer text, never a query name, a resolver address or a tag.
 
-### Limits (from 0.8)
+### Limits
 
 The name server applies the abuse limits of spec/carriers/dns.md, N12:
 
@@ -191,7 +191,7 @@ The brief for this crate named `tiny_http` 0.12.0. It is not used: with it, one 
 ## Not implemented
 
 - TLS: in front, as above.
-- Rate limiting of HTTP requests (429 `busy`): not built. The carriers handler leaves it to the caller; this drop does none. The DNS name server has its own limits (see [Limits](#limits-from-08)).
+- Rate limiting of HTTP requests (429 `busy`): not built. The carriers handler leaves it to the caller; this drop does none. The DNS name server has its own limits (see [Limits](#limits)).
 - SQLite: the store is a folder.
 - Tor: run an onion service in front; the drop does not embed one.
 - ETag and 304 for the descriptor and the form bundle (H5, H21 MAY).

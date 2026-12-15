@@ -8,7 +8,7 @@ Based on each project's public documentation as of 2026. Details change; check b
 
 | System | Open protocol | Sealed before upload | Anonymous sender | Works with JS off | Large files | Reply to anonymous | Runs serverless | Copies on several servers | Many uses |
 |---|---|---|---|---|---|---|---|---|---|
-| Nightside | Yes | Yes | Yes | Yes, CLI paste | Yes | Yes | Yes | Yes, as several drops (from 0.6) | Yes |
+| Nightside | Yes | Yes | Yes | Yes, CLI paste | Yes | Yes | Yes | Yes, as several drops | Yes |
 | SecureDrop | No, an app | On the server | Yes | Yes | Yes | Yes | No | No | Tips only |
 | Hush Line | No, an app | In browser or server | Yes | Partly | Limited | Limited | No | No | Tips only |
 | GlobaLeaks | No, an app | On the server | Yes | Partly | Yes | Yes | No | No | Reports |
@@ -30,12 +30,12 @@ Based on each project's public documentation as of 2026. Details change; check b
 - One open envelope format across HTTP, onion, DNS and files
 - Serverless deployment for a full tip line
 - Lazy multi-part downloads from untrusted senders
-- One message held by several independent drops at once (built in 0.6)
+- One message held by several independent drops at once
 - One protocol for tips, secrets, files, forms, reports and agents
 
 ## Gaps that become plugins
 
-The protocol stays small. Everything else plugs in at one of six points. Which of them exist as interfaces today, and the processor, which 0.7 defines, are in [spec/plugins.md, P1 to P5](../../spec/plugins.md#plugin-points-p1): built in 0.7, where `@starside-io/nightside-mcp` runs the owner's processors.
+The protocol stays small. Everything else plugs in at one of six points. Which of them exist as interfaces today, and the processor, are in [spec/plugins.md, P1 to P5](../../spec/plugins.md#plugin-points-p1); `@starside-io/nightside-mcp` runs the owner's processors.
 
 | Plugin point | Runs where | Fills the gap | Examples |
 |---|---|---|---|

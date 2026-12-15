@@ -2,7 +2,7 @@
 
 The DNS carrier for Nightside ([spec/carriers/dns.md](https://github.com/starside-io/nightside/blob/main/spec/carriers/dns.md)): a small sealed message (at most 4,096 bytes) sent as DNS queries for names under a zone delegated to the drop, and, at `@starside-io/nightside-carrier-dns/server`, the name server that assembles the queries and hands each envelope to the drop's commit function.
 
-New in 0.5.0, the first version published to npm.
+Version 1.0.0.
 
 ESM only, no side effects, no runtime dependency: the DNS message codec is its own.
 

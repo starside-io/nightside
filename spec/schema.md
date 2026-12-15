@@ -72,7 +72,7 @@ hpke-public = {
 | Signature algorithm | COSE algorithm value, int | A real registry exists (IANA COSE Algorithms). Ed25519 is -19, ML-DSA-87 is -50. |
 | Profile id | uint 1 to 7 | Fixed set from the profile table. One byte, and no spelling variants. |
 | Part kind | uint 1 to 5 | Fixed set. One byte. |
-| Carrier kind | uint 1 to 4 | Fixed set. I2P gets a number when it ships. The file, QR and folder carriers of 0.5 get none: they are never listed in a descriptor (decision 42). |
+| Carrier kind | uint 1 to 4 | Fixed set. I2P gets a number when it ships. The file, QR and folder carriers get none: they are never listed in a descriptor (decision 42). |
 | Gate kind | uint 1 to 2 | Fixed set. |
 | Sealing mode | uint, 1 is edge | Absent means sealed by the sender (browser, CLI, or the owner's own onion service). |
 | Message type | text, `name/vN` | Open namespace with no registry. Owners and profiles add their own. |
@@ -137,7 +137,7 @@ profile-rules = {
 | 6 | limits | limits | yes | Size limits in bytes. `compact` is the largest compact envelope a drop takes in one request; `message` is the largest message, counted as the length of its compact envelope whichever way it travels, as one request or as an upload (decision 38; [spec/carriers/http.md, H23](carriers/http.md#multi-part-messages-h23)). |
 | 7 | accepts | [+ msg-type] | yes | Message types the owner takes. |
 | 8 | profiles | profiles | yes | Profiles the drop offers, with optional ttl and archive overrides. |
-| 9 | form | sha256 | no | SHA-256 of the published form script file, its SRI digest ([spec/carriers/http.md, H16](carriers/http.md#browser-form-in-01-h16)). |
+| 9 | form | sha256 | no | SHA-256 of the published form script file, its SRI digest ([spec/carriers/http.md, H16](carriers/http.md#browser-form-h16)). |
 | 10 | sig | owner-sig | yes | Owner signatures. |
 
 Recipient: 1 `kid`, 2 `keys`. Carrier: 1 `kind`, 2 `addrs`, 3 `max`. Limits: 1 `compact`, 2 `message`. Profile rules: 1 `ttl`, 2 `archive`.
@@ -150,7 +150,7 @@ Recipient: 1 `kid`, 2 `keys`. Carrier: 1 `kind`, 2 `addrs`, 3 `max`. Limits: 1 `
 
 **The `dns` kind.** For carrier kind `dns`, each entry of `addrs` is a zone as [spec/carriers/dns.md, N2](carriers/dns.md#address-in-the-descriptor-n2) defines it: a DNS name in A-label form, all lowercase, with no trailing dot, of at most 100 characters.
 
-**The `relay` kind.** Informative: the `relay` carrier kind (4) is a reserved name. No relay carrier is specified, and 0.6 does not use it: several drops are `http` or `onion` carriers ([spec/archive.md](archive.md#several-drops-one-inbox-06)).
+**The `relay` kind.** Informative: the `relay` carrier kind (4) is a reserved name. No relay carrier is specified, and several drops do not use it: they are `http` or `onion` carriers ([spec/archive.md](archive.md#several-drops-one-inbox)).
 
 **Compact cap.** A sender MUST NOT send a compact envelope larger than `limits.compact`, or larger than the `max` of the carrier entry it sends through when that entry has one: the compact cap of [spec/carriers/http.md, H6](carriers/http.md#sending-post-addrmessages-h6) step 3 (decision 23 there).
 
@@ -329,9 +329,9 @@ The header inside the envelope is encoded exactly as it is hashed, so the envelo
 
 ## Receipt
 
-Built in 0.4. The header's `receipt` (key 3) and the manifest's `reply` (key 4) are the fields wire version 1 already reserved for receipts and replies; 0.4 uses them as they are, and adds no field.
+The header's `receipt` (key 3) and the manifest's `reply` (key 4) are the fields wire version 1 reserves for receipts and replies; they add no field.
 
-- `receipt`, when a sender sets it, is the 32-byte receipt id derived from a ten-word receipt phrase ([spec/sealing.md, S17](sealing.md#receipt-phrase-receipt-token-and-receipt-id-s17), decisions 39 and 40). The decoder still takes any byte string, so every message valid in 0.3 stays valid; a drop files a receipt only for a 32-byte id and otherwise ignores the field, as it always has ([spec/carriers/http.md, H32](carriers/http.md#receipts-get-addrreceiptstoken-h32)).
+- `receipt`, when a sender sets it, is the 32-byte receipt id derived from a ten-word receipt phrase ([spec/sealing.md, S17](sealing.md#receipt-phrase-receipt-token-and-receipt-id-s17), decisions 39 and 40). The decoder takes any byte string; a drop files a receipt only for a 32-byte id and otherwise ignores the field, as it always has ([spec/carriers/http.md, H32](carriers/http.md#receipts-get-addrreceiptstoken-h32)).
 - `reply` is the one-time reply public key derived from the same phrase (S18), set only when `receipt` is set.
 - The reply is a sealed message of its own, carried with the owner's signature (S19) in a `reply` object ([spec/carriers/http.md, H33](carriers/http.md#replies-post-addrrepliesreceipt-id-h33), decision 41).
 
@@ -393,13 +393,13 @@ Proposal, in the TLSA and SSHFP style: the owner fingerprint is SHA-256 over the
 _nightside.tips.example.com.  TXT  "v=ns1; k=abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst; d=https://drop.example.com/v1"
 ```
 
-The record's name, its full grammar and the key address are specified for 0.4 in [spec/discovery.md, D2 and D3](discovery.md#key-address-d2). The six words stay out of 0.4 (spec/discovery.md, Design intent).
+The record's name, its full grammar and the key address are specified in [spec/discovery.md, D2 and D3](discovery.md#key-address-d2). The six words are not specified (spec/discovery.md, Design intent).
 
 ## Open decisions
 
 The owner answers by number.
 
-The owner accepted decisions 1 to 37 as proposed for wire version 1. Decision 38 is a default taken for 0.3, decisions 39 to 41 defaults taken for 0.4, decision 42 a default taken for 0.5, and decision 43 a default taken for 1.0, under the owner's standing instruction, with no change to the wire format; each can be overturned by number.
+The owner accepted decisions 1 to 37 as proposed for wire version 1. Decisions 38 to 43 are defaults taken under the owner's standing instruction, with no change to the wire format; each can be overturned by number.
 
 | # | Decision | Draft proposes | Alternatives | Why |
 |---|---|---|---|---|
@@ -444,26 +444,26 @@ The owner accepted decisions 1 to 37 as proposed for wire version 1. Decision 38
 | 39 | Receipt phrase | Ten words from the EFF large wordlist, about 129 bits, with the derivations of spec/sealing.md S17 | Six to eight words with a slow password hash; a random file; a 16-byte value shown as base32 | No password hash in the tree, so the phrase itself carries the entropy against an offline search by anyone holding the header; words survive being written on paper |
 | 40 | Receipt id | Exactly 32 bytes when set: SHA-256 of a context string and the receipt token; other lengths still decode and are ignored by drops | 16 bytes; the token itself | Large enough to be a lookup key with no collisions; the drop checks the token against it without the header ever carrying the token |
 | 41 | Reply object | `[envelope, owner-sig]`: the reply's compact envelope and the owner's signature over it (spec/sealing.md S19); no new field in the header or manifest | A signature part inside the sealed reply; no signature | The sender checks the owner before opening anything; the drop checks it too and refuses forgeries |
-| 42 | Carrier kinds for 0.5 | `dns` (3) as already registered, its `addrs` a zone ([spec/carriers/dns.md, N2](carriers/dns.md#address-in-the-descriptor-n2)); the file, QR and folder carriers get no carrier kind and are never listed in `carriers` | Register `file`, `qr` and `folder` as kinds 5, 6 and 7 | A file or a QR code has no address to send to, and a folder's path means something only where it is mounted and would show internal names in a public descriptor; any sealed message reaches the owner by those carriers whatever the descriptor lists; and a new kind is a value every 0.4 decoder rejects, so a descriptor listing one would be refused whole (test vector `invalid/descriptor-unknown-carrier-kind`) |
+| 42 | Carrier kinds for the file, QR, folder and DNS carriers | `dns` (3) as already registered, its `addrs` a zone ([spec/carriers/dns.md, N2](carriers/dns.md#address-in-the-descriptor-n2)); the file, QR and folder carriers get no carrier kind and are never listed in `carriers` | Register `file`, `qr` and `folder` as kinds 5, 6 and 7 | A file or a QR code has no address to send to, and a folder's path means something only where it is mounted and would show internal names in a public descriptor; any sealed message reaches the owner by those carriers whatever the descriptor lists; and a new kind is a value every older decoder rejects, so a descriptor listing one would be refused whole (test vector `invalid/descriptor-unknown-carrier-kind`) |
 | 43 | Descriptor serial or expiry at 1.0 | Not part of wire version 1: decision 19 stands for wire version 1, and a serial or an expiry is deferred to a later wire version | Add a serial or an expiry to wire version 1 before 1.0 | Decision 35 rejects an unknown key in every object for wire version 1, so a new descriptor field needs a new `v`; adding one to wire version 1 would change its rules and its test vectors, which 1.0.0 keeps stable. The replay of an older signed descriptor that decision 19 names stays possible until a later wire version adds one; a descriptor is cached for at most 5 minutes (spec/carriers/http.md, decision 28) |
 
 ## Deferred
 
-Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE parameters and content key wrapping (S1, S2), and the padding scheme (S6, S11, S14) are resolved in [spec/sealing.md](sealing.md#decisions). The bytes the form hash covers are resolved in [spec/carriers/http.md, H16](carriers/http.md#browser-form-in-01-h16). The armor text block is specified for 0.2 in [spec/armor.md](armor.md), with no header lines (armor decision 2); it wraps the compact envelope's bytes and changes nothing in this document. The upload API's request and response bodies are specified for 0.3 in [spec/carriers/http.md, H23 to H28](carriers/http.md#multi-part-messages-h23): they carry the header, the chunks and part 0 exactly as this document defines them, and add no field to any object here. Which bytes `limits.message` counts is decision 38. Receipts, the reply key and replies are specified for 0.4 ([Receipt](#receipt); spec/sealing.md, S17 to S19), and the DNS record grammar and key addresses in [spec/discovery.md](discovery.md).
+Part key derivation, chunk nonces, AAD and the final-chunk marker (S4, S5), HPKE parameters and content key wrapping (S1, S2), and the padding scheme (S6, S11, S14) are resolved in [spec/sealing.md](sealing.md#decisions). The bytes the form hash covers are resolved in [spec/carriers/http.md, H16](carriers/http.md#browser-form-h16). The armor text block is specified in [spec/armor.md](armor.md), with no header lines (armor decision 2); it wraps the compact envelope's bytes and changes nothing in this document. The upload API's request and response bodies are specified in [spec/carriers/http.md, H23 to H28](carriers/http.md#multi-part-messages-h23): they carry the header, the chunks and part 0 exactly as this document defines them, and add no field to any object here. Which bytes `limits.message` counts is decision 38. Receipts, the reply key and replies are specified in this document ([Receipt](#receipt); spec/sealing.md, S17 to S19), and the DNS record grammar and key addresses in [spec/discovery.md](discovery.md).
 
 | What | Needed by |
 |---|---|
 | Manifest padding | Not in wire version 1 (spec/sealing.md, S6) |
 | Optional cover padding to a fixed message size | Not in wire version 1 (spec/sealing.md, S14) |
 | Read once for the `file` profile, and who sets it (decision 36) | When the `file` profile ships |
-| Proof of work algorithm and gate bytes, and the descriptor's `abuse` field (difficulty). Not in 0.1 ([spec/carriers/http.md](carriers/http.md#sender-gate-in-01-h12), decision 19). If the gate specification fixes difficulty per profile, the `abuse` field is not needed at all | A gate specification, before `contact` requires proof of work |
+| Proof of work algorithm and gate bytes, and the descriptor's `abuse` field (difficulty). Not specified ([spec/carriers/http.md](carriers/http.md#sender-gate-h12), decision 19). If the gate specification fixes difficulty per profile, the `abuse` field is not needed at all | A gate specification, before `contact` requires proof of work |
 | Invite token format | Before the `secret` profile ships |
-| `ref` part target format | After 0.3: multi-part messages do not need it ([spec/carriers/http.md, H31](carriers/http.md#paths-without-scripts-and-the-browser-form-h31)) |
-| Six words for checking the owner key by eye | Not in 0.4 (spec/discovery.md, Design intent) |
+| `ref` part target format | Not needed: multi-part messages do not need it ([spec/carriers/http.md, H31](carriers/http.md#paths-without-scripts-and-the-browser-form-h31)) |
+| Six words for checking the owner key by eye | Not specified (spec/discovery.md, Design intent) |
 | A slow password hash for a shorter receipt phrase | A primitive outside the tree; an owner decision (spec/sealing.md, S17) |
-| Replies to a reply, and replies larger than the compact cap | After 0.4 |
+| Replies to a reply, and replies larger than the compact cap | Not specified |
 | I2P carrier kind. The file, QR and folder carriers need none (decision 42) | When I2P ships |
-| Sending one message to several drops, and merging them on the owner side | Specified for 0.6 with no change to this schema ([spec/carriers/http.md, H36 to H43](carriers/http.md#several-drops-h36)), built in 0.6. Erasure coding, witness logs and Nostr wrapping are not planned |
+| Sending one message to several drops, and merging them on the owner side | Specified with no change to this schema ([spec/carriers/http.md, H36 to H43](carriers/http.md#several-drops-h36)), and built. Erasure coding, witness logs and Nostr wrapping are not planned |
 | SLH-DSA, for a signature made rarely and kept for a long time | No version: nothing signs with it today, release signatures are Sigstore attestations, and witness logs are not planned |
 | Descriptor serial or expiry (decision 19) | Not in wire version 1; a later wire version (decision 43) |
 | Test vectors | From code, in `test-vectors/` |

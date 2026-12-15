@@ -36,13 +36,13 @@ Not built: the `secret` profile needs an invite token a drop cannot check yet, s
 
 *contact/v1*
 
-A visitor writes from your site. Emissary on your Mac collects it and sorts it with Fellowship and Reverie: known people, work, spam. What Nightside gives for this (message references, labels, events and the tools) is built in 0.7, in `@starside-io/nightside-mcp` ([spec/plugins.md, P13 and P14](../../spec/plugins.md#context-from-other-modules-p14)); the sorting is Emissary's.
+A visitor writes from your site. Emissary on your Mac collects it and sorts it with Fellowship and Reverie: known people, work, spam. What Nightside gives for this (message references, labels, events and the tools) is in `@starside-io/nightside-mcp` ([spec/plugins.md, P13 and P14](../../spec/plugins.md#context-from-other-modules-p14)); the sorting is Emissary's.
 
 ### Regulated whistleblowing channel
 
 *tip/v1 · archive*
 
-A company runs its legally required reporting channel on several independent drops (from 0.6), so a report survives losing all but one of them.
+A company runs its legally required reporting channel on several independent drops, so a report survives losing all but one of them.
 
 ### Webhook inbox for local apps
 
@@ -82,13 +82,13 @@ A short sealed note leaves a network that blocks everything but name lookups.
 
 *agent/v1 · signed sender*
 
-Another person's agent drops a signed proposal; your Emissary answers through the reply channel. An agent's reply tool is built in 0.7 ([spec/plugins.md, P9](../../spec/plugins.md#nightsidereply)), off unless the owner turns it on; the `agent` profile and signed sender keys are not built ([spec/carriers/http.md, Deferred](../../spec/carriers/http.md#deferred)).
+Another person's agent drops a signed proposal; your Emissary answers through the reply channel. An agent's reply tool is built ([spec/plugins.md, P9](../../spec/plugins.md#nightsidereply)), off unless the owner turns it on; the `agent` profile and signed sender keys are not built ([spec/carriers/http.md, Deferred](../../spec/carriers/http.md#deferred)).
 
 ### Human rights documentation
 
 *evidence/v1 · archive*
 
-Field teams upload footage over Tor to several independent drops (from 0.6), so evidence survives a shutdown of all but one.
+Field teams upload footage over Tor to several independent drops, so evidence survives a shutdown of all but one.
 
 ### Offline handoff
 

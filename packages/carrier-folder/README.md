@@ -2,7 +2,7 @@
 
 The folder carrier for Nightside, for Node: senders write sealed messages into a shared folder (a network share, a synced folder, a mounted bucket, a USB stick) as `{id}.nightside`, and the owner reads, stores and removes them. There is no server: the file system is the carrier. See [spec/carriers/folder.md](https://github.com/starside-io/nightside/blob/main/spec/carriers/folder.md).
 
-New in 0.5.0, the first version published to npm.
+Version 1.0.0.
 
 ESM only, Node only (it uses `node:fs`), no side effects at import. Its only runtime dependency is `@starside-io/nightside`, whose WebAssembly build decodes envelopes and computes envelope ids (the public `envelopeId` of `@starside-io/nightside/armor`): nothing is decoded or hashed in JavaScript.
 
