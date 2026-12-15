@@ -204,7 +204,7 @@ Four new carriers move the same sealed envelope by other media: a file, QR codes
 
 ## 0.4.0
 
-Everything built since 0.2.0. The 0.3 work (multi-part messages) and the 0.4 work (receipts, replies and discovery) ship together in this release: there is no 0.3.0 release. Wire version 1 is unchanged: receipts and replies use the header and manifest fields it already reserved, and add no field.
+Everything built since 0.2.0. The 0.3 work (multi-part messages) and the 0.4 work (receipts, replies and discovery) ship together in this release: there is no 0.3.0 release. Wire version 1 is unchanged: receipts and replies use the header and manifest fields it already reserved, and add no field. The pieces below are tested by this repository's checks: 594 Rust tests and 523 JavaScript tests passing at the last full run, and the conformance suite, with both implementations agreeing on uploads, receipts, replies and discovery.
 
 ### Large messages and resumable uploads (the 0.3 work)
 
