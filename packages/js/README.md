@@ -2,7 +2,7 @@
 
 Seal to a Nightside drop and send it there, and check a receipt and read the owner's reply, from a browser or Node. List, fetch, open, acknowledge and answer what was sent on the owner's own machine (Node or a local application): the owner's keys must not be given to a page served by someone else. All cryptography, all wire encoding, every rule of the HTTP carrier and of discovery run in WebAssembly built from `nightside-core`, `nightside-carriers` and `nightside-discovery`; this package is a thin wrapper with no runtime dependencies.
 
-The released packages are 1.0.0, which carries the 0.7 work and the 0.8 work together (there was no 0.7.0 or 0.8.0 release, only release candidates). The 0.3 work and the 0.4 work were released together in 0.4.0 (there was no 0.3.0 release). `/upload` and chunked reading (0.3), and receipts, replies and `/discovery` (0.4) ship from 0.4.0 on, and so does anything in sections marked "from 0.3" or "from 0.4". The 0.6 work ships from 0.6.0 on, and so does anything in sections marked "from 0.6". The 0.7 work ships from 0.8.0 on, and so does anything in sections and lines marked "from 0.7".
+This page describes version 1.0.0.
 
 ## Install
 
@@ -48,7 +48,7 @@ const { envelope, id } = await seal(drop, {
 - `message` is part 1 (kind `text`) and the manifest body. Each file is the next part (kind `file`), named after `File.name` or the given `name`.
 - `from` is the manifest `from`: the sender details, free text, sealed for the owner only. An empty or whitespace-only string means none, so the manifest has a `from` only when the sender typed one. The spec sets no length limit on it, and none is added here.
 
-- `receipt` (from 0.4): seal with a receipt, on by default for `tip` and `contact` ([Receipts and replies](#receipts-and-replies-from-04)).
+- `receipt`: seal with a receipt, on by default for `tip` and `contact` ([Receipts and replies](#receipts-and-replies)).
 
 Every seal reads 32 bytes from `crypto.getRandomValues` (and 32 more to draw a receipt phrase). If it is missing, `seal` throws; there is no fallback.
 
@@ -80,10 +80,10 @@ const { id, idText } = await send(drop, sealed);
 ```
 
 - `getDescriptor(where)` fetches `/.well-known/nightside` on the origin of a carrier address or an origin, and verifies both owner signatures (and `fingerprint`, if given) before returning. The origin must be `https`, or `http` with a `.onion` host. The result is the same `Drop` as `readDescriptor`'s; `drop.addresses` lists its `http` and `onion` carrier addresses.
-- `send(drop, sealed)` sends compactly only: at an address whose compact cap the envelope is over, it fails there with `over-compact-cap` and nothing is sent to it. To send a message of any size, use `sendMessage` from `@starside-io/nightside/upload` ([Large messages](#large-messages-from-03)).
-- From 0.6, `send(drop, sealed)` verifies the descriptor again and posts the same envelope to every address of `dropAddresses` at once ([Several drops](#several-drops-from-06)). Any 2xx means committed at that address; the body is ignored. It never falls back from `https` to `http`. It resolves to `{ id, idText, committed, tried, addresses }`.
+- `send(drop, sealed)` sends compactly only: at an address whose compact cap the envelope is over, it fails there with `over-compact-cap` and nothing is sent to it. To send a message of any size, use `sendMessage` from `@starside-io/nightside/upload` ([Large messages](#large-messages)).
+- `send(drop, sealed)` verifies the descriptor again and posts the same envelope to every address of `dropAddresses` at once ([Several drops](#several-drops)). Any 2xx means committed at that address; the body is ignored. It never falls back from `https` to `http`. It resolves to `{ id, idText, committed, tried, addresses }`.
 - `send(drop, sealed, { to })`: pass the `to` the user gave (the drop URL given to `getDescriptor`). When its host ends in `.onion` (spec/carriers/onion.md, O4), `send` posts to every `onion` address of the descriptor and fails with `address-refused`, sending nothing, when the descriptor lists none; it never uses an `http` address. An `address` given with an onion `to` must be an `onion` address of the descriptor, or the call fails the same way. Any other `to` changes nothing. An `Onion-Location` header is never read: the addresses come from the signed descriptor only.
-- Every call takes `fetch` (default `globalThis.fetch`), `signal` and, from 0.6, `timeout` (ms for each request; default none), and sends with `redirect: "error"`, `credentials: "omit"`, `cache: "no-store"` and `referrerPolicy: "no-referrer"`. A status that is not the call's success rejects with a `CarrierError` carrying `status`, the error `code` name (H4) when the body is an error, and the drop's `date`.
+- Every call takes `fetch` (default `globalThis.fetch`), `signal` and `timeout` (ms for each request; default none), and sends with `redirect: "error"`, `credentials: "omit"`, `cache: "no-store"` and `referrerPolicy: "no-referrer"`. A status that is not the call's success rejects with a `CarrierError` carrying `status`, the error `code` name (H4) when the body is an error, and the drop's `date`.
 
 ## Inbox
 
@@ -115,7 +115,7 @@ const { id, type, from, body, parts } = await open(envelope, [{ kid, suite: "xwi
 
 Every part is opened and verified before anything is returned. Any failure rejects with one error and no plaintext. `from` is the manifest's sender details, present only when the sender set them.
 
-## Large messages (from 0.3)
+## Large messages
 
 A message whose compact envelope is over the drop's compact cap `C` travels as an upload (spec/carriers/http.md H23 to H27): its header opens the upload, each sealed chunk of 1 MiB goes in its own `PUT`, and part 0, the sealed manifest, commits it. The owner reads it back by head and chunk (H28). Neither side holds a part in memory: a part is sealed and opened one chunk at a time inside WebAssembly, under a handle that never lets a key out.
 
@@ -158,7 +158,7 @@ const { id, idText, mode } = await sendMessage(drop, await sealStream(drop, opti
 });
 ```
 
-- `sendMessage(drop, message)` takes a `SealStream`, or a compact envelope (`seal`'s result or its bytes). From 0.6 it sends to every address `send` uses, at once, each on its own: compactly (`POST {addr}/messages`) when the compact envelope is at most that address's `C`, and as an upload above it (`mode: "upload"` uploads whatever the size). A `SealStream` is sealed once for every address. It resolves and rejects as `send`, with `mode` on each address's outcome, and `mode: "upload"` on the result when any address took an upload.
+- `sendMessage(drop, message)` takes a `SealStream`, or a compact envelope (`seal`'s result or its bytes). It sends to every address `send` uses, at once, each on its own: compactly (`POST {addr}/messages`) when the compact envelope is at most that address's `C`, and as an upload above it (`mode: "upload"` uploads whatever the size). A `SealStream` is sealed once for every address. It resolves and rejects as `send`, with `mode` on each address's outcome, and `mode: "upload"` on the result when any address took an upload.
 - At an address whose message cap `M` (the smaller of `limits.message` and the carrier's `max`) the message is over, it fails with `over-message-cap` and nothing is sent to it.
 - At most 4 `PUT`s are in flight (`concurrency` lowers it). A request is sent again after a network error (an answer cut short included), a 5xx or a 429, with exponential backoff (`retries`, default 6; `delay`, default 500 ms; `maxDelay`, default 30 s), and after the drop's `Retry-After` on a 429 or 503 when it is at most `maxRetryAfter` (default 60 s). A longer `Retry-After` (a full drop sends 3,600) fails the call with the drop's `CarrierError`.
 - A chunk answered 409 `conflict` is fatal: the slot holds other bytes, so the message can never complete; seal it again (a new id). A commit answered 409 `incomplete` opens the upload again and sends what is missing.
@@ -211,7 +211,7 @@ Acknowledging is explicit, as before: `ack` deletes the whole message, every par
 
 One chunk of plaintext (1 MiB) crosses into WebAssembly per call, and one sealed chunk comes back. Sealing and opening a 40 MiB part peaks at about 3.3 MiB of WebAssembly memory for the sender build and 4.4 MiB for the owner build (test/memory.test.js asserts under 8 MiB), whatever the part size. A part of kind `secret` is held whole until accepted (S15).
 
-## Receipts and replies (from 0.4)
+## Receipts and replies
 
 A receipt lets a sender who keeps nothing but ten words come back to the drop, see whether the owner has the message, and read the owner's reply (spec/sealing.md S17 to S19, spec/carriers/http.md H32 to H35).
 
@@ -252,9 +252,9 @@ if (check.reply !== undefined) {
 
 - `acknowledged`: an address says the owner has it;
 - `held`: no address says so, and an address has the message;
-- `unknown`: every address that answered knows no such receipt (a 404). A drop may not keep receipts (a 0.3 drop answers so), the receipt may have expired with the message, or the message never arrived.
+- `unknown`: every address that answered knows no such receipt (a 404). A drop may not keep receipts, the receipt may have expired with the message, or the message never arrived.
 
-An address that cannot be reached or answers another status is skipped; when every address fails, the call rejects with the first one's error. When the owner replied, `reply` is the first reply whose owner signature verifies against the owner keys of the verified descriptor and the phrase's receipt id (S19), then opened with the phrase's reply key (S18): `{ id, type, from, body, parts, profile, suite }`, as `open` gives a message. A reply that does not verify is discarded unopened, and nothing of it is returned; with one address, as before 0.6, it rejects the whole call with `reply-invalid`. Only a reply loads the reply build. The request carries the token, never the phrase; it ties whoever asks to the message, so ask through Tor when the message went through Tor.
+An address that cannot be reached or answers another status is skipped; when every address fails, the call rejects with the first one's error. When the owner replied, `reply` is the first reply whose owner signature verifies against the owner keys of the verified descriptor and the phrase's receipt id (S19), then opened with the phrase's reply key (S18): `{ id, type, from, body, parts, profile, suite }`, as `open` gives a message. A reply that does not verify is discarded unopened, and nothing of it is returned; with one address it rejects the whole call with `reply-invalid`. Only a reply loads the reply build. The request carries the token, never the phrase; it ties whoever asks to the message, so ask through Tor when the message went through Tor.
 
 ### Reply as the owner
 
@@ -278,7 +278,7 @@ if (opened.canReply) {
 
 Measured on 2026-12-10 (gzip): drawing a phrase needs the 7,776-word list (28,015 bytes in the sender build), and sealing with a receipt derives the reply key, which links key generation (16,063 bytes). Both are in the sender build. A separate module for the list would weigh 107,625 bytes, because drawing must also generate the reply key (S18), so the default for `tip` and `contact` would load 80 KB more; a page that sends without a receipt carries the list instead. Verifying and opening a reply needs the decapsulation and opening code, 31,115 bytes in the sender build, or a separate reply build of 204,466 bytes: it is the separate build, loaded only when the drop returns a reply, since a page that only sends never opens one. Deriving from a phrase already in canonical form never needs the list.
 
-## Addresses and discovery (from 0.4)
+## Addresses and discovery
 
 A person can share a drop as a drop URL, a key address or a name address (spec/discovery.md D1):
 
@@ -308,9 +308,9 @@ await send(drop, await seal(drop, { message }), { to });
 
 **What the record can be trusted for (D6).** Without DNSSEC, the record is only as trustworthy as the DNS provider and the path to the DNS over HTTPS server: whoever controls the answer can publish their own `k` and `d`, and `resolve` will then verify a descriptor signed by their key. The record's `k` protects against a hostile host of the drop or of a website, which can change the descriptor but cannot sign it with the owner's keys; it does not protect against a hostile DNS provider. `authenticated` is the AD bit: the server says it validated the answer with DNSSEC; show it. An answer the server reports as bogus (SERVFAIL) is refused with `lookup-failed`, and so is any other DNS error. Anything but exactly one `v=ns1` record is `record-invalid`. A tip line should also publish its fingerprint somewhere independent of its DNS, and senders who can should use the key address, or pass the fingerprint they got elsewhere as `fingerprint`.
 
-## Several drops (from 0.6)
+## Several drops
 
-One sealed message can be held by several independent drops, so it survives the loss of all but one (spec/carriers/http.md H36 to H43). A descriptor lists the drops as addresses; nothing on the wire changes, and each drop is one drop as before. With one address, every call behaves as in 0.5.
+One sealed message can be held by several independent drops, so it survives the loss of all but one (spec/carriers/http.md H36 to H43). A descriptor lists the drops as addresses; nothing on the wire changes, and each drop is one drop. A descriptor with one address works as a single drop.
 
 ### Which addresses
 
@@ -336,7 +336,7 @@ try {
 
 - The message is sealed once and the same envelope, with its one envelope id, goes to every address at once. One address that refuses, fails or hangs never stops the others; `timeout` bounds how long any one request may take.
 - Each entry of `addresses` is `{ address, outcome, error?, mode? }`: `committed` (a 2xx), `refused` (a 4xx other than 429, with its `CarrierError`, such as a 413 `too-large` from a drop with a smaller `max`), or `failed` (too large for that address before anything was sent, no answer, a timeout, a 429 or a 5xx).
-- `minDrops` (default 1; a `RangeError` before anything is sent unless it is a positive safe integer) is how many must commit. With fewer, the call rejects with a `SendError` (`code` `min-drops`) whose `result` holds the same report. With one address that did not commit, it rejects with that address's own error, as before 0.6.
+- `minDrops` (default 1; a `RangeError` before anything is sent unless it is a positive safe integer) is how many must commit. With fewer, the call rejects with a `SendError` (`code` `min-drops`) whose `result` holds the same report. With one address that did not commit, it rejects with that address's own error.
 - The receipt phrase (`sealed.receipt`) is the caller's: show it once when at least one address committed (`committed > 0`, or `e.result.committed > 0` on a `SendError`), even when the send fails for want of `minDrops`, and wipe it otherwise (H38, decision 86).
 - To send again to the addresses that did not commit, call `send` with those in `address`; an address that already has it answers as before (H6).
 
@@ -357,12 +357,12 @@ const { stored, failed, errors } = await collect(
 );
 ```
 
-`collect(drop, owner, keys, store, options)` lists the inbox at every address, keeps one entry per envelope id with the addresses that listed it, and for each id not in `taken` fetches a copy from the first address that listed it (its id checked), opens it and calls `store`: with an `Opened` up to that address's compact cap, or an `OpenedHead` above it, whose parts `store` must read before it resolves, then the id, the address the copy came from and the latest commit hour any address listed for it (from 0.7). Once `store` resolves, the id is added to `taken` with the latest commit hour listed for it, and acknowledged at every address that listed it, failed copies included (H40). An id already in `taken` is acknowledged and not delivered again. Acks are sent at the end, up to 256 per request; one that fails is reported and waits for the next run. `ack: false` acknowledges nothing (the CLI's `--no-ack`); messages are still stored and recorded.
+`collect(drop, owner, keys, store, options)` lists the inbox at every address, keeps one entry per envelope id with the addresses that listed it, and for each id not in `taken` fetches a copy from the first address that listed it (its id checked), opens it and calls `store`: with an `Opened` up to that address's compact cap, or an `OpenedHead` above it, whose parts `store` must read before it resolves, then the id, the address the copy came from and the latest commit hour any address listed for it. Once `store` resolves, the id is added to `taken` with the latest commit hour listed for it, and acknowledged at every address that listed it, failed copies included (H40). An id already in `taken` is acknowledged and not delivered again. Acks are sent at the end, up to 256 per request; one that fails is reported and waits for the next run. `ack: false` acknowledges nothing (the CLI's `--no-ack`); messages are still stored and recorded.
 
 What counts as a failed copy, by error code:
 
 - A failed copy is only one whose bytes fail a check: a `NightsideError` with code `response-invalid` (the id check, or a malformed answer to a fetch) or `open-failed` (the message does not open, or a chunk of a large message fails while `store` reads it). The next address's copy is then tried (H39). An id whose every copy fetched failed goes in `failed` and is not taken. Such a copy is acknowledged where it failed only with `ackFailed: true` (off by default), and never at an address whose copy was not fetched and checked: a lying drop never gets another drop's copy acknowledged unread.
-- Wrong keys are not a failed copy: an open that fails with `reason` `NoMatchingWrap` or `SuiteNotHeld` (no key given matches the header, which the id check already ties to the copy) is reported in `errors` and never acknowledged. From 0.7 an entry of `errors` for a fetch, an open or a `store` also names the envelope `id`, so a caller can list the messages that are not for its keys. A wrong private key under the right kid fails as `open-failed` with `reason` `OpenFailed`, exactly as a tampered chunk does, so the library cannot tell the two apart; that is why `ackFailed` is off unless asked for.
+- Wrong keys are not a failed copy: an open that fails with `reason` `NoMatchingWrap` or `SuiteNotHeld` (no key given matches the header, which the id check already ties to the copy) is reported in `errors` and never acknowledged. An entry of `errors` for a fetch, an open or a `store` also names the envelope `id`, so a caller can list the messages that are not for its keys. A wrong private key under the right kid fails as `open-failed` with `reason` `OpenFailed`, exactly as a tampered chunk does, so the library cannot tell the two apart; that is why `ackFailed` is off unless asked for.
 - Anything else (a 5xx, 429 or 404, a timeout, an abort, a refused address, any other code) is not a failed copy: it is reported in `errors` with its address, the next address's copy is tried, and nothing is acknowledged for it there.
 - An error `store` throws for its own reasons (anything but a `NightsideError` with one of the two codes above, so a disk error) ends that id for this run: it is reported once, nothing is recorded and nothing is acknowledged anywhere, and the next run delivers it again.
 
@@ -370,14 +370,14 @@ What counts as a failed copy, by error code:
 
 `inbox`, `fetchMessage`, `fetchHead`, `fetchChunk` and `ack` stay one address per call (the first `http` address by default), for callers that collect their own way.
 
-### Upgrading from 0.5
+### One address or several
 
-- `send` and `sendMessage` send to every `http` address (every `onion` address for an onion `to`) where 0.5 used the first. Pass `address` to keep one address. Their result gains `committed`, `tried` and `addresses`; `id` and `idText` are unchanged. A failure at one of several addresses no longer rejects: check `committed`, or set `minDrops`. When none commits, the rejection is a `SendError` (with one address, its own error, as before).
-- `checkReceipt` and `postReply` ask and post at every address. `postReply` now resolves to the report in place of `undefined`, and a 404 or 409 at one of several addresses no longer rejects.
-- `createUpload` uses the first address of `dropAddresses`, as before; use `createUploads` or `sendMessage` for every address.
-- `SendOptions.address`, `CheckReceiptOptions.address` and `UploadOptions.address` also take a list. `Upload.send()` resolves to `{ id, idText }` (the new type `EnvelopeId`).
+- `send` and `sendMessage` send to every `http` address (every `onion` address for an onion `to`). Pass `address` to send to one address, or to a list. A failure at one of several addresses does not reject: check `committed`, or set `minDrops`. When none commits, the rejection is a `SendError` (with one address, that address's own error).
+- `checkReceipt` and `postReply` ask and post at every address. `postReply` resolves to the report, and a 404 or 409 at one of several addresses does not reject.
+- `createUpload` uses the first address of `dropAddresses`; use `createUploads` or `sendMessage` for every address.
+- `SendOptions.address`, `CheckReceiptOptions.address` and `UploadOptions.address` take one address or a list. `Upload.send()` resolves to `{ id, idText }` (the type `EnvelopeId`).
 
-## Key file, reply-to file and descriptor (from 0.7)
+## Key file, reply-to file and descriptor
 
 For an owner's own program on the owner's machine, such as the MCP server of `@starside-io/nightside-mcp` (spec/plugins.md, P8 to P10). None of them reads or writes a file: the caller does.
 
@@ -457,7 +457,7 @@ try {
 | `doh-required`         | `resolve`: a name address without an `https` `doh` server; nothing was looked up                                                   |
 | `internal`             | Anything else, including a failure of the WebAssembly module itself                                                                |
 
-From 0.4 a `NightsideError` may also have a `reason`: the name of the nightside-core or nightside-discovery rule that failed (`InvalidPhrase`, `SignatureInvalid`, `ReplyShape`, `ServFail`, `Rcode(5)`, `PinMismatch`), for callers that need the exact rule. A fingerprint mismatch in `resolve` is a `FingerprintMismatchError`, a `NightsideError` with `expected` and `found`.
+A `NightsideError` may also have a `reason`: the name of the nightside-core or nightside-discovery rule that failed (`InvalidPhrase`, `SignatureInvalid`, `ReplyShape`, `ServFail`, `Rcode(5)`, `PinMismatch`), for callers that need the exact rule. A fingerprint mismatch in `resolve` is a `FingerprintMismatchError`, a `NightsideError` with `expected` and `found`.
 
 A status from the drop that is not the call's success is a `CarrierError` instead (see [Send](#send)): its `code` is the drop's H4 error code name, such as `suite` or `too-large`. Errors that never reach WebAssembly (a network failure, an abort, `crypto.getRandomValues` missing, a compact cap or a size that is not a non-negative safe integer) are plain `Error`s. `part-size`, `handle-invalid` and `over-message-cap` may also come from the wrapper itself, as `NightsideError`s. A `CarrierError` also carries the drop's `retryAfter`, when the response exposes it.
 
@@ -478,7 +478,7 @@ setSenderWasm(async () => {
 
 ## Limits of this version
 
-- `seal` reads every file fully into memory and returns the whole envelope, and `open` takes the whole envelope: a message must fit in memory several times over (the WebAssembly memory is at most 4 GiB). For large messages use `sealStream`, `sendMessage` and `readMessage` ([Large messages](#large-messages-from-03)).
+- `seal` reads every file fully into memory and returns the whole envelope, and `open` takes the whole envelope: a message must fit in memory several times over (the WebAssembly memory is at most 4 GiB). For large messages use `sealStream`, `sendMessage` and `readMessage` ([Large messages](#large-messages)).
 - Chunks of a part are fetched one at a time, in order; no parallel download yet.
 - `seal` does not enforce the descriptor's size limits, as in the CLI; `send` refuses an envelope over the compact cap.
 - The URL of each request goes through `fetch`, which normalizes it (WHATWG URL). An address whose path `fetch` would rewrite (dot segments, some percent-encodings) cannot be used for owner calls: the drop compares the signed target with the target it receives.

@@ -1,6 +1,6 @@
 # Folder carrier
 
-Folder carrier for wire version 1. Sections F1 to F9 below are normative for wire version 1 and built in 0.5. Normative together with [spec/schema.md](../schema.md) and [spec/sealing.md](../sealing.md).
+Folder carrier for wire version 1. Sections F1 to F9 below are normative for wire version 1 and built. Normative together with [spec/schema.md](../schema.md) and [spec/sealing.md](../sealing.md).
 
 ## Scope
 
@@ -126,7 +126,7 @@ Test vectors for the folder carrier are under `test-vectors/v1/folder/`, with an
 
 ## Decisions
 
-The owner answers by number. Taken as defaults for 0.5 under the owner's standing instruction; each can be overturned by number.
+The owner answers by number. Taken as defaults under the owner's standing instruction; each can be overturned by number.
 
 | # | Decision | Draft proposes | Alternatives | Why |
 |---|---|---|---|---|
@@ -135,8 +135,8 @@ The owner answers by number. Taken as defaults for 0.5 under the owner's standin
 | 3 | Form in the folder | Binary only | Binary or armor | One form to write and to check; armor is for pasting, and a folder is not pasted into |
 | 4 | Acknowledgement | The owner removes the file once stored locally; no ack file, no move to a "read" folder | An ack file next to the message; moving read files to a subfolder | A removed file is the plainest signal a file system has and leaves nothing behind in the folder; an ack file is one more file that says when the owner read it |
 | 5 | Descriptor in the folder | Optional `nightside-descriptor.cbor`, verified and pinned like any descriptor | No descriptor in the folder; a descriptor required | Lets people who share a folder find the keys where they write, without trusting the folder for them |
-| 6 | Folder in the descriptor | Not listed; no carrier kind | A `folder` carrier kind with a path or URL address | A path in a public descriptor shows internal names to everyone; a new kind would make every 0.4 decoder reject the whole descriptor (spec/schema.md, decision 42) |
-| 7 | Replies on a folder | None in 0.5 | The owner writes a sealed reply file into the folder under the receipt id | A folder has no receipt to file a reply under |
+| 6 | Folder in the descriptor | Not listed; no carrier kind | A `folder` carrier kind with a path or URL address | A path in a public descriptor shows internal names to everyone; a new kind would make every older decoder reject the whole descriptor (spec/schema.md, decision 42) |
+| 7 | Replies on a folder | None | The owner writes a sealed reply file into the folder under the receipt id | A folder has no receipt to file a reply under |
 | 8 | File times in F4 | Shown only, except the modification time in the two 86,400-second rules (steps 3 and 6) | No age rules; a creation time | A reader needs some age to tell a file still arriving from one that never will, and the modification time is the one every file system and sync tool keeps |
 
 ## Sources

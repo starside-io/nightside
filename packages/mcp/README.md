@@ -2,7 +2,7 @@
 
 The owner's Nightside operations as tools for an agent: a stdio MCP server that runs on the owner's machine next to the owner's key file, and the same tools as plain data and functions for an app that mounts them itself, such as a plugin-seed app. It lists what the drops hold, collects and opens messages into a folder on this machine, reads them back, labels them, and, only when the owner turns it on, acknowledges messages and answers them. See [spec/plugins.md](https://github.com/starside-io/nightside/blob/main/spec/plugins.md), P6 to P17.
 
-New in 0.7, first released in 1.0.0 (there was no 0.7.0 or 0.8.0 release, only release candidates). ESM only, Node only, no side effects at import. Its only runtime dependency is `@starside-io/nightside`: all cryptography, key file decoding, descriptor checks and owner requests run in its WebAssembly build. The server speaks JSON-RPC over stdio itself, with no MCP SDK and no schema library.
+Version 1.0.0. ESM only, Node only, no side effects at import. Its only runtime dependency is `@starside-io/nightside`: all cryptography, key file decoding, descriptor checks and owner requests run in its WebAssembly build. The server speaks JSON-RPC over stdio itself, with no MCP SDK and no schema library.
 
 ## Install
 
@@ -76,7 +76,7 @@ The folder is the layout `nightside inbox --out-dir` writes, so the CLI and the 
 | `{id}/message.json` | Server         | The checked facts and the sender data of the manifest                    |
 | `{id}/results.json` | Server         | The processors' results and the agent's labels                           |
 
-From 0.8 the server writes a message into a working directory of its own, `{id}.collect-{r}` (`{r}` 16 random hex characters, new for each attempt), and gives it the name `{id}` by one rename once every part and `message.json` are written. It never touches `{id}.partial`, the CLI's resume cache. If another writer stored `{id}` first, its rename loses: it removes its working directory and counts the message as already stored. Each `nightside_collect` call first removes any `{id}.collect-{r}` last changed more than a day ago, which only a crashed server leaves (spec/plugins.md, P10). A message the CLI stored has no `message.json`: the tools show its parts by number, treat its profile as unknown, and do not show it. The folder holds no key, no drop address and no receipt phrase.
+The server writes a message into a working directory of its own, `{id}.collect-{r}` (`{r}` 16 random hex characters, new for each attempt), and gives it the name `{id}` by one rename once every part and `message.json` are written. It never touches `{id}.partial`, the CLI's resume cache. If another writer stored `{id}` first, its rename loses: it removes its working directory and counts the message as already stored. Each `nightside_collect` call first removes any `{id}.collect-{r}` last changed more than a day ago, which only a crashed server leaves (spec/plugins.md, P10). A message the CLI stored has no `message.json`: the tools show its parts by number, treat its profile as unknown, and do not show it. The folder holds no key, no drop address and no receipt phrase.
 
 ## Processors
 

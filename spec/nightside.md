@@ -2,7 +2,7 @@
 
 Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design/nightside-protocol.html`).
 
-This is the overview. The normative wire version 1 rules are in [spec/schema.md](schema.md), [spec/sealing.md](sealing.md), [spec/carriers/http.md](carriers/http.md) and [spec/suites.md](suites.md); where this page and those differ, they win. Receipts, replies, the multi-part upload API, the armor text block, the DNS carrier and the no-JavaScript paths are not built in 0.1: what this page says about them is design intent and may change. The armor text block ([spec/armor.md](armor.md)), the no-JavaScript paths ([spec/carriers/http.md, H17 to H22](carriers/http.md#no-script-paths-h17)) and the client rules for onion addresses ([spec/carriers/onion.md](carriers/onion.md)) are built in 0.2. Receipts and replies ([spec/carriers/http.md, H32 to H35](carriers/http.md#receipts-get-addrreceiptstoken-h32)) and key addresses and the DNS record ([spec/discovery.md](discovery.md)) are built in 0.4. The multi-part upload API and reading a message by part and chunk are built in 0.3 and released in 0.4.0 ([spec/carriers/http.md, H23 to H31](carriers/http.md#multi-part-messages-h23)). The DNS carrier is built in 0.5 ([spec/carriers/dns.md](carriers/dns.md)), with the abuse limits of its drop (N12) built in 0.8. One message sent to several drops and collected from them is built in 0.6 ([spec/carriers/http.md, H36 to H43](carriers/http.md#several-drops-h36)). The owner side plugin points, the MCP tools and the plugin-seed module, all after opening and with no wire change, are built in 0.7 ([spec/plugins.md](plugins.md)), and the rules for two writers on one messages folder in 0.8 ([spec/plugins.md, P10](plugins.md#the-messages-folder-p10)).
+This is the overview. The normative wire version 1 rules are in [spec/schema.md](schema.md), [spec/sealing.md](sealing.md), [spec/carriers/http.md](carriers/http.md) and [spec/suites.md](suites.md); where this page and those differ, they win. Version 1.0.0 builds: the armor text block ([spec/armor.md](armor.md)), the no-JavaScript paths ([spec/carriers/http.md, H17 to H22](carriers/http.md#no-script-paths-h17)), the client rules for onion addresses ([spec/carriers/onion.md](carriers/onion.md)), receipts and replies ([spec/carriers/http.md, H32 to H35](carriers/http.md#receipts-get-addrreceiptstoken-h32)), key addresses and the DNS record ([spec/discovery.md](discovery.md)), the multi-part upload API and reading a message by part and chunk ([spec/carriers/http.md, H23 to H31](carriers/http.md#multi-part-messages-h23)), the DNS carrier with the abuse limits of its drop ([spec/carriers/dns.md](carriers/dns.md)), one message sent to several drops and collected from them ([spec/carriers/http.md, H36 to H43](carriers/http.md#several-drops-h36)), the owner side plugin points, the MCP tools and the plugin-seed module, all after opening and with no wire change ([spec/plugins.md](plugins.md)), and the rules for two writers on one messages folder ([spec/plugins.md, P10](plugins.md#the-messages-folder-p10)). What this page says about anything else is design intent and may change.
 
 ## Principles, in order of priority
 
@@ -12,7 +12,7 @@ When two of these conflict, the higher one wins.
 2. **Every carrier is untrusted**: Hosts, drops, DNS servers and networks only ever touch sealed bytes. Losing or seizing one reveals nothing readable.
 3. **Works where people are**: Onion services, Tor Browser with JavaScript off, restricted networks, offline handoffs. The safest path must also be a working path.
 4. **Any medium that can hold bytes**: A function and a bucket, a folder, a browser, DNS records, a file, a QR code. The envelope is the protocol, not the server.
-5. **Nothing gets lost when it matters**: Built in 0.6: a message held by several independent drops survives losing all but one ([spec/carriers/http.md, H36 to H43](carriers/http.md#several-drops-h36)).
+5. **Nothing gets lost when it matters**: A message held by several independent drops survives losing all but one ([spec/carriers/http.md, H36 to H43](carriers/http.md#several-drops-h36)).
 6. **No new cryptography**: Standard, audited building blocks only.
 
 ## The idea in one picture
@@ -63,7 +63,7 @@ Holds device keys and the owner signing keys (Ed25519 and ML-DSA-87, both requir
 | **Header** | Carrier and owner | Version, suite id, optional receipt id, profile, content key wrapped per recipient, padded part sizes, optional proof of work or invite token, optional sealing marker. The envelope id is never carried: it is SHA-256 of the header ([spec/schema.md, Header](schema.md#header), decision 20). |
 | **Manifest** | Owner only | Type, optional sender details, body, reply key, and the list of parts with name, media type, size and hash. |
 | **Part** | Owner only | One piece of the message: text, JSON, file, secret or a reference. Split into fixed-size chunks. |
-| **Receipt** | Sender only | Ten words that let the sender check delivery and read a reply. The header carries only a receipt id derived from them ([spec/sealing.md, S17](sealing.md#receipt-phrase-receipt-token-and-receipt-id-s17); [spec/schema.md, Receipt](schema.md#receipt)). Built in 0.4. |
+| **Receipt** | Sender only | Ten words that let the sender check delivery and read a reply. The header carries only a receipt id derived from them ([spec/sealing.md, S17](sealing.md#receipt-phrase-receipt-token-and-receipt-id-s17); [spec/schema.md, Receipt](schema.md#receipt)). |
 
 ### Encoding: CBOR
 
@@ -88,7 +88,7 @@ The descriptor is a CBOR map with integer keys, public keys and signatures as ra
 
 HTTP and onion carriers share this API ([spec/carriers/http.md](carriers/http.md)); I2P is a later carrier kind. DNS carries only sending, files and folders carry the sealed envelope with no API ([spec/carriers/](carriers/)); the `relay` kind is reserved, and no relay carrier is planned.
 
-`{addr}` is one carrier address from the descriptor, which by convention ends in `/v1`; the descriptor sits at `/.well-known/nightside` on its origin ([spec/carriers/http.md, H2](carriers/http.md#addresses-and-versioning-h2)). Only the descriptor, `POST {addr}/messages`, `GET {addr}/inbox`, `GET {addr}/messages/{id}` and `POST {addr}/inbox/ack` are built in 0.1, as [spec/carriers/http.md, H1](carriers/http.md#endpoints-h1) specifies them. `POST {addr}/paste` and `POST {addr}/file` are built in 0.2, as optional paths ([H17 to H19](carriers/http.md#no-script-paths-h17)). The upload rows and the head and chunk reads are built in 0.3 and released in 0.4.0 ([H23 to H28](carriers/http.md#multi-part-messages-h23)); the other rows are design intent and may change ([spec/carriers/http.md, Deferred](carriers/http.md#deferred)).
+`{addr}` is one carrier address from the descriptor, which by convention ends in `/v1`; the descriptor sits at `/.well-known/nightside` on its origin ([spec/carriers/http.md, H2](carriers/http.md#addresses-and-versioning-h2)). Every row below is built, as [spec/carriers/http.md, H1](carriers/http.md#endpoints-h1) specifies them, except `POST {addr}/form`, which is design intent and not scheduled ([spec/carriers/http.md, Deferred](carriers/http.md#deferred)). `POST {addr}/paste` and `POST {addr}/file` are optional paths ([H17 to H19](carriers/http.md#no-script-paths-h17)).
 
 | Call | Who | Does |
 |---|---|---|
@@ -120,11 +120,11 @@ HTTP and onion carriers share this API ([spec/carriers/http.md](carriers/http.md
 | `hook` | Known service, edge sealed | 7 days | No | No | No | Allowed |
 | `agent` | Signed agent key | 7 days | No | Yes | No | Allowed |
 
-In 0.1 a drop takes `tip`, `contact` and `file` only, and refuses `secret`, `report`, `hook` and `agent` ([spec/carriers/http.md, H11](carriers/http.md#profiles-expiry-and-archive-h11), decision 18). `contact` is taken without proof of work ([H12](carriers/http.md#sender-gate-in-01-h12), decision 19). Only the `tip` entry of a descriptor may set archive ([spec/schema.md](schema.md#descriptor), decision 37). Read once for `file` has no wire field yet ([spec/schema.md](schema.md#open-decisions), decision 36). Replies are not built in 0.1.
+A drop takes `tip`, `contact` and `file` only, and refuses `secret`, `report`, `hook` and `agent` ([spec/carriers/http.md, H11](carriers/http.md#profiles-expiry-and-archive-h11), decision 18). `contact` is taken without proof of work ([H12](carriers/http.md#sender-gate-h12), decision 19). Only the `tip` entry of a descriptor may set archive ([spec/schema.md](schema.md#descriptor), decision 37). Read once for `file` has no wire field yet ([spec/schema.md](schema.md#open-decisions), decision 36).
 
 ## Multi-part messages
 
-The message shape (header, manifest as part 0, numbered parts 1 to N, 1 MiB chunks) is normative in [spec/schema.md, Part and chunks](schema.md#part-and-chunks). The multi-part upload API, part and chunk fetch and resuming are built in 0.3 and released in 0.4.0 ([spec/carriers/http.md, H23 to H31](carriers/http.md#multi-part-messages-h23)); with the 0.2.0 packages every message travels whole as one compact envelope. Splitting one message across several carriers is not specified.
+The message shape (header, manifest as part 0, numbered parts 1 to N, 1 MiB chunks) is normative in [spec/schema.md, Part and chunks](schema.md#part-and-chunks). The multi-part upload API, part and chunk fetch and resuming are built ([spec/carriers/http.md, H23 to H31](carriers/http.md#multi-part-messages-h23)). Splitting one message across several carriers is not specified.
 
 Every message has the same shape, whether it is one line or a tip with forty documents. Small messages travel whole. Large ones move in chunks and resume after a dropped connection.
 
