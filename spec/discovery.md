@@ -2,7 +2,7 @@
 
 Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design/nightside-protocol.html`).
 
-In 0.1 to 0.3 a client takes a drop URL and fetches the signed descriptor from `/.well-known/nightside` on its origin ([spec/carriers/http.md, H2 and H5](carriers/http.md#addresses-and-versioning-h2)). Sections D1 to D8 below are normative for wire version 1 and built in 0.4: the two address forms a person can share instead of a URL, the DNS record behind the `name@domain` form, how a client looks it up and what it must verify. The sections under [Design intent](#design-intent) (sending without a website, the six words) are not specified and may change.
+A client can take a drop URL and fetch the signed descriptor from `/.well-known/nightside` on its origin ([spec/carriers/http.md, H2 and H5](carriers/http.md#addresses-and-versioning-h2)). Sections D1 to D8 below are normative for wire version 1 and built: the two address forms a person can share instead of a URL, the DNS record behind the `name@domain` form, how a client looks it up and what it must verify. The sections under [Design intent](#design-intent) (sending without a website, the six words) are not specified and may change.
 
 ## Notation
 
@@ -17,7 +17,7 @@ A client takes one of three forms wherever it takes a drop (the CLI's `--to`, th
 
 | Form | Starts with | Example | Resolves to |
 |---|---|---|---|
-| Drop URL | `https://` or `http://` | `https://drop.example.com/v1` | The descriptor on that URL's origin (H2, H5), as in 0.1 |
+| Drop URL | `https://` or `http://` | `https://drop.example.com/v1` | The descriptor on that URL's origin (H2, H5) |
 | Key address | `ns1:` | `ns1:rr6gbckj44s6mx7eo5bwzfzaeykj4q43q2xi5fsqnzlib3wadfhq@exampleabcxyz.onion` | The descriptor on the host's origin, pinned to the fingerprint (D2) |
 | Name address | anything else that has exactly one `@` | `tips@example.com` | The DNS record `tips._nightside.example.com` (D3), then the descriptor it points to, pinned to its `k` |
 
@@ -65,13 +65,13 @@ tag-value = 1*(%x21-3A / %x3C-7E)        ; printable, no space, no ";"
 - `v=ns1` MUST be the first tag. The tag names are compared exactly, in lowercase.
 - A tag that appears twice makes the record invalid (RFC 6376, section 3.2). A tag this document does not define is ignored, so a later version can add one.
 
-| Tag | Required | Value | Meaning in 0.4 |
+| Tag | Required | Value | Meaning |
 |---|---|---|---|
 | `v` | yes, first | `ns1` | Wire version 1 |
 | `k` | yes | 52 characters of lowercase base32 | The owner fingerprint. Pins the descriptor |
 | `d` | one of `d` and `o` | An `https` URL with no query, fragment or user information | Where to fetch the descriptor: `/.well-known/nightside` on this URL's origin. It may be an origin or a carrier address |
 | `o` | one of `d` and `o` | An `http` or `https` URL whose host ends in `.onion`, same rules | The same, on an onion address |
-| `r` | no | Relay URLs, comma separated | Reserved and ignored: no relay network is planned. A 0.4 client MUST accept a record that has `r`, and MUST NOT use it |
+| `r` | no | Relay URLs, comma separated | Reserved and ignored: no relay network is planned. A client MUST accept a record that has `r`, and MUST NOT use it |
 
 The record only says where the descriptor is and which owner key to expect. The addresses a sender sends to come from the verified descriptor, never from the record.
 
@@ -133,7 +133,7 @@ OPENPGPKEY hashes the local part so any email local part fits a DNS label; Night
 
 ## Decisions
 
-The owner answers by number. Taken as defaults for 0.4 under the owner's standing instruction; each can be overturned by number.
+The owner answers by number. Taken as defaults under the owner's standing instruction; each can be overturned by number.
 
 | # | Decision | Draft proposes | Alternatives | Why |
 |---|---|---|---|---|
@@ -183,4 +183,4 @@ A key address like `ns1:…@exam…xyz.onion` (D2), or a QR code that carries on
 
 #### Checking the key by eye
 
-The owner key could also show as six words, like a safety number, to read over the phone or print on a card. Not in 0.4: six words from any list carry far fewer bits than the 256-bit fingerprint, so they would be a weaker check than the 52 characters, and they need a wordlist (spec/schema.md, Deferred).
+The owner key could also show as six words, like a safety number, to read over the phone or print on a card. Not specified: six words from any list carry far fewer bits than the 256-bit fingerprint, so they would be a weaker check than the 52 characters, and they need a wordlist (spec/schema.md, Deferred).

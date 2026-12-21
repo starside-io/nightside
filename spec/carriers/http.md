@@ -4,18 +4,18 @@ HTTP carrier for wire version 1. The owner accepted every decision under [Decisi
 
 ## Scope
 
-The HTTP API that the `http` carrier (carrier kind 1) and the `onion` carrier (kind 2) share, for the 0.1 roadmap step: a sender drops one whole sealed envelope, the owner lists, fetches and acknowledges. This document covers:
+The HTTP API that the `http` carrier (carrier kind 1) and the `onion` carrier (kind 2) share: a sender drops a sealed envelope, whole or as an upload, and the owner lists, fetches and acknowledges. This document covers:
 
 - `GET /.well-known/nightside`, the signed descriptor (H5).
 - `POST {addr}/messages`, one compact envelope per request, and every check a drop makes on it without any key (H6).
 - `GET {addr}/inbox`, `GET {addr}/messages/{id}` and `POST {addr}/inbox/ack`, the owner calls (H8 to H10), and how the owner authenticates them (H7).
-- Expiry, profiles and archive on a 0.1 drop (H11), the sender gate question (H12), the storage contract (H13), what a drop may store and log (H14), and transport rules (H15).
-- The 0.1 browser form (H16).
-- Built in 0.2: the no-JavaScript paths, `POST {addr}/paste` and `POST {addr}/file`, their HTML responses and the no-script page at `GET {addr}/paste` (H17 to H20); a drop serving the form bundle itself (H21); and the browser form with scripts off (H22). The armor text block they carry is in [spec/armor.md](../armor.md), and the client rules for onion addresses are in [spec/carriers/onion.md](onion.md).
-- Built in 0.3, released in 0.4.0: multi-part messages (H23), the upload API (`POST {addr}/uploads`, `PUT {addr}/uploads/{id}/{part}/{n}`, `POST {addr}/uploads/{id}/commit`, H24 to H27), reading a message by head and chunk (H28), storage for uploads (H29), streaming (H30), and the no-script paths and the browser form with uploads (H31).
+- Expiry, profiles and archive on a drop (H11), the sender gate question (H12), the storage contract (H13), what a drop may store and log (H14), and transport rules (H15).
+- The browser form (H16).
+- the no-JavaScript paths, `POST {addr}/paste` and `POST {addr}/file`, their HTML responses and the no-script page at `GET {addr}/paste` (H17 to H20); a drop serving the form bundle itself (H21); and the browser form with scripts off (H22). The armor text block they carry is in [spec/armor.md](../armor.md), and the client rules for onion addresses are in [spec/carriers/onion.md](onion.md).
+- multi-part messages (H23), the upload API (`POST {addr}/uploads`, `PUT {addr}/uploads/{id}/{part}/{n}`, `POST {addr}/uploads/{id}/commit`, H24 to H27), reading a message by head and chunk (H28), storage for uploads (H29), streaming (H30), and the no-script paths and the browser form with uploads (H31).
 
-- Built in 0.4: receipts (`GET {addr}/receipts/{token}`, H32), replies (`POST {addr}/replies/{receipt-id}`, H33), their storage (H34) and their clients (H35). Key addresses and the DNS record that lead a client to a drop are in [spec/discovery.md](../discovery.md).
-- Built in 0.6: one message sent to several drops and collected from them (H36 to H43), with no new endpoint and no change on the drop.
+- receipts (`GET {addr}/receipts/{token}`, H32), replies (`POST {addr}/replies/{receipt-id}`, H33), their storage (H34) and their clients (H35). Key addresses and the DNS record that lead a client to a drop are in [spec/discovery.md](../discovery.md).
+- one message sent to several drops and collected from them (H36 to H43), with no new endpoint and no change on the drop.
 
 Out of scope, and listed under [Deferred](#deferred): the service sealed form, the DNS carrier, and any proof of work algorithm.
 
@@ -46,22 +46,22 @@ cursor = bstr .size (1..64)   ; opaque to the owner, chosen by the drop
 | `GET {addr}/inbox` and `GET {addr}/inbox?after={cursor}` | Owner, signed | none | 200, `inbox` | H8 |
 | `GET {addr}/messages/{id}` | Owner, signed | none | 200, `envelope` | H9 |
 | `POST {addr}/inbox/ack` | Owner, signed | `ack` | 204, no body | H10 |
-| `GET {addr}/paste` (0.2, optional) | Sender's browser | none | 200, the no-script page, HTML | H20 |
-| `POST {addr}/paste` (0.2, optional) | Sender's browser | `multipart/form-data`, field `armor` | 200, an HTML page | H18, H19 |
-| `POST {addr}/file` (0.2, optional) | Sender's browser | `multipart/form-data`, field `file` | 200, an HTML page | H18, H19 |
-| `GET {addr}/nightside-form.js` and `GET {addr}/nightside-form.wasm` (0.2, optional) | Sender's browser | none | 200, the form script or its module | H21 |
-| `POST {addr}/uploads` (0.3, optional) | Sender | `header` | 200, `upload-state` | H24 |
-| `PUT {addr}/uploads/{id}/{part}/{n}` (0.3, optional) | Sender | one chunk, `application/octet-stream` | 204, no body | H25 |
-| `POST {addr}/uploads/{id}/commit` (0.3, optional) | Sender | `part-chunks` (part 0) | 204, no body | H26 |
-| `GET {addr}/messages/{id}/head` (0.3) | Owner, signed | none | 200, `envelope-head` | H28 |
-| `GET {addr}/messages/{id}/{part}/{n}` (0.3) | Owner, signed | none | 200, one chunk, `application/octet-stream` | H28 |
-| `GET {addr}/receipts/{token}` (0.4, optional) | Sender, with the receipt token | none | 200, `receipt-state` | H32 |
-| `POST {addr}/replies/{receipt-id}` (0.4, optional) | Owner, signed | `reply` | 204, no body | H33 |
+| `GET {addr}/paste` (optional) | Sender's browser | none | 200, the no-script page, HTML | H20 |
+| `POST {addr}/paste` (optional) | Sender's browser | `multipart/form-data`, field `armor` | 200, an HTML page | H18, H19 |
+| `POST {addr}/file` (optional) | Sender's browser | `multipart/form-data`, field `file` | 200, an HTML page | H18, H19 |
+| `GET {addr}/nightside-form.js` and `GET {addr}/nightside-form.wasm` (optional) | Sender's browser | none | 200, the form script or its module | H21 |
+| `POST {addr}/uploads` (optional) | Sender | `header` | 200, `upload-state` | H24 |
+| `PUT {addr}/uploads/{id}/{part}/{n}` (optional) | Sender | one chunk, `application/octet-stream` | 204, no body | H25 |
+| `POST {addr}/uploads/{id}/commit` (optional) | Sender | `part-chunks` (part 0) | 204, no body | H26 |
+| `GET {addr}/messages/{id}/head` | Owner, signed | none | 200, `envelope-head` | H28 |
+| `GET {addr}/messages/{id}/{part}/{n}` | Owner, signed | none | 200, one chunk, `application/octet-stream` | H28 |
+| `GET {addr}/receipts/{token}` (optional) | Sender, with the receipt token | none | 200, `receipt-state` | H32 |
+| `POST {addr}/replies/{receipt-id}` (optional) | Owner, signed | `reply` | 204, no body | H33 |
 | `OPTIONS` on any path above | Browser preflight | none | 204 | H15 |
 
 - A request to any other path under `{addr}`, or to `/.well-known/nightside` with any method but GET, HEAD or OPTIONS, gets the error of H4: 404 `not-found` for an unknown path, 405 `method` for a known path with another method.
 - The only query parameter defined is `after` on `GET {addr}/inbox`. Any other query parameter, or a query on any other endpoint, gets 400 `malformed`. A preflight `OPTIONS` (H15) is answered whatever its query, because a browser sends it to the URL of the request it precedes, query included.
-- On the owner endpoints (three in 0.1, five from 0.3, six from 0.4) the drop checks owner authentication (H7) before anything else that depends on the path, the query or the body. An unauthenticated request gets 401 `auth` whether or not the id, the cursor or the body is valid, so a caller without the owner keys cannot tell whether a message id exists (decision 22).
+- On the owner endpoints the drop checks owner authentication (H7) before anything else that depends on the path, the query or the body. An unauthenticated request gets 401 `auth` whether or not the id, the cursor or the body is valid, so a caller without the owner keys cannot tell whether a message id exists (decision 22).
 
 ## Addresses and versioning (H2)
 
@@ -79,9 +79,9 @@ cursor = bstr .size (1..64)   ; opaque to the owner, chosen by the drop
 
 ## Encodings and media types (H3)
 
-**Bodies.** Every request and response body is either absent or exactly one CBOR value in deterministic encoding: the descriptor, the envelope, `inbox`, `ack` or `error`. Everything else is plain HTTP: the method, the path, the status code and a few header fields (decision 4). There is no JSON anywhere in this API. The paths for browsers without scripts (0.2) are the one exception: `POST {addr}/paste` and `POST {addr}/file` take `multipart/form-data` and answer with HTML (H17 to H19), `GET {addr}/paste` returns HTML (H20), and the form bundle is JavaScript and WebAssembly (H21). From 0.3 a chunk travels bare, as `application/octet-stream`, in `PUT {addr}/uploads/{id}/{part}/{n}` and in the response to `GET {addr}/messages/{id}/{part}/{n}` (H25, H28).
+**Bodies.** Every request and response body is either absent or exactly one CBOR value in deterministic encoding: the descriptor, the envelope, `inbox`, `ack` or `error`. Everything else is plain HTTP: the method, the path, the status code and a few header fields (decision 4). There is no JSON anywhere in this API. The paths for browsers without scripts are the one exception: `POST {addr}/paste` and `POST {addr}/file` take `multipart/form-data` and answer with HTML (H17 to H19), `GET {addr}/paste` returns HTML (H20), and the form bundle is JavaScript and WebAssembly (H21). A chunk travels bare, as `application/octet-stream`, in `PUT {addr}/uploads/{id}/{part}/{n}` and in the response to `GET {addr}/messages/{id}/{part}/{n}` (H25, H28).
 
-**Media type.** Every body is sent with `Content-Type: application/cbor`, registered by RFC 8949, section 9.3. The endpoint says which object a body is. This document registers nothing and defines no new media type (decision 5). A drop rejects a `POST` whose `Content-Type` is not `application/cbor` (parameters are not allowed) with 415 `media-type`, except on `POST {addr}/paste` and `POST {addr}/file`, which take `multipart/form-data` instead (H17). A `PUT` of a chunk (0.3) takes exactly `application/octet-stream`, or 415 `media-type` (H25).
+**Media type.** Every body is sent with `Content-Type: application/cbor`, registered by RFC 8949, section 9.3. The endpoint says which object a body is. This document registers nothing and defines no new media type (decision 5). A drop rejects a `POST` whose `Content-Type` is not `application/cbor` (parameters are not allowed) with 415 `media-type`, except on `POST {addr}/paste` and `POST {addr}/file`, which take `multipart/form-data` instead (H17). A `PUT` of a chunk takes exactly `application/octet-stream`, or 415 `media-type` (H25).
 
 **Text forms.** An envelope id in a path, and a cursor in a query, is written as lowercase base32 (RFC 4648, section 6, the standard alphabet in lower case) without padding, the same text form as the owner fingerprint (schema decision 11): an envelope id is always 52 characters (decision 12). A drop compares these strings exactly; uppercase or padded forms are not the same id and get 404 `not-found` (for an id) or 400 `malformed` (for a cursor).
 
@@ -107,8 +107,8 @@ error-code = &(
 | 401 | `auth` (9) | Owner authentication fails or is missing, for any reason (H7). Sent with `WWW-Authenticate: Nightside` |
 | 404 | `not-found` (10) | An unknown path, or (owner authenticated) an envelope id the drop does not hold |
 | 405 | `method` (11) | A known path with a method it does not take. Sent with `Allow` |
-| 409 | `conflict` (14) | A chunk slot of an upload already holds other bytes (H25, 0.3) |
-| 409 | `incomplete` (15) | A commit before every chunk of the upload is stored (H26, 0.3) |
+| 409 | `conflict` (14) | A chunk slot of an upload already holds other bytes (H25) |
+| 409 | `incomplete` (15) | A commit before every chunk of the upload is stored (H26) |
 | 413 | `too-large` (2) | A body over the cap for the endpoint (H6, H15) |
 | 415 | `media-type` (3) | A `POST` body without `Content-Type: application/cbor`, or a chunk `PUT` without `application/octet-stream` |
 | 422 | `suite` (4), `profile` (5), `recipient` (6), `layout` (7), `sealed` (8) | An envelope that decodes but that this drop does not take (H6) |
@@ -162,8 +162,8 @@ A drop MUST make these checks in this order and answer with the first that fails
 3. **Size.** The body is at most the compact cap: the smaller of the descriptor's `limits.compact` and the `max` of the carrier entry through which the request arrived, if that entry has one (decision 23). A drop that cannot tell which carrier entry a request came through uses the smallest `max` of its `http` and `onion` entries. A larger `Content-Length` gets 413 `too-large` without reading the body; a body without `Content-Length` is read only up to the cap plus one byte, and 413 if it goes over.
 4. **Decode.** The body decodes as an `envelope` under spec/schema.md, strictly: deterministic form, no trailing bytes, no unknown keys, version 1, unique kids in the header (spec/sealing.md, S13), at least one part, at least one chunk per part. Otherwise 400 `malformed`.
 5. **Suite.** The header's `suite` is in the descriptor's `suites`, or 422 `suite`.
-6. **Profile.** The header's `profile` is a key of the descriptor's `profiles` and is one of the profiles a 0.1 drop takes (H11), or 422 `profile`.
-7. **Sealing marker.** The header has no `sealed` field, or 422 `sealed`. Only a drop's own edge sealing path sets that marker, and a 0.1 drop has none (decision 21).
+6. **Profile.** The header's `profile` is a key of the descriptor's `profiles` and is one of the profiles a drop takes (H11), or 422 `profile`.
+7. **Sealing marker.** The header has no `sealed` field, or 422 `sealed`. Only a drop's own edge sealing path sets that marker, and a drop has none (decision 21).
 8. **Recipients.** Every wrap's `kid` is the kid of a descriptor recipient that has a key for the header's suite; every wrap's `enc` is exactly the suite's Nenc (1,120 bytes for `xwing`, 1,665 for `mlkem1024-p384`) and every `key` is exactly 48 bytes (spec/sealing.md, S2). Otherwise 422 `recipient`.
 9. **Layout.** The chunk lengths match the header (decision 20). Otherwise 422 `layout`. With `CHUNK` = 1,048,576 and `FULL` = 1,048,592 (spec/sealing.md):
    - The envelope has exactly `2 + len(sizes)` elements: the header, part 0, and one element per entry of `sizes`.
@@ -177,7 +177,7 @@ A drop MUST make these checks in this order and answer with the first that fails
 - It MUST NOT try to open, decrypt or parse any chunk, the manifest included. It cannot, and trying would mean holding keys.
 - It MUST NOT check the message type against `accepts`: the type is inside the sealed manifest. `accepts` guides senders only.
 - It MUST NOT require that every descriptor recipient has a wrap. A sender may seal to some recipients only.
-- It MUST NOT check the `gate` or the `receipt` field. Both are stored as part of the header and ignored in 0.1 (H12). From 0.4 a drop that offers receipts files a 32-byte `receipt` at commit (H32), and still never refuses a message because of the field.
+- It MUST NOT check the `gate` or the `receipt` field. Both are stored as part of the header; the gate is ignored (H12). A drop that offers receipts files a 32-byte `receipt` at commit (H32), and still never refuses a message because of the field.
 - It MUST NOT change a byte of the envelope. What it stores and later serves is exactly the body it received, so the owner computes the same envelope id.
 - It MUST NOT look for, record or act on anything that identifies the sender (H14).
 
@@ -193,7 +193,7 @@ A drop MUST make these checks in this order and answer with the first that fails
 | Two wraps with the same kid | 400 | `malformed` | 4 |
 | No part, or a part with no chunk | 400 | `malformed` | 4 |
 | Suite not in the descriptor's `suites` | 422 | `suite` | 5 |
-| Profile not offered by the descriptor, or not taken by a 0.1 drop | 422 | `profile` | 6 |
+| Profile not offered by the descriptor, or not taken by a drop | 422 | `profile` | 6 |
 | Header has the `sealed` marker | 422 | `sealed` | 7 |
 | A wrap's kid is unknown, or its recipient has no key for the suite | 422 | `recipient` | 8 |
 | A wrap's `enc` is not the suite's Nenc, or its `key` is not 48 bytes | 422 | `recipient` | 8 |
@@ -209,7 +209,7 @@ Everything else about the message (tags, the manifest, padding bytes, part hashe
 On commit, 204 No Content, with no body (decision 9). The sender already has the envelope id: `seal` returns it, and anyone with the envelope can compute it.
 
 - 2xx means the envelope is committed: durably stored and visible to the owner's next inbox listing, subject to H14's optional delay. A drop MUST NOT answer 2xx earlier.
-- A sender MUST treat any 2xx status as committed and MUST ignore any response body. That is what lets 0.4 add a response body for receipts (for example a status for the header's `receipt` id) without breaking a 0.1 sender.
+- A sender MUST treat any 2xx status as committed and MUST ignore any response body. That leaves room for a response body (for example a status for the header's `receipt` id) without breaking a sender.
 - A sender that gets no response (a dropped connection) MAY send the same envelope again. The drop commits it at most once.
 
 ### Duplicates and why they are not an oracle
@@ -444,7 +444,7 @@ Returns one whole envelope. Owner authentication (H7) is required.
 - Otherwise 404 `not-found`, for an authenticated owner only (H1).
 - Fetching does not delete or change the message. Deletion happens on ack (H10) or at expiry (H11).
 
-0.1 fetches the whole envelope, because a compact envelope is at most `limits.compact` bytes (256 KiB in the schema example) and the owner needs every part of it anyway (decision 11). The part and chunk form, `GET {addr}/messages/{id}/{part}/{n}`, and the head, `GET {addr}/messages/{id}/head`, are specified for 0.3 (H28) as longer paths under the same prefix: they do not conflict with this one, and a 0.3 drop serves every message both ways, except that it MAY refuse this call for a message larger than the compact cap (decision 61).
+This call fetches the whole envelope, because a compact envelope is at most `limits.compact` bytes (256 KiB in the schema example) and the owner needs every part of it anyway (decision 11). The part and chunk form, `GET {addr}/messages/{id}/{part}/{n}`, and the head, `GET {addr}/messages/{id}/head`, are specified in H28 as longer paths under the same prefix: they do not conflict with this one, and a drop serves every message both ways, except that it MAY refuse this call for a message larger than the compact cap (decision 61).
 
 ### Example
 
@@ -475,9 +475,9 @@ ack = [+ envelope-id]       ; at most 256 ids, no repeats
 - An id the drop does not hold is ignored. Ack is idempotent: the same body sent twice has the same effect as once.
 - An empty list, more than 256 ids, or a repeated id gets 400 `malformed`. The body cap is 16,384 bytes (H15).
 - Response: 204 No Content, once every deletion in the list is durable. If the drop fails partway, it answers 5xx and the owner sends the same ack again.
-- An owner SHOULD ack a message once it has stored it locally. It MAY also ack a message that failed to open: a drop cannot tell a bad message from a good one, and an unacknowledged message only waits for its expiry. With several drops (0.6), leaving it unacknowledged is the safer default, and a copy that failed is acknowledged, if at all, only at the addresses whose copy failed (H40).
-- From 0.4, ack of a message with a receipt marks the receipt acknowledged before the message is deleted (H32, H34).
-- From 0.3, ack of a message that arrived as an upload also deletes its upload, and its chunks are removed within 86,400 seconds (H27, H29). An ack covers every part, fetched or not (H28).
+- An owner SHOULD ack a message once it has stored it locally. It MAY also ack a message that failed to open: a drop cannot tell a bad message from a good one, and an unacknowledged message only waits for its expiry. With several drops, leaving it unacknowledged is the safer default, and a copy that failed is acknowledged, if at all, only at the addresses whose copy failed (H40).
+- Ack of a message with a receipt marks the receipt acknowledged before the message is deleted (H32, H34).
+- Ack of a message that arrived as an upload also deletes its upload, and its chunks are removed within 86,400 seconds (H27, H29). An ack covers every part, fetched or not (H28).
 
 ### Example
 
@@ -503,7 +503,7 @@ The signed `owner-request` has `2: "POST"`, `3: "/inbox/ack"` and `4: h'b85fa513
 
 ## Profiles, expiry and archive (H11)
 
-**Profiles a 0.1 drop takes** (decision 18). A 0.1 drop commits messages of profile `tip`, `contact` and `file` only, when the descriptor offers them. It rejects `secret`, `report`, `hook` and `agent` with 422 `profile` even when offered, because each needs a sender rule a 0.1 drop cannot check: an invite token (`secret`), a signed app or agent key (`report`, `agent`), or edge sealing (`hook`), none of which is specified yet. A drop SHOULD refuse to start, with a message naming the profile, when its descriptor offers one of those four, so that no sender seals a message the drop will refuse. `contact` is taken without proof of work (H12).
+**Profiles a drop takes** (decision 18). A drop commits messages of profile `tip`, `contact` and `file` only, when the descriptor offers them. It rejects `secret`, `report`, `hook` and `agent` with 422 `profile` even when offered, because each needs a sender rule a drop cannot check: an invite token (`secret`), a signed app or agent key (`report`, `agent`), or edge sealing (`hook`), none of which is specified yet. A drop SHOULD refuse to start, with a message naming the profile, when its descriptor offers one of those four, so that no sender seals a message the drop will refuse. `contact` is taken without proof of work (H12).
 
 **Time to live.** A message's ttl is the `ttl` of its profile in the descriptor's `profiles` entry if present, else the "Keeps for" column of the profile table in spec/nightside.md:
 
@@ -515,23 +515,23 @@ The signed `owner-request` has `2: "POST"`, `3: "/inbox/ack"` and `4: h'b85fa513
 
 **Expiry.** With `hour` the message's `time` (its commit time rounded down to a multiple of 3,600), the message expires at `hour + 3,600 + ttl` (decision 17). That is at least `ttl` and less than `ttl + 3,600` seconds after the commit, and it is computed from the hour only, so the stored expiry reveals no more than the hour does. The drop enforces it: from that second on, the message is absent from every listing and fetch, acknowledged or not, and is removed from storage as H13 says. An unacknowledged message that expires is gone; the drop tells no one. An owner who wants longer sets a larger `ttl` in the descriptor.
 
-**Archive.** A 0.1 drop implements nothing of spec/archive.md. Where a profile's rules have `archive: true` (only `tip` can, spec/schema.md decision 37), the drop does the smallest thing that keeps archive.md item 6 ("Ack doesn't delete"): an ack of that message changes nothing on the drop, and the message stays listed and fetchable until it expires (decision 16). The owner's client keeps its own record of what it has acknowledged.
+**Archive.** A drop implements nothing of spec/archive.md. Where a profile's rules have `archive: true` (only `tip` can, spec/schema.md decision 37), the drop does the smallest thing that keeps archive.md item 6 ("Ack doesn't delete"): an ack of that message changes nothing on the drop, and the message stays listed and fetchable until it expires (decision 16). The owner's client keeps its own record of what it has acknowledged.
 
-**Read once.** Read once applies to `secret`, which a 0.1 drop does not take, so there is no delete on fetch in this document (schema decision 36).
+**Read once.** Read once applies to `secret`, which a drop does not take, so there is no delete on fetch in this document (schema decision 36).
 
-## Sender gate in 0.1 (H12)
+## Sender gate (H12)
 
-spec/schema.md defers the proof of work algorithm, the gate bytes and the descriptor's `abuse` field to a gate specification, needed before `contact` requires proof of work; none of them is in 0.1 (decision 19). This document does not design a proof of work. The options for 0.1:
+spec/schema.md defers the proof of work algorithm, the gate bytes and the descriptor's `abuse` field to a gate specification, needed before `contact` requires proof of work; none of them is specified (decision 19). This document does not design a proof of work. The options considered:
 
 | Option | What it costs | What it risks |
 |---|---|---|
-| 1. No sender gate in 0.1. The header's `gate` is stored and ignored. Abuse control is the drop's size cap, an optional request rate limit (H14), a storage quota (503 `full`) and expiry | Nothing to build. `contact` ships without the proof of work the profile table names | A flood can fill the quota and turn away real messages until the flood expires or the owner acks it: a loss of availability, never of confidentiality. Rate limiting without logging addresses is coarse. `tip` is exactly as open today, by the profile table |
-| 2. Write a gate specification (algorithm, gate bytes, difficulty) before 0.1 ships | A design and review cycle before 0.1. A SHA-256 hashcash needs no new primitive but favors GPUs over phones in a browser; a memory-hard puzzle (Tor's onion service proof of work uses Equi-X) needs a primitive outside libcrux, which the project rules do not allow | Delays the first end-to-end milestone for the one profile that names proof of work |
-| 3. Ship 0.1 without the `contact` profile; `tip` and `file` only | A 0.1 drop rejects `contact` | Contact forms, one of the first uses, wait for the gate. Floods hit `tip` the same way as under option 1 |
+| 1. No sender gate. The header's `gate` is stored and ignored. Abuse control is the drop's size cap, an optional request rate limit (H14), a storage quota (503 `full`) and expiry | Nothing to build. `contact` ships without the proof of work the profile table names | A flood can fill the quota and turn away real messages until the flood expires or the owner acks it: a loss of availability, never of confidentiality. Rate limiting without logging addresses is coarse. `tip` is exactly as open today, by the profile table |
+| 2. Write a gate specification (algorithm, gate bytes, difficulty) before the first release | A design and review cycle before the first release. A SHA-256 hashcash needs no new primitive but favors GPUs over phones in a browser; a memory-hard puzzle (Tor's onion service proof of work uses Equi-X) needs a primitive outside libcrux, which the project rules do not allow | Delays the first end-to-end milestone for the one profile that names proof of work |
+| 3. Ship without the `contact` profile; `tip` and `file` only | A drop rejects `contact` | Contact forms, one of the first uses, wait for the gate. Floods hit `tip` the same way as under option 1 |
 | 4. Invite tokens for everything | Defines invite tokens first | Closes the drop to strangers, which defeats `tip` and `contact` |
 | 5. A third-party captcha | Nothing to design | Forbidden by THREAT_MODEL.md ("No Cloudflare Turnstile, no reCAPTCHA") for privacy profiles, and it sends sender traffic to a third party |
 
-**Recommendation: option 1** (decision 19). It is the simplest thing that proves the 0.1 milestone, it leaves `tip` no weaker than the profile table already makes it, and it adds no field. One constraint follows for whoever writes the gate later: under schema decision 35 a new descriptor key is a new wire version, so the gate specification should fix difficulty per profile in the specification itself (the header already has `gate`), or the owner should decide now to accept a descriptor change for it.
+**Recommendation: option 1** (decision 19). It is the simplest thing that proves the first milestone, it leaves `tip` no weaker than the profile table already makes it, and it adds no field. One constraint follows for whoever writes the gate later: under schema decision 35 a new descriptor key is a new wire version, so the gate specification should fix difficulty per profile in the specification itself (the header already has `gate`), or the owner should decide now to accept a descriptor change for it.
 
 ## Storage (H13)
 
@@ -552,7 +552,7 @@ No operation spans two keys, so no store needs transactions. The drop orders its
 - **Commit** (H6 step 11) writes the message entry first, then the index entry. The index entry is the commit point: a message is listed only once both exist. A crash in between leaves a message entry nobody lists, which expires on its own, unless the sender repeats the POST: a repeat that finds the message entry puts the index entry for the stored commit hour, create if absent, which completes the commit without changing its hour or expiry.
 - **Ack** (H10) deletes the index entry first, then the message entry. A crash in between leaves a message entry nobody lists, which expires on its own.
 - **Owner replay cache** (H7) is one `put` per accepted owner request, expiring at `time + 301`, one past the last second at which the request still passes the time check.
-- **Uploads** (0.3) add entries, not operations: H29.
+- **Uploads** add entries, not operations: H29.
 
 **Layout (informative).** One layout that meets every rule above, with `be(x, n)` as in spec/sealing.md:
 
@@ -574,7 +574,7 @@ THREAT_MODEL.md promises no IP logs, coarse timestamps, and nothing readable on 
 - A drop MUST NOT keep any record of a message after its ack deletes it or after it expires, apart from bytes waiting for physical removal under H13, and MUST NOT keep the ids of acknowledged messages.
 - A drop MUST NOT store any secret: no private key, no token, no password. The only owner material it holds is the signed descriptor.
 - A drop MUST NOT store anything about the owner's requests except the replay cache hashes of H7.
-- For uploads (0.3), the rules of H29 apply in addition. For receipts and replies (0.4), H34 changes the rule above on records kept after an ack.
+- For uploads, the rules of H29 apply in addition. For receipts and replies, H34 changes the rule above on records kept after an ack.
 
 **Logged**
 
@@ -610,7 +610,7 @@ Access-Control-Max-Age: 7200
 ```
 
 - A `POST` with `Content-Type: application/cbor` is not a CORS-safelisted request (Fetch, "CORS-safelisted request-header": only `application/x-www-form-urlencoded`, `multipart/form-data` and `text/plain` are), so browsers send a preflight first. 7,200 seconds is the most Chromium caches (Firefox caches up to 86,400).
-- `PUT` (0.3, H25) is listed because a chunk upload uses it.
+- `PUT` (H25) is listed because a chunk upload uses it.
 - `Authorization` is listed by name: the wildcard `*` in `Access-Control-Allow-Headers` does not cover it.
 - Responses also carry `Access-Control-Expose-Headers: Date, Retry-After`, so a browser client can read the clock skew and the retry time.
 - A drop MUST NOT send `Access-Control-Allow-Credentials`. The wildcard is safe because nothing here uses ambient credentials such as cookies: the owner's authentication is a signature that another origin cannot produce.
@@ -624,10 +624,10 @@ Access-Control-Max-Age: 7200
 | `POST {addr}/messages` body | The compact cap of H6 step 3. Over it: 413 `too-large` |
 | `POST {addr}/inbox/ack` body | 16,384 bytes (256 ids take 8,707). Over it: 413 `too-large` |
 | `POST {addr}/paste` and `POST {addr}/file` body | `A(C) + 4,096` bytes, with `C` the compact cap of H6 step 3 and `A` the armor cap of [spec/armor.md, A4](../armor.md#size-a4) (H17). Over it: 413 `too-large`, as an HTML page |
-| `POST {addr}/uploads` body (0.3) | The compact cap of H6 step 3. Over it: 413 `too-large` |
-| `PUT {addr}/uploads/{id}/{part}/{n}` body (0.3) | 1,048,592 bytes, and exactly the chunk's length (H25). Over it: 413 `too-large` |
-| `POST {addr}/uploads/{id}/commit` body (0.3) | The compact cap of H6 step 3. Over it: 413 `too-large` |
-| `POST {addr}/replies/{receipt-id}` body (0.4) | The compact cap of H6 step 3 plus 8,192 bytes (H33). Over it: 413 `too-large` |
+| `POST {addr}/uploads` body | The compact cap of H6 step 3. Over it: 413 `too-large` |
+| `PUT {addr}/uploads/{id}/{part}/{n}` body | 1,048,592 bytes, and exactly the chunk's length (H25). Over it: 413 `too-large` |
+| `POST {addr}/uploads/{id}/commit` body | The compact cap of H6 step 3. Over it: 413 `too-large` |
+| `POST {addr}/replies/{receipt-id}` body | The compact cap of H6 step 3 plus 8,192 bytes (H33). Over it: 413 `too-large` |
 | Any `GET` or `OPTIONS` body | 0 bytes. Any body: 400 `malformed` |
 | `Authorization` field value | 7,168 characters. Over it: 401 `auth` |
 | Request target | 512 bytes. Over it: 414, with no body |
@@ -636,25 +636,25 @@ The drop's front end (a reverse proxy, a platform) MUST let an `Authorization` f
 
 **Other response fields.** Every response carries `Date` (RFC 9110 requires it from a server with a clock) and `X-Content-Type-Options: nosniff`. Responses carry no `Server` version detail.
 
-## Browser form in 0.1 (H16)
+## Browser form (H16)
 
-`@starside-io/nightside-form` defines `<nightside-form>`, a web component that seals in the browser and posts one compact envelope as H6 describes. In 0.1:
+`@starside-io/nightside-form` defines `<nightside-form>`, a web component that seals in the browser and posts one compact envelope as H6 describes, or an upload (H31). The rules:
 
-**Who serves it.** The website that embeds the form serves the form script file itself, from the npm package (decision 34). A drop does not serve the form bundle in 0.1. From 0.2 a drop MAY serve it too (H21).
+**Who serves it.** The website that embeds the form serves the form script file itself, from the npm package (decision 34). A drop MAY serve it too (H21).
 
 **Form hash.** The descriptor's `form` (spec/schema.md, field 9) is SHA-256 of the exact bytes of the one published form script file. It is the digest a Subresource Integrity attribute `integrity="sha256-..."` carries: SRI writes it in base64, the descriptor holds the raw 32 bytes. The form script contains the SHA-256 of the WebAssembly module it loads and MUST check the module's bytes against it before instantiating it, so the one hash covers the module too (decision 31).
 
-**`to`.** The `to` attribute is a drop URL: an `https` origin or any URL on it, or `http` when the host is a `.onion` address (decision 32). The form fetches the descriptor from `/.well-known/nightside` on that origin (H2, H5), MUST verify both owner signatures as H5 requires, and only then uses the addresses in it. The optional `fingerprint` attribute is the owner fingerprint in its 52-character text form (schema decision 11); when it is present, the form MUST refuse to seal if the descriptor's owner fingerprint differs. A key address such as `tips@example.com` is not a `to` in 0.1; key addresses arrive with discovery at 0.4.
+**`to`.** The `to` attribute is a drop URL: an `https` origin or any URL on it, or `http` when the host is a `.onion` address (decision 32). The form fetches the descriptor from `/.well-known/nightside` on that origin (H2, H5), MUST verify both owner signatures as H5 requires, and only then uses the addresses in it. The optional `fingerprint` attribute is the owner fingerprint in its 52-character text form (schema decision 11); when it is present, the form MUST refuse to seal if the descriptor's owner fingerprint differs. A key address such as `tips@example.com` or a name address is also a `to`, through discovery ([spec/discovery.md](../discovery.md)).
 
-**Scripts off.** Without scripts the element shows its fallback content: a short note telling the sender to seal with the `nightside` CLI (decision 33). From 0.2, where the drop offers the no-script page, the fallback links to it (H22).
+**Scripts off.** Without scripts the element shows its fallback content: a short note telling the sender to seal with the `nightside` CLI (decision 33). Where the drop offers the no-script page, the fallback links to it (H22).
 
 **Nothing kept, nothing else contacted.** The form MUST NOT store anything in browser storage (cookies, `localStorage`, `sessionStorage`, IndexedDB, the Cache API) and MUST NOT send a request to any origin other than the origin of `to`, the origins of the addresses in the verified descriptor, and the origin the form script was loaded from.
 
-**Success.** On a 2xx answer (H6) the form shows that the message was sent, and shows no receipt: receipts are 0.4. From 0.4 it shows the receipt phrase it drew, once (H35).
+**Success.** On a 2xx answer (H6) the form shows that the message was sent. When it drew a receipt phrase, it shows it once (H35).
 
 ## No-script paths (H17)
 
-Built in 0.2. Tor Browser at its Safest security level disables JavaScript on all sites (Tor Project support, "Security levels"), so the form of H16 cannot seal there. A sender then seals with the `nightside` CLI on their own machine ([spec/armor.md](../armor.md)) and hands the sealed envelope to the drop with a plain HTML form, which a browser submits without any script. A drop never receives plaintext on these paths: only the armor block or the `.nightside` file the CLI wrote.
+Tor Browser at its Safest security level disables JavaScript on all sites (Tor Project support, "Security levels"), so the form of H16 cannot seal there. A sender then seals with the `nightside` CLI on their own machine ([spec/armor.md](../armor.md)) and hands the sealed envelope to the drop with a plain HTML form, which a browser submits without any script. A drop never receives plaintext on these paths: only the armor block or the `.nightside` file the CLI wrote.
 
 **What a drop offers.** The no-script paths are three endpoints offered together or not at all (decision 35):
 
@@ -740,7 +740,7 @@ The answers to `POST {addr}/paste` and `POST {addr}/file` are read by a person i
 **What a page may say.** The bytes of every page depend only on the drop's configuration (its descriptor and the page text its operator chose) and on the status and code. A drop MUST NOT put into a page any part of the request (H4), the envelope id, a time, a count of messages, the sender's address, or whether the envelope was already held. Not reflecting the request also means a pasted block can never inject markup into a page. In particular (decision 42):
 
 - The success page is byte for byte the same for every commit, a repeat included, so H6, "Duplicates and why they are not an oracle", holds unchanged: a party holding the header learns nothing from the page it would not learn from the 204 of `POST {addr}/messages`.
-- The success page MAY say that the drop stored the sealed message, that the drop cannot read it, and that the sender can close the page. It MUST NOT show the envelope id or any receipt: receipts are 0.4, and an id written down by the sender is a trace that ties them to a stored message for nothing in return.
+- The success page MAY say that the drop stored the sealed message, that the drop cannot read it, and that the sender can close the page. It MUST NOT show the envelope id or any receipt: the page has no receipt phrase to show, and an id written down by the sender is a trace that ties them to a stored message for nothing in return.
 - An error page names the H4 code (for example `suite`) and says in one sentence what the sender can do:
 
 | Status | Code | The page tells the sender (informative wording) |
@@ -826,7 +826,7 @@ Check it against one you got from a source you trust, not from this page.</p>
 
 ## Form bundle on the drop (H21)
 
-Built in 0.2. A drop MAY serve the one-file form script and its WebAssembly module itself, so that a page on an onion site can load the form from the drop's own onion address and needs nothing from any other origin or network. It is off unless the operator turns it on (decision 46).
+A drop MAY serve the one-file form script and its WebAssembly module itself, so that a page on an onion site can load the form from the drop's own onion address and needs nothing from any other origin or network. It is off unless the operator turns it on (decision 46).
 
 | Method and path | Body | `Content-Type` |
 |---|---|---|
@@ -839,7 +839,7 @@ Built in 0.2. A drop MAY serve the one-file form script and its WebAssembly modu
 - **Other origins.** The page that embeds the form writes the descriptor's `form` as its Subresource Integrity value and loads the script in CORS mode. Subresource Integrity requires CORS for a resource on another origin (SRI, 3.3.4, note), which `Access-Control-Allow-Origin: *` (H15) provides.
 - When the bundle is not turned on, both paths get 404 `not-found`. The no-script page of H20 never loads it.
 
-**Modules loaded on demand.** Built in 0.4. The script also loads two modules next to itself, only when it needs them: `nightside-form-reply.wasm`, to open an owner's reply, and `nightside-form-discovery.wasm`, for a key or name address. When the bundle is turned on, a drop MAY also be given either or both, and then serves each at `GET {addr}/nightside-form-reply.wasm` and `GET {addr}/nightside-form-discovery.wasm`, unchanged, with the `Content-Type`, the `HEAD` answer and the caching of `nightside-form.wasm` above (decisions 47 and 78). Each is optional on its own: a path whose module the drop was not given gets 404 `not-found`, and so do both when the bundle is not turned on. The drop does not check these two modules against the descriptor. It does not need to: the script carries the SHA-256 of each module and checks it before instantiating the module, and the script itself is pinned by the descriptor's `form` (decision 48), so a wrong or missing module only makes the feature that needs it fail.
+**Modules loaded on demand.** The script also loads two modules next to itself, only when it needs them: `nightside-form-reply.wasm`, to open an owner's reply, and `nightside-form-discovery.wasm`, for a key or name address. When the bundle is turned on, a drop MAY also be given either or both, and then serves each at `GET {addr}/nightside-form-reply.wasm` and `GET {addr}/nightside-form-discovery.wasm`, unchanged, with the `Content-Type`, the `HEAD` answer and the caching of `nightside-form.wasm` above (decisions 47 and 78). Each is optional on its own: a path whose module the drop was not given gets 404 `not-found`, and so do both when the bundle is not turned on. The drop does not check these two modules against the descriptor. It does not need to: the script carries the SHA-256 of each module and checks it before instantiating the module, and the script itself is pinned by the descriptor's `form` (decision 48), so a wrong or missing module only makes the feature that needs it fail.
 
 ```html
 <script type="module" src="http://exampleabcxyz.onion/v1/nightside-form.js" crossorigin="anonymous"
@@ -850,13 +850,13 @@ Built in 0.2. A drop MAY serve the one-file form script and its WebAssembly modu
 </nightside-form>
 ```
 
-## Browser form with scripts off, from 0.2 (H22)
+## Browser form with scripts off (H22)
 
-Built in 0.2. A browser that runs no script shows the element's fallback content, which the embedding page writes. Where the drop of `to` offers the no-script page (H17), the fallback SHOULD be a link to `{addr}/paste` for the address the sender should use (the onion address on an onion page), with a sentence saying that page needs no JavaScript (decision 49). Where the drop does not offer it, the fallback stays the note to seal with the `nightside` CLI of decision 33. With scripts on, the form behaves as H16 says, and sends to an onion address when `to` is one ([spec/carriers/onion.md, O4](onion.md#choosing-an-address-o4)).
+A browser that runs no script shows the element's fallback content, which the embedding page writes. Where the drop of `to` offers the no-script page (H17), the fallback SHOULD be a link to `{addr}/paste` for the address the sender should use (the onion address on an onion page), with a sentence saying that page needs no JavaScript (decision 49). Where the drop does not offer it, the fallback stays the note to seal with the `nightside` CLI of decision 33. With scripts on, the form behaves as H16 says, and sends to an onion address when `to` is one ([spec/carriers/onion.md, O4](onion.md#choosing-an-address-o4)).
 
 ## Multi-part messages (H23)
 
-Built in 0.3, released in 0.4.0. A message too large for one request travels as an upload: the sender opens it with the header, sends the sealed chunks of parts 1 to N one per request, and commits it with the sealed manifest (part 0). The owner reads the header and the manifest first and fetches only the chunks it wants. Nothing about the message changes: it is the same header, the same envelope id, the same manifest and the same chunks as the compact envelope of that message (spec/schema.md, "Compact envelope"), carried in pieces.
+A message too large for one request travels as an upload: the sender opens it with the header, sends the sealed chunks of parts 1 to N one per request, and commits it with the sealed manifest (part 0). The owner reads the header and the manifest first and fetches only the chunks it wants. Nothing about the message changes: it is the same header, the same envelope id, the same manifest and the same chunks as the compact envelope of that message (spec/schema.md, "Compact envelope"), carried in pieces.
 
 **Compact or multi-part** (decision 51). With `C` the compact cap (H6 step 3) and `M` the message cap below:
 
@@ -1065,7 +1065,7 @@ Informative, except where it points at a rule of spec/sealing.md. Nothing here c
 
 ## Paths without scripts, and the browser form (H31)
 
-**No-script paths stay compact** (decision 63). `POST {addr}/paste` and `POST {addr}/file` (H17, H18) take one compact envelope, up to `C`, as in 0.2. A browser without scripts cannot cut a file into chunks or resume, and an armored block of a large message would be larger still. A sender with scripts off and a message over `C` sends it with the CLI's `send`, which uploads it and resumes, through Tor when the drop is an onion address (spec/carriers/onion.md).
+**No-script paths stay compact** (decision 63). `POST {addr}/paste` and `POST {addr}/file` (H17, H18) take one compact envelope, up to `C`. A browser without scripts cannot cut a file into chunks or resume, and an armored block of a large message would be larger still. A sender with scripts off and a message over `C` sends it with the CLI's `send`, which uploads it and resumes, through Tor when the drop is an onion address (spec/carriers/onion.md).
 
 **The browser form** (H16) MAY use the upload API, and SHOULD when the message is larger than `C` and the drop's `limits.message` allows it (decision 64). It then MUST:
 
@@ -1080,9 +1080,9 @@ The form contacts the same origins as before (H16). A `PUT` and a body of `appli
 
 ## Receipts: GET {addr}/receipts/{token} (H32)
 
-Built in 0.4. A sender who set a receipt (spec/sealing.md, S17) can ask the drop, with nothing but its ten words, whether the owner has its message, and fetch the owner's reply. A drop MAY offer receipts; one that does not answers every path of H32 and H33 with 404 `not-found`, as a 0.3 drop does (decision 68).
+A sender who set a receipt (spec/sealing.md, S17) can ask the drop, with nothing but its ten words, whether the owner has its message, and fetch the owner's reply. A drop MAY offer receipts; one that does not answers every path of H32 and H33 with 404 `not-found`, as a drop does (decision 68).
 
-**Filing a receipt.** When a drop that offers receipts commits a message (H6 step 11, H18, H26 step 10) whose header has a `receipt` of exactly 32 bytes, it files a receipt under that receipt id, create if absent, with the message's expiry (H11). A receipt id of any other length is ignored, as in 0.3, and never makes a message fail: H6 "What a drop MUST NOT check or do" still holds. A repeat of a message files nothing new. If a receipt is already filed under that id (a sender that reused a phrase, or a header copied with its receipt id into another message), the first stays and the later message has no receipt of its own (decision 68).
+**Filing a receipt.** When a drop that offers receipts commits a message (H6 step 11, H18, H26 step 10) whose header has a `receipt` of exactly 32 bytes, it files a receipt under that receipt id, create if absent, with the message's expiry (H11). A receipt id of any other length is ignored, and never makes a message fail: H6 "What a drop MUST NOT check or do" still holds. A repeat of a message files nothing new. If a receipt is already filed under that id (a sender that reused a phrase, or a header copied with its receipt id into another message), the first stays and the later message has no receipt of its own (decision 68).
 
 **Asking.** `{token}` is the receipt token in the 52-character text form of H3. A drop:
 
@@ -1115,7 +1115,7 @@ The set is the smallest that answers the sender's two questions, "did it arrive"
 
 ## Replies: POST {addr}/replies/{receipt-id} (H33)
 
-Built in 0.4. The owner answers a message by posting one sealed reply, filed under the message's receipt id. `{receipt-id}` is the header's 32-byte `receipt` in the text form of H3. The path names the receipt, not the message, because the owner may reply after acknowledging, when the drop no longer holds the message or its envelope id (decision 73).
+The owner answers a message by posting one sealed reply, filed under the message's receipt id. `{receipt-id}` is the header's 32-byte `receipt` in the text form of H3. The path names the receipt, not the message, because the owner may reply after acknowledging, when the drop no longer holds the message or its envelope id (decision 73).
 
 The body, `Content-Type: application/cbor`:
 
@@ -1133,7 +1133,7 @@ Owner authentication (H7) comes first, as for every owner endpoint. Then, in thi
 3. **Receipt.** An unexpired receipt is filed under `{receipt-id}` (H32), or 404 `not-found`.
 4. **Decode.** The body decodes strictly as `reply`, and its envelope as H6 step 4 says, or 400 `malformed`.
 5. **Shape.** The envelope's header has exactly one wrap, with `kid` `reply` (hex `7265706c79`), a `suite` the descriptor lists, and no `receipt`, `gate` or `sealed` field; its chunks follow the layout of H6 step 9. Otherwise 422 `recipient`, `suite` or `layout`, or 400 `malformed` for a field that must be absent.
-6. **Envelope size.** The envelope is at most `C` bytes, or 413 `too-large`. A reply is compact only in 0.4.
+6. **Envelope size.** The envelope is at most `C` bytes, or 413 `too-large`. A reply is compact only.
 7. **Signature.** `owner-sig` has exactly the descriptor's owner algorithms and each verifies over `reply-to-sign` built from `{receipt-id}` and SHA-256 of the envelope's bytes (S19), or 400 `malformed`. The drop checks it so a bug in the owner's client is caught at once; the sender checks it again.
 8. **Room.** 503 `full`, as H6 step 10.
 9. **Store.** One reply per receipt (decision 74): if none is filed, the drop files this one, create if absent, with the receipt's expiry; if the same bytes are filed, nothing changes; if other bytes are, 409 `conflict`.
@@ -1144,7 +1144,7 @@ On success, 204 No Content. Sent again, the same reply gets the same answer.
 
 ## Storage and logs for receipts (H34)
 
-Built in 0.4. Receipts and replies use the five store operations of H13 with create-if-absent entries only, so no entry is ever rewritten (decision 76). One layout (informative), next to those of H13 and H29:
+Receipts and replies use the five store operations of H13 with create-if-absent entries only, so no entry is ever rewritten (decision 76). One layout (informative), next to those of H13 and H29:
 
 | Key | Value | Expiry |
 |---|---|---|
@@ -1160,8 +1160,6 @@ Built in 0.4. Receipts and replies use the five store operations of H13 with cre
 
 ## Receipts and replies in clients (H35)
 
-Built in 0.4.
-
 **Sender** (decision 77).
 
 - A sender's client draws a receipt phrase and sets the header's `receipt` and the manifest's `reply` (S17, S18) by default for the `tip` and `contact` profiles, and MUST NOT set them for a profile without replies (S18). The CLI's `--no-receipt` turns them off. A message sealed for a QR code or a folder, which reaches no drop, departs from this default ([spec/carriers/qr.md, Q8](qr.md#receipts-and-replies-q8); [spec/carriers/folder.md, F8](folder.md#receipts-and-replies-f8)).
@@ -1173,11 +1171,11 @@ Built in 0.4.
 
 **Owner.** The owner's client reads the receipt id from the message's header and the reply key from its manifest, seals a reply to it (S18: one wrap, kid `reply`, the message's profile, type `reply/v1`), signs it (S19), and posts it (H33) before the message expires. It MAY reply after acknowledging the message.
 
-**Interoperability with 0.3.** A 0.3 drop stores the `receipt` field and ignores it (H6), and answers H32 and H33 with 404, which a 0.4 sender reports as "no receipt at this drop: it may not keep receipts, or the receipt expired". A 0.3 sender sets no receipt, and a 0.4 drop files none. A 0.3 owner's client ignores the manifest's `reply`.
+**Drops without receipts.** A drop that does not offer receipts stores the `receipt` field and ignores it (H6), and answers H32 and H33 with 404, which a sender reports as "no receipt at this drop: it may not keep receipts, or the receipt expired". A sender that sets no receipt gets nothing filed, and an owner's client that does not reply ignores the manifest's `reply`.
 
 ## Several drops (H36)
 
-Built in 0.6. One sealed message is held by several independent drops, so it survives the loss of all but one. The sender posts the same envelope to every drop address the descriptor lists, and the owner collects from every drop it can reach and keeps one copy per envelope id. Drops do not talk to each other. Each drop stays one drop, exactly as H1 to H35 describe it. Nothing on the wire changes: no new field in the descriptor, the header or any request, no new endpoint, no new error code and no new carrier kind (decision 79).
+One sealed message is held by several independent drops, so it survives the loss of all but one. The sender posts the same envelope to every drop address the descriptor lists, and the owner collects from every drop it can reach and keeps one copy per envelope id. Drops do not talk to each other. Each drop stays one drop, exactly as H1 to H35 describe it. Nothing on the wire changes: no new field in the descriptor, the header or any request, no new endpoint, no new error code and no new carrier kind (decision 79).
 
 **Drop addresses.** The drop addresses of a descriptor are every well-formed entry (H2) of the `addrs` of every `http` (kind 1) and `onion` (kind 2) carrier, in descriptor order. Each is one place to send to and to collect from. A descriptor with one such address is the one drop case of every earlier version, and every rule below reduces to the earlier rules for it.
 
@@ -1185,11 +1183,11 @@ Built in 0.6. One sealed message is held by several independent drops, so it sur
 
 **The drops.** Each drop is configured with the owner's signed descriptor as H5 says, and the owner SHOULD give every drop the same descriptor bytes, so that every drop takes the same suites, recipients, profiles and limits. A drop needs nothing new: it never contacts, lists or copies to another drop (H14, "A drop MUST NOT send any request to a third party"), and nothing in its answers depends on other drops. An owner SHOULD give every `http` and `onion` carrier entry of such a descriptor the same `max`, or none: a drop that cannot tell the entry a request came through uses the smallest (H6 step 3), and a sender that expected a larger cap then gets 413 from that drop (decision 84).
 
-**Out of scope.** Drops copying messages to each other, erasure coding, witness logs, a Nostr bridge, a browser owner, and any relay network run by the project are not part of 0.6 (decision 92). The project publishes the rules here and a reference example (H43); it does not deploy or operate drops for anyone.
+**Out of scope.** Drops copying messages to each other, erasure coding, witness logs, a Nostr bridge, a browser owner, and any relay network run by the project are not specified (decision 92). The project publishes the rules here and a reference example (H43); it does not deploy or operate drops for anyone.
 
 ## Which addresses (H37)
 
-A client (a sender, an owner, or a sender checking a receipt) uses every drop address its route allows, where 0.5 used the first one. The route rules of [spec/carriers/onion.md, O4](onion.md#choosing-an-address-o4) are unchanged; only "the first address" becomes "every address" (decision 80):
+A client (a sender, an owner, or a sender checking a receipt) uses every drop address its route allows. The route rules of [spec/carriers/onion.md, O4](onion.md#choosing-an-address-o4) are unchanged; only "the first address" becomes "every address" (decision 80):
 
 | Route (O4) | Addresses used |
 |---|---|
@@ -1242,7 +1240,7 @@ Two things are not a failed copy. A transport or status error on a fetch (no ans
 
 - The record MUST keep an id at least until `hour + 3,600 + ttl + 90,000`, where `hour` is the latest commit hour (the inbox `time`, H8) any address listed for that id, and `ttl` is the ttl of the message's profile (H11). `hour + 3,600 + ttl` is when the copies the owner saw expire; the 90,000 seconds cover a copy committed on another drop as late as an upload of the same send can commit (H27). The client MAY forget the id after that.
 - A copy that appears after its id was forgotten (a replay by anyone who holds the envelope, or a sender sending the same envelope again much later) is delivered as a new message, as spec/sealing.md, S9 already allows. It opens to the same content.
-- The record holds envelope ids only: no address, no time beyond what its lifetime needs, no content. It lives where the owner's messages live: the reference CLI uses the message directories it already writes, `DIR/<id>`, which last as long as the owner keeps them (from 0.8, a `DIR/<id>` that holds files is always a whole message, because every writer of the folder renames a finished working directory to it, [spec/plugins.md, P10](../plugins.md#the-messages-folder-p10), "Two writers on one folder"); the JavaScript library gives each id, with the latest commit hour listed for it, to a record its caller keeps.
+- The record holds envelope ids only: no address, no time beyond what its lifetime needs, no content. It lives where the owner's messages live: the reference CLI uses the message directories it already writes, `DIR/<id>`, which last as long as the owner keeps them (a `DIR/<id>` that holds files is always a whole message, because every writer of the folder renames a finished working directory to it, [spec/plugins.md, P10](../plugins.md#the-messages-folder-p10), "Two writers on one folder"); the JavaScript library gives each id, with the latest commit hour listed for it, to a record its caller keeps.
 
 **Failed copies.** The client MAY keep a local note of each pair of an envelope id and an address whose copy of it failed (the id check or the opening), so that it does not fetch that same copy again on every run; this matters on a profile that archives, where an ack deletes nothing. The note holds the id and the address only, and follows the lifetime bound of the record above. It MUST NOT stop the client from fetching and trying the copy of any other address, and it is dropped for an id once that id is in the record.
 
@@ -1274,7 +1272,7 @@ Adding or removing a drop is an ordinary descriptor change: the owner signs a de
 
 ## Several drops: reference example and checks (H43)
 
-Informative. What the build phase of 0.6 delivers: the example is [examples/several-drops/](../../examples/several-drops/README.md), and the checks are check 16 of the conformance suite.
+Informative. What the build delivers: the example is [examples/several-drops/](../../examples/several-drops/README.md), and the checks are check 16 of the conformance suite.
 
 **Reference example.** A directory `examples/several-drops/` holding a compose file and a walkthrough:
 
@@ -1282,7 +1280,7 @@ Informative. What the build phase of 0.6 delivers: the example is [examples/seve
 - The walkthrough makes an owner key, signs one descriptor with one `http` carrier listing the three loopback addresses, and gives the same descriptor to all three drops. On loopback without TLS the CLI is run with `--insecure-plain-http-loopback`, which is for tests only.
 - Then: send one message and see "3 of 3 addresses committed"; stop two drops; run `nightside inbox` and read the message from the one left; start the two again and run `inbox` once more, which recognises the copies by id, does not deliver them again, and acknowledges them; stop two drops before a send and see the send succeed with 1 of 3, and fail with `--min-drops 2` while saying which address holds the copy.
 
-**Conformance checks** the suite needs for 0.6 ([conformance/](../../conformance/)), for each client binding against three drops of each drop binding, over loopback:
+**Conformance checks** the suite needs for several drops ([conformance/](../../conformance/)), for each client binding against three drops of each drop binding, over loopback:
 
 1. Sending: one envelope id at every address; the report counts committed addresses and names every address that did not commit, with its reason.
 2. A dead address (nothing listening) and a slow address (accepts and never answers) do not stop the other addresses from committing, and the send still succeeds with 1 of 3.
@@ -1300,29 +1298,29 @@ Informative. What the build phase of 0.6 delivers: the example is [examples/seve
 
 The owner answers by number.
 
-The owner accepted decisions 1 to 34 as proposed for wire version 1. Decisions 35 to 50 are the defaults taken for 0.2, decisions 51 to 67 the defaults taken for 0.3, decisions 68 to 77 the defaults taken for 0.4, and decisions 79 to 93 the defaults taken for 0.6, under the owner's standing instruction; each can be overturned by number.
+The owner accepted decisions 1 to 34 as proposed for wire version 1. Decisions 35 to 93 are defaults taken under the owner's standing instruction; each can be overturned by number.
 
 | # | Decision | Draft proposes | Alternatives | Why |
 |---|---|---|---|---|
 | 1 | Carrier address | Each `http` and `onion` `addrs` entry is the API base; endpoints are the address plus a fixed path; no trailing `/`, query or fragment | Address is the origin only and clients add `/v1` | Matches the schema example `https://drop.example.com/v1` and the DNS `d=` value; a host can mount the API under any path |
 | 2 | `/v1` in the path | A naming convention; the version comes from the descriptor and the header | Clients require the path to end in `/v1`; a version header | One source of truth for the version, which is already signed |
-| 3 | Owners per origin | One descriptor and one owner per origin in 0.1 | A per-address descriptor at `{addr}/descriptor`; `/.well-known/nightside/{name}` | Smallest thing that works; a later per-address location adds an endpoint without changing these |
+| 3 | Owners per origin | One descriptor and one owner per origin | A per-address descriptor at `{addr}/descriptor`; `/.well-known/nightside/{name}` | Smallest thing that works; a later per-address location adds an endpoint without changing these |
 | 4 | Encoding | CBOR bodies for objects; status, method and a few header fields are plain HTTP | Every response wrapped in a CBOR status object; JSON problem details (RFC 9457) | Fewest moving parts; no JSON in a CBOR protocol |
 | 5 | Media type | `application/cbor` (registered, RFC 8949) for every body | Unregistered types such as `application/nightside-envelope` or `application/nightside+cbor` | Nothing to register; the endpoint already says which object it is |
 | 6 | Owner request authentication | Option A of H7: both owner signatures over a CBOR request description on every owner call, about 4.8 KB per request | B (RFC 9421 with two signatures), C (session token), D (Ed25519 only), E (certified device key), F (dual signature on ack only) | Keeps "both must verify" everywhere, no token on the host, reuses the descriptor's signing code |
 | 7 | Freshness | `time` within 300 seconds plus a replay cache of request hashes, and a 16-byte nonce | Server nonce; monotonic counter; time window alone; 60 seconds as NIP-98 suggests | One round trip, no counter shared across owner devices; 300 seconds tolerates laptop clock drift |
 | 8 | What a request signs | `addr`, method, target (path and query), body hash, time, nonce, behind `"nightside request"` | The full URL as sent; RFC 9421 components; leave out the method | Binds the drop (as Matrix `destination`), the call and the body without URL normalization |
-| 9 | `POST {addr}/messages` response | 204 with no body; senders accept any 2xx and ignore a body | Return the envelope id; 201 with a `Location` | The sender already has the id; 0.4 can add a receipt body without breaking 0.1 senders |
+| 9 | `POST {addr}/messages` response | 204 with no body; senders accept any 2xx and ignore a body | Return the envelope id; 201 with a `Location` | The sender already has the id; a receipt body can be added without breaking senders |
 | 10 | Duplicates | Same answer as a new commit; first copy kept; expiry not extended; no record of acked ids | 409 Conflict; tombstones of acked ids until expiry | No delivery oracle for whoever holds the header; tombstones would keep ids of read messages on the host |
-| 11 | Fetch in 0.1 | Whole envelope at `GET {addr}/messages/{id}` | Part and chunk fetch now, as spec/nightside.md lists | A compact envelope is small and needed whole; the part path fits under the same prefix at 0.3 |
+| 11 | Whole fetch | Whole envelope at `GET {addr}/messages/{id}` | Part and chunk fetch now, as spec/nightside.md lists | A compact envelope is small and needed whole; the part path fits under the same prefix (H28) |
 | 12 | Id and cursor text form | Lowercase base32 without padding, as the fingerprint | Lowercase hex (64 characters); base64url (43) | One text form for 32-byte hashes across the project |
 | 13 | Inbox entry fields | `id`, `size`, `time` | Id only; add the profile | Enough to sort, show and plan fetches; the profile is in the header the owner fetches anyway |
 | 14 | Coarse time and listing order | Commit time rounded down to 3,600 seconds; order by hour; opaque cursor; repeats allowed, skips forbidden; at most 256 per page; `more` flag | A precise sequence number; 86,400-second buckets; no cursor, list everything | Hours keep the 24-hour `secret` ttl meaningful later and hide the minute; the cursor rule fits key-value stores with no counter |
 | 15 | Ack shape | One call with up to 256 ids; unknown ids ignored; 204 | `DELETE {addr}/messages/{id}`, one id per call | One signed request for a whole page; 4.8 KB per call makes batching worth it |
-| 16 | Archive on a 0.1 drop | Ack of an archiving profile changes nothing; the message stays listed until it expires | Hide acknowledged messages from listings; refuse descriptors that archive | Smallest behavior that keeps archive.md item 6; no extra per-message state |
+| 16 | Archive on a drop | Ack of an archiving profile changes nothing; the message stays listed until it expires | Hide acknowledged messages from listings; refuse descriptors that archive | Smallest behavior that keeps archive.md item 6; no extra per-message state |
 | 17 | Expiry | ttl from the descriptor, else the profile table; expires at `hour + 3,600 + ttl`; enforced by the drop; an unacked message is deleted silently | Expiry from the precise commit time; tell the owner | Never shorter than ttl, and computed from the hour so it reveals nothing finer |
-| 18 | Profiles a 0.1 drop takes | `tip`, `contact`, `file`; refuse `secret`, `report`, `hook`, `agent`, and refuse to start when they are offered | Take every offered profile and ignore their sender rules | A drop must not accept messages whose sender rule it cannot check |
-| 19 | Sender gate in 0.1 | Option 1 of H12: no gate; `gate` ignored; size cap, rate limit, quota and expiry only; a later gate fixes difficulty per profile so no descriptor field is needed | Option 2 (gate spec first), 3 (no `contact` in 0.1), 4 (invite only) | Simplest path to the 0.1 milestone; `tip` is equally open by the profile table already |
+| 18 | Profiles a drop takes | `tip`, `contact`, `file`; refuse `secret`, `report`, `hook`, `agent`, and refuse to start when they are offered | Take every offered profile and ignore their sender rules | A drop must not accept messages whose sender rule it cannot check |
+| 19 | Sender gate | Option 1 of H12: no gate; `gate` ignored; size cap, rate limit, quota and expiry only; a later gate fixes difficulty per profile so no descriptor field is needed | Option 2 (gate spec first), 3 (no `contact`), 4 (invite only) | Simplest path to the first milestone; `tip` is equally open by the profile table already |
 | 20 | Carrier checks | Decode, suite, profile, sealing marker, kids with a key for the suite, `enc` and `key` lengths, chunk layout from `sizes` | Decode only | Every check uses public data and turns away junk before it is stored |
 | 21 | `sealed` marker on `POST {addr}/messages` | Refused | Stored as sent | Only a drop's own edge sealing sets it; privacy profiles refuse edge sealed messages (THREAT_MODEL.md) |
 | 22 | Error model | Status code plus `{1: code}` with 13 codes; every owner authentication failure is the same 401; owner endpoints check authentication first | Status code only; RFC 9457 JSON | One byte tells a sender which public rule it broke; nobody learns whether an id exists without the owner keys |
@@ -1335,9 +1333,9 @@ The owner accepted decisions 1 to 34 as proposed for wire version 1. Decisions 3
 | 29 | Registrations | Register nothing before 1.0, and nothing is registered at 1.0.0: the well-known name `nightside` (not in the IANA registry today) and the `Nightside` authentication scheme stay unregistered; registration is after 1.0 | Request a provisional well-known registration now (RFC 8615, Specification Required) | The specification is still a draft; a registration should point at a stable document |
 | 30 | `Authorization` size cap | 7,168 characters, under nginx's default 8 KiB per header field | No cap; 16,384 | Two signatures fit with room for the longest target, and default proxies pass it |
 | 31 | Bytes the form hash covers | The one published form script file, as its SRI digest; the script checks the WebAssembly module's SHA-256 before instantiating it | A hash over a bundle of several files; a hash of the module alone | One file, one digest, usable as an SRI attribute as is; the module check inside the script extends it to the module |
-| 32 | `to` in 0.1 | A drop URL; descriptor from `/.well-known/nightside` on its origin; optional `fingerprint` attribute, checked when present | A key address such as `tips@example.com` | Uses only H2 and H5; key addresses need discovery, which is 0.4 |
-| 33 | Form with scripts off | Fallback content: a note to seal with the `nightside` CLI | A no-script paste page now | `/v1/paste` and the armor block are 0.2 |
-| 34 | Who serves the form in 0.1 | The embedding website, from the npm package | The drop serves the form bundle | No new drop endpoint in 0.1 |
+| 32 | `to` as a drop URL | A drop URL; descriptor from `/.well-known/nightside` on its origin; optional `fingerprint` attribute, checked when present | A key address such as `tips@example.com` | Uses only H2 and H5; key and name addresses go through discovery (spec/discovery.md) |
+| 33 | Form with scripts off | Fallback content: a note to seal with the `nightside` CLI | Always the no-script page | Not every drop offers `/v1/paste` (decision 49) |
+| 34 | Who serves the form | The embedding website, from the npm package | The drop serves the form bundle | No new drop endpoint needed; a drop MAY serve it too (H21) |
 | 35 | No-script paths as a unit | `GET {addr}/paste`, `POST {addr}/paste` and `POST {addr}/file` are offered together or not at all, on every address; optional for a drop; no descriptor field, a `GET {addr}/paste` tells | Each endpoint optional on its own; a descriptor flag | The page links both posts; no new field (schema decision 35 would make it a new wire version) |
 | 36 | Request encoding | `multipart/form-data` only, for both endpoints | Also `application/x-www-form-urlencoded` on `/paste`; `text/plain` | The only HTML encoding that carries a file, so one parser; no percent-encoding of the block; works in every browser without scripts |
 | 37 | Fields | Exactly one part, `armor` on `/paste` and `file` on `/file`; part `Content-Type` and `filename` ignored, the file name never stored or logged | Ignore extra parts; accept either name on either path | Nothing else to parse or keep; the file name can identify the sender |
@@ -1345,15 +1343,15 @@ The owner accepted decisions 1 to 34 as proposed for wire version 1. Decisions 3
 | 39 | Body cap | `A(C) + 4,096` bytes, `A` from spec/armor.md, A4; 365,572 for a 262,144-byte compact cap | `C` alone; a fixed cap | Fits the largest armored envelope with CR LF and the multipart framing, and follows the drop's own compact cap |
 | 40 | Checks on the no-script paths | Rate, media type, body size, form, unwrap, then H6 steps 3 to 11 unchanged; unwrap failures are `malformed` or `too-large` | New error codes such as `armor` | Same answer and same stored message as `POST {addr}/messages`; no change to the `error-code` list |
 | 41 | Answer to a form post | An HTML page; 200 on success, H4 statuses on failure; no redirect | 204; 303 to a success page; CBOR as everywhere else | A person reads it in a browser; 204 shows nothing; a redirect adds a request and a history entry |
-| 42 | What the success page reveals | Fixed bytes for every commit, a repeat included; no envelope id, no time, no receipt | Show the envelope id | Keeps H6's duplicate rule; receipts are 0.4 and an id written down is only a trace |
+| 42 | What the success page reveals | Fixed bytes for every commit, a repeat included; no envelope id, no time, no receipt | Show the envelope id | Keeps H6's duplicate rule; the page has no receipt, and an id written down is only a trace |
 | 43 | Page header fields | CSP `default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Cache-Control: no-store`, `nosniff` | SecureDrop's set (`Referrer-Policy: same-origin`, CORP, own scripts and styles); OnionShare's (`default-src 'self'`) | The page loads nothing, so the strictest policy costs nothing; no-store keeps nothing on the sender's device |
 | 44 | Page path and shape | `GET {addr}/paste`; same bytes for every request; path-absolute form actions; no style, no image, nothing loaded | `GET {addr}/send`; `GET {addr}`; one inline style pinned by hash | One path name for the page and the paste it posts; a fixed page is testable and cannot tag a visitor; plain HTML works at Tor Browser's Safest level |
 | 45 | Descriptor download | A same-origin link to `/.well-known/nightside` with a `download` attribute; H5 unchanged | A second path with `Content-Disposition: attachment` | No new endpoint and no change to H5 |
 | 46 | Form bundle on the drop | Optional, off by default; `GET {addr}/nightside-form.js` and `GET {addr}/nightside-form.wasm` | Paths under `{addr}/form/`; content-addressed paths | The package's own file names, and the script finds its module next to itself; `{addr}/form` stays free for the deferred service sealed form |
 | 47 | Bundle caching | `public, max-age=300`, as the descriptor | `no-cache` with `ETag`; long-lived `immutable` | Script and descriptor `form` roll out together within five minutes |
 | 48 | Bundle pin | Served only when the descriptor's `form` equals SHA-256 of the script; otherwise the drop refuses to start with it on | Serve whatever is configured | A drop never serves a script its own descriptor does not pin |
-| 49 | Scripts off, from 0.2 | Where the drop offers the no-script page, the fallback links to `{addr}/paste`; decision 33 otherwise | Always the CLI note | The page is the path that works in Tor Browser at its Safest level |
-| 50 | Service sealed form (`POST {addr}/form`) | Stays deferred, with no target version | Specify it for 0.2 with the onion carrier, as the Deferred table had it | It sends plaintext to a server; no client can check that the server is the owner's own machine; the CLI and the no-script page already serve senders without scripts |
+| 49 | Scripts off | Where the drop offers the no-script page, the fallback links to `{addr}/paste`; decision 33 otherwise | Always the CLI note | The page is the path that works in Tor Browser at its Safest level |
+| 50 | Service sealed form (`POST {addr}/form`) | Stays deferred, with no target version | Specify it with the onion carrier | It sends plaintext to a server; no client can check that the server is the owner's own machine; the CLI and the no-script page already serve senders without scripts |
 | 51 | Compact or multi-part | Compact up to `C` (SHOULD), upload above it (MUST), upload allowed below it; message cap `M` = smaller of `limits.message` and the carrier's `max`; a drop MAY offer no uploads (404) and then SHOULD set `limits.message` to `limits.compact` | A descriptor flag for uploads; uploads only above `C` | No new field; a small message may still want resume; `max` means the same as in decision 23 |
 | 52 | Upload name | The envelope id, in the path | A random capability the drop issues at open (the IETF draft's "hard to guess" URI, Google's session URI) | A capability would sit in the same path as the id and so be exposed to the same parties; opening needs the header anyway; a restarted sender resumes with nothing extra kept; no token on the host |
 | 53 | Open | `POST {addr}/uploads` with the header as body; checks rate, media type, size, strict decode, H6 steps 5 to 8, message size, room, in that order; 200 with the upload's state | 201 with `Location`; send the declared length as in tus | A refused message costs one small request; the same checks as H6 in the same order; the state answers a resume in the same call |
@@ -1371,7 +1369,7 @@ The owner accepted decisions 1 to 34 as proposed for wire version 1. Decisions 3
 | 65 | Room at open | Counts bytes actually stored; opening reserves nothing | Reserve the declared size at open | Otherwise anyone could hold a drop's room by sending headers alone |
 | 66 | New error codes | `conflict` (14) and `incomplete` (15), both 409 | Reuse `layout` (422) | Both are fixable by the sender in different ways: give up on that message, or send the missing chunks |
 | 67 | Upload state | `{have, expires}`: one bitmap per part, high bit first, and the expiry time | A list of missing chunk numbers; an offset per part | 128 bytes for a gigabyte; parallel sends leave holes an offset cannot describe |
-| 68 | Receipts on a drop | Optional; filed at commit for a 32-byte `receipt` only, create if absent, first one kept; never a reason to refuse a message | Required on every 0.4 drop; refuse other lengths | A 0.3 message and a 0.3 drop keep working; no new reject |
+| 68 | Receipts on a drop | Optional; filed at commit for a 32-byte `receipt` only, create if absent, first one kept; never a reason to refuse a message | Required on every drop; refuse other lengths | A message without a receipt and a drop without receipts keep working; no new reject |
 | 69 | Asking for a receipt | `GET {addr}/receipts/{token}`, the token in the path; 404 for every miss | The receipt id in the path; a `POST` with the token in the body | Only the phrase gives the token, while the header gives everyone the id; a path keeps it a plain `GET` with no body |
 | 70 | Receipt status | `held` or `acknowledged`, plus the reply if any | Add `fetched` and `expired` | Answers "did it arrive, did they read it" without telling anyone when the owner reads its inbox, and without records past expiry |
 | 71 | Answer when sending | Unchanged: no receipt in any send response | A receipt status body on 2xx, as decision 9 left room for | The sender already holds its phrase; a body would break the duplicate rule and decision 42 |
@@ -1381,7 +1379,7 @@ The owner accepted decisions 1 to 34 as proposed for wire version 1. Decisions 3
 | 75 | Reply signature on the drop | The drop verifies it before storing | Store it unchecked | Catches an owner client bug at once; costs one verification per reply |
 | 76 | Receipt storage | Create-if-absent entries for the receipt, its ack and its reply, with the message's expiry; nothing that links them to the envelope id | A status field rewritten in place | Fits the five store operations, which have no update; a seized store ties no receipt to a message |
 | 77 | Client defaults | A receipt and a reply key for `tip` and `contact` by default, `--no-receipt` to skip; the phrase shown once, never stored | Receipts only on request; save the phrase to a file | A source who did not ask for a receipt cannot get an answer; a stored phrase is a trace on the device |
-| 78 | Modules the form loads on demand | With the bundle on, a drop MAY also serve `nightside-form-reply.wasm` and `nightside-form-discovery.wasm` at `{addr}/` and the same file name, each optional on its own, as `nightside-form.wasm` is served (decision 47); 404 when not given; not checked against the descriptor | Serve the script and its main module only; pin each module in the descriptor too | The script finds them next to itself and checks their SHA-256, which the descriptor's `form` already covers; without them a form loaded from a drop cannot open a reply or use a key or name address (built in 0.4) |
+| 78 | Modules the form loads on demand | With the bundle on, a drop MAY also serve `nightside-form-reply.wasm` and `nightside-form-discovery.wasm` at `{addr}/` and the same file name, each optional on its own, as `nightside-form.wasm` is served (decision 47); 404 when not given; not checked against the descriptor | Serve the script and its main module only; pin each module in the descriptor too | The script finds them next to itself and checks their SHA-256, which the descriptor's `form` already covers; without them a form loaded from a drop cannot open a reply or use a key or name address |
 | 79 | Several drops on the wire | Nothing new: the drop addresses are every well-formed `addrs` entry of every `http` and `onion` carrier; clients count addresses, not drops | A descriptor field grouping addresses by drop; a `relay` carrier; a field listing the drops in the header | A descriptor already lists carriers with address lists; H6 already answers a repeat as a first commit, so two addresses of one drop cost one stored copy |
 | 80 | Addresses used | Every address the O4 route allows, in place of the first; route rules unchanged; narrowing the set is a local setting | Onion addresses only when any exist; the first address with the others as fallback | Resilience needs every drop; through Tor a clearnet drop still sees no sender address; O4's promises (no clearnet when onion was asked, nothing around Tor) stay as they are |
 | 81 | Tor circuits across addresses | One SOCKS username and password per operation, as O3 | A fresh pair per address | Fewer moving parts; colluding drops link the copies by envelope id anyway (THREAT_MODEL.md) |
@@ -1395,34 +1393,33 @@ The owner accepted decisions 1 to 34 as proposed for wire version 1. Decisions 3
 | 89 | Ack with several drops | Once a copy has opened and is stored, ack every address that listed the id; while none has opened, ack a failed copy only where it was fetched and failed; a failed ack waits for the next run that reaches the address; unreached copies go at expiry | Ack only the address fetched from; ack every address after any failure; a tombstone sent to the other drops | Deletes every reachable copy of a message the owner has; one lying drop cannot get good copies deleted unread; needs no message between drops; expiry already bounds the rest |
 | 90 | Receipts and replies with several drops | Per drop as H32 to H35; the sender asks every address and reads the answers together; the owner seals one reply and posts the same bytes everywhere | Ask only one address; a reply per drop | The sender keeps nothing, so it cannot know which drops hold its message; one reply keeps decision 74 true across drops |
 | 91 | Descriptor fetch | Unchanged: from the one origin the address leads to; no fallback added to discovery | Several `d` and `o` values in the DNS record; try each drop URL in turn | No change to D1 to D3; any drop URL of the owner already works, and a descriptor file covers an unreachable origin |
-| 92 | Out of scope for 0.6 | Drops copying to each other, erasure coding, witness logs, a Nostr bridge, a browser owner, a relay network run by the project | Specify drop to drop copying now | The simplest design first: the sender already reaches every drop |
+| 92 | Out of scope | Drops copying to each other, erasure coding, witness logs, a Nostr bridge, a browser owner, a relay network run by the project | Specify drop to drop copying now | The simplest design first: the sender already reaches every drop |
 | 93 | Changing the set of drops | An ordinary descriptor update given to every drop; the owner keeps collecting from a removed drop for the longest `ttl` | A message announcing drop changes; a descriptor serial | Nothing new to build; senders pick up a changed descriptor within 300 seconds (decision 28) |
 
 ## Deferred
 
-Specified and built in 0.6, and so no longer deferred: sending one message to several drops and merging them on the owner side (H36 to H43).
+Specified and built, and so no longer deferred: sending one message to several drops and merging them on the owner side (H36 to H43).
 
-Specified for 0.4, and so no longer deferred: receipts and replies (H32 to H35, with the reply path renamed `POST {addr}/replies/{receipt-id}`, decision 73), and discovery by key address and DNS record ([spec/discovery.md](../discovery.md)).
+Specified and built, and so no longer deferred: receipts and replies (H32 to H35, with the reply path renamed `POST {addr}/replies/{receipt-id}`, decision 73), and discovery by key address and DNS record ([spec/discovery.md](../discovery.md)).
 
-Specified for 0.3, and so no longer deferred: the multi-part upload API, `POST {addr}/uploads`, `PUT {addr}/uploads/{id}/{part}/{n}` and `POST {addr}/uploads/{id}/commit` (H23 to H27, the overview's `/seal` renamed `/commit`, decision 57), and part and chunk fetch with `GET {addr}/messages/{id}/head` and `GET {addr}/messages/{id}/{part}/{n}` (H28).
+Specified and built, and so no longer deferred: the multi-part upload API, `POST {addr}/uploads`, `PUT {addr}/uploads/{id}/{part}/{n}` and `POST {addr}/uploads/{id}/commit` (H23 to H27, the overview's `/seal` renamed `/commit`, decision 57), and part and chunk fetch with `GET {addr}/messages/{id}/head` and `GET {addr}/messages/{id}/{part}/{n}` (H28).
 
-Specified for 0.2, and so no longer deferred: the no-JavaScript paths `POST {addr}/paste` and `POST {addr}/file` (H17 to H19), the no-script page (H20), a drop serving the form bundle itself (H21, in place of decision 34 for drops that turn it on), the armor text block, which has no header lines ([spec/armor.md](../armor.md)), and the client rules for onion addresses ([spec/carriers/onion.md](onion.md)).
+Specified and built, and so no longer deferred: the no-JavaScript paths `POST {addr}/paste` and `POST {addr}/file` (H17 to H19), the no-script page (H20), a drop serving the form bundle itself (H21, in place of decision 34 for drops that turn it on), the armor text block, which has no header lines ([spec/armor.md](../armor.md)), and the client rules for onion addresses ([spec/carriers/onion.md](onion.md)).
 
 | What | Needed by |
 |---|---|
 | `POST {addr}/form`, the service sealed form on the owner's own onion service (decision 50) | Not scheduled: it sends plaintext to a server, and needs a way for a sender to know the server is the owner's own machine |
-| Tor embedded in a Nightside package (Arti or any other) | Not scheduled. Never in an existing package: if ever built, it is a separate transport package ([spec/carriers/onion.md, O1](onion.md#what-02-ships-o1)) |
+| Tor embedded in a Nightside package (Arti or any other) | Not scheduled. Never in an existing package: if ever built, it is a separate transport package ([spec/carriers/onion.md, O1](onion.md#what-ships-o1)) |
 | Tor's onion service proof of work | Not protocol: a setting of the operator's tor (`HiddenServicePoWDefensesEnabled`), which needs nothing from the drop ([spec/carriers/onion.md, O8](onion.md#running-a-drop-as-an-onion-service-o8)) |
-| Splitting one message across several carriers (a manifest by one carrier, chunks by another) | Not in 0.3: every chunk of an upload goes to one drop |
+| Splitting one message across several carriers (a manifest by one carrier, chunks by another) | Not specified: every chunk of an upload goes to one drop |
 | A receipt body on the `POST {addr}/messages` response, and a receipt on the success page of H19 | Not planned (decision 71) |
-| Several replies to a message, replies to a reply, and replies larger than the compact cap | After 0.4 (decision 74) |
-| DNS carrier | 0.5 |
-| Drops copying messages to each other, erasure coding, witness logs, a Nostr bridge, and a relay network run by the project (decision 92) | Not planned. Several drops are specified and built in 0.6 (H36 to H43); no relay carrier is specified or planned, and relay retention promises are not planned |
-| Proof of work algorithm, gate bytes and difficulty (decision 19), for messages from the browser, the CLI and a pasted block alike | A gate specification, before `contact` requires proof of work; not in 0.2 |
+| Several replies to a message, replies to a reply, and replies larger than the compact cap | Not specified (decision 74) |
+| Drops copying messages to each other, erasure coding, witness logs, a Nostr bridge, and a relay network run by the project (decision 92) | Not planned. Several drops are specified and built (H36 to H43); no relay carrier is specified or planned, and relay retention promises are not planned |
+| Proof of work algorithm, gate bytes and difficulty (decision 19), for messages from the browser, the CLI and a pasted block alike | A gate specification, before `contact` requires proof of work |
 | Invite tokens, and so the `secret` profile on a drop, with read once on fetch | Before the `secret` profile ships |
 | Signed app and agent keys (`report`, `agent`) and edge sealing (`hook`) on a drop | When those profiles ship; no roadmap step yet |
 | Several owners under one origin (decision 3) | When a host needs it |
-| A number for the random listing delay of H14 | Not in 0.1 |
+| A number for the random listing delay of H14 | Not specified |
 | Registration of the well-known name, the authentication scheme and the underscored DNS name `_nightside` (decision 29; spec/discovery.md, D8) | After 1.0: nothing is registered at 1.0.0 |
 
 ## Changes this implies for spec/schema.md
@@ -1431,8 +1428,8 @@ Spec/schema.md is not edited by this document. No new field is needed in any obj
 
 | Where in spec/schema.md | Change |
 |---|---|
-| Deferred, row "Owner request signatures for inbox, ack and reply calls" | Inbox, fetch and ack resolved by H7 of this document; reply stays with 0.4 and reuses H7 |
-| Deferred, row "Proof of work algorithm and gate bytes, and the descriptor's `abuse` field (difficulty)" | Not in 0.1 (decision 19); needed by a gate specification before `contact` requires proof of work. If difficulty is fixed per profile by that specification, the `abuse` field is not needed at all |
+| Deferred, row "Owner request signatures for inbox, ack and reply calls" | Inbox, fetch and ack resolved by H7 of this document; reply reuses H7 (H33) |
+| Deferred, row "Proof of work algorithm and gate bytes, and the descriptor's `abuse` field (difficulty)" | Not specified (decision 19); needed by a gate specification before `contact` requires proof of work. If difficulty is fixed per profile by that specification, the `abuse` field is not needed at all |
 | Descriptor, carrier `addrs` comment "URLs, or the zone for dns" | For kinds `http` and `onion`, each entry is an API base address as H2 of this document defines it (no trailing `/`, no query or fragment, `https` unless the host is `.onion`) |
 
 ## Sources

@@ -1,8 +1,8 @@
 # Contact form demo
 
-A local, runnable demo of the Nightside 0.1 goal: a contact form in a browser seals a message, a drop stores it, and the owner reads it on this computer with the `nightside` CLI.
+A local, runnable demo: a contact form in a browser seals a message, a drop stores it, and the owner reads it on this computer with the `nightside` CLI.
 
-Sections marked "from 0.3" or "from 0.4" describe what ships from version 0.4.0 on, which carries the 0.3 work and the 0.4 work together (there was no 0.3.0 release); the demo runs from this repository's source.
+The demo runs from this repository's source.
 
 What it proves, end to end, with the real pieces:
 
@@ -10,7 +10,7 @@ What it proves, end to end, with the real pieces:
 - `nightside-drop` serves that descriptor and stores what senders post.
 - `<nightside-form>` (`@starside-io/nightside-form`) fetches the descriptor, verifies both owner signatures and the pinned fingerprint, seals the message in the browser, and posts the envelope to the drop. The drop only ever holds ciphertext.
 - `nightside inbox` fetches, opens and acknowledges the message with the owner key.
-- From 0.4, the form shows the sender ten receipt words once; the receipt page (`<nightside-receipt>`) checks them, and `nightside reply` lets the owner answer, so the sender reads a reply verified against the owner's keys.
+- The form shows the sender ten receipt words once; the receipt page (`<nightside-receipt>`) checks them, and `nightside reply` lets the owner answer, so the sender reads a reply verified against the owner's keys.
 
 ## Run it
 
@@ -30,17 +30,17 @@ The script prints the page URL and the exact `nightside inbox` command for this 
 
 ## In the browser
 
-Open `http://localhost:8788/`. You see a heading, a short paragraph and the form: a message field, an optional contact details field, a file picker and a send button. Type a message, and your contact details if you want the owner to see them, and send it. The form says the message was sent, clears the fields, and shows ten receipt words, numbered, with the drop address and a "Done, I wrote them down" button (see [Receipts and replies](#receipts-and-replies-from-04)). The terminal running `run.mjs` shows the drop's log line for the post, for example `2026-12-08T10:00:00Z messages 204`.
+Open `http://localhost:8788/`. You see a heading, a short paragraph and the form: a message field, an optional contact details field, a file picker and a send button. Type a message, and your contact details if you want the owner to see them, and send it. The form says the message was sent, clears the fields, and shows ten receipt words, numbered, with the drop address and a "Done, I wrote them down" button (see [Receipts and replies](#receipts-and-replies)). The terminal running `run.mjs` shows the drop's log line for the post, for example `2026-12-08T10:00:00Z messages 204`.
 
 If something is wrong, the form shows one short message and keeps what you typed. The browser's developer tools show the requests: the descriptor fetch and the preflight `OPTIONS` and `POST` to `http://127.0.0.1:8787`.
 
-## A large file (from 0.3)
+## A large file
 
 The demo descriptor has a compact cap of 262,144 bytes and a message cap of 64 MiB, and the drop takes uploads. Pick a file larger than about 256 KB: a note under the button says it goes in pieces and that the page must stay open. On send, a progress bar and a "Cancel upload" button appear. Cancel, then "Continue upload", goes on with the same upload, with nothing sealed again; so does "Continue upload" after a network failure (try the browser's offline mode in its developer tools, then go back online). The developer tools show `POST /v1/uploads`, one `PUT /v1/uploads/<id>/<part>/<n>` per chunk of 1 MiB (each with its preflight `OPTIONS`) and `POST /v1/uploads/<id>/commit`. The demo-only bridge passes every method through, `PUT` included. Closing or reloading the page mid-upload loses it, and you send again. A file over 64 MiB is refused before anything is sealed.
 
 `nightside inbox` reads the uploaded message the same way as a small one.
 
-## Receipts and replies (from 0.4)
+## Receipts and replies
 
 The demo descriptor offers the `contact` profile, which seals with a receipt by default, and `nightside-drop` keeps receipts unless started with `--no-receipts`. The whole loop, by hand:
 
@@ -89,4 +89,4 @@ The wrapper and the switch exist only because this demo has no TLS. A real site 
 - No TLS, as above.
 - No envelope id in the browser, for a small message or an upload.
 - No key address or name address in `to`: the demo has no DNS. `<nightside-form to="ns1:<fingerprint>@<host>">` needs the drop on `https://<host>`, and a name address needs a `doh` attribute and a TXT record.
-- No no-script paste page of its own. With scripts off the browser shows the fallback inside `<nightside-form>`. From 0.2, `run.mjs` asks the drop for `GET {addr}/paste` when it starts: where the drop offers the no-script page, the fallback is a link to it (`rel="noreferrer"`, no query string, spec/carriers/http.md H22); where it does not (404), the fallback is the note to seal and send with the CLI. `run.mjs` prints which one the page carries.
+- No no-script paste page of its own. With scripts off the browser shows the fallback inside `<nightside-form>`. `run.mjs` asks the drop for `GET {addr}/paste` when it starts: where the drop offers the no-script page, the fallback is a link to it (`rel="noreferrer"`, no query string, spec/carriers/http.md H22); where it does not (404), the fallback is the note to seal and send with the CLI. `run.mjs` prints which one the page carries.

@@ -2,7 +2,7 @@
 
 Source: Nightside Protocol design artifact, draft 2, December 2026 (`docs/design/nightside-protocol.html`).
 
-The `.nightside` file is built in 0.1: it is exactly the bytes of a compact envelope ([spec/schema.md, Compact envelope](schema.md#compact-envelope), decision 33). The armor text block (A1 to A6 and [Decisions](#decisions)) is normative for wire version 1 and built in 0.2. The sections under [Design intent](#design-intent) (key addresses, receipts, sending without a website) are not specified: they may change. Key addresses and receipts are specified and built in 0.4, in [spec/discovery.md](discovery.md) and [spec/sealing.md, S17](sealing.md#receipt-phrase-receipt-token-and-receipt-id-s17).
+The `.nightside` file is exactly the bytes of a compact envelope ([spec/schema.md, Compact envelope](schema.md#compact-envelope), decision 33). The armor text block (A1 to A6 and [Decisions](#decisions)) is normative for wire version 1 and built. The sections under [Design intent](#design-intent) (key addresses, receipts, sending without a website) are not specified: they may change. Key addresses and receipts are specified and built in [spec/discovery.md](discovery.md) and [spec/sealing.md, S17](sealing.md#receipt-phrase-receipt-token-and-receipt-id-s17).
 
 ## Scope
 
@@ -166,7 +166,7 @@ File form (A5): a binary envelope; the canonical block as a file; a block with t
 
 ## Decisions
 
-The owner answers by number. Taken as defaults for 0.2 under the owner's standing instruction; each can be overturned by number.
+The owner answers by number. Taken as defaults under the owner's standing instruction; each can be overturned by number.
 
 | # | Decision | Draft proposes | Alternatives | Why |
 |---|---|---|---|---|
@@ -205,7 +205,7 @@ Most Tor users won't run an onion service. They use Tor to reach sites run by so
 
 #### What the sender does
 
-In 0.2 (informative; the drop's no-script page shows these steps, [spec/carriers/http.md, H20](carriers/http.md#the-no-script-page-get-addrpaste-h20)):
+Informative (the drop's no-script page shows these steps, [spec/carriers/http.md, H20](carriers/http.md#the-no-script-page-get-addrpaste-h20)):
 
 ```
 # 1. Get the CLI and check it against the release (once)
@@ -221,7 +221,7 @@ nightside send --to http://exampleabcxyz.onion/v1 --fingerprint <52 characters> 
     --tor-proxy socks5h://127.0.0.1:9050 --message note.txt --file report.pdf
 ```
 
-Later (key addresses and receipts, 0.4), the sketch is the one below. Key addresses and name addresses are specified in [spec/discovery.md, D1 to D3](discovery.md#addresses-a-person-shares-d1), and the receipt is ten words ([spec/sealing.md, S17](sealing.md#receipt-phrase-receipt-token-and-receipt-id-s17)), not the six of this sketch:
+Before key addresses and receipts were specified, the sketch was the one below. Key addresses and name addresses are specified in [spec/discovery.md, D1 to D3](discovery.md#addresses-a-person-shares-d1), and the receipt is ten words ([spec/sealing.md, S17](sealing.md#receipt-phrase-receipt-token-and-receipt-id-s17)), not the six of this sketch:
 
 ```
 nightside send ns1:4fqk…@exam…xyz.onion --file report.pdf --message note.txt --armor
@@ -231,7 +231,7 @@ receipt: anchor-velvet-orbit-mango-tidal-crane
 
 #### What the drop checks
 
-That the block is well formed, addressed to a key it serves, and under the size limit: in 0.2, exactly the checks of `POST {addr}/messages` after de-armoring ([spec/carriers/http.md, H18](carriers/http.md#paste-and-file-post-addrpaste-and-post-addrfile-h18)). It cannot check more, because it cannot read it. There is no proof of work check until a gate specification exists ([spec/carriers/http.md, H12](carriers/http.md#sender-gate-in-01-h12), decision 19).
+That the block is well formed, addressed to a key it serves, and under the size limit: exactly the checks of `POST {addr}/messages` after de-armoring ([spec/carriers/http.md, H18](carriers/http.md#paste-and-file-post-addrpaste-and-post-addrfile-h18)). It cannot check more, because it cannot read it. There is no proof of work check until a gate specification exists ([spec/carriers/http.md, H12](carriers/http.md#sender-gate-h12), decision 19).
 
 #### Getting the descriptor
 
@@ -239,7 +239,7 @@ The recipient keys are too long for a link (an ML-KEM-1024 with P-384 key is 1,6
 
 #### Leaving no trace
 
-One static binary that runs from a USB stick or Tails, works in memory, writes nothing but its output, and keeps no history. The receipt (0.4) is printed once, to write down.
+One static binary that runs from a USB stick or Tails, works in memory, writes nothing but its output, and keeps no history. The receipt is printed once, to write down.
 
 ### Who runs the onion
 
@@ -254,4 +254,4 @@ One static binary that runs from a USB stick or Tails, works in memory, writes n
 
 - One Docker image or binary with the drop. Tor runs next to it, as its own process or container, and is never compiled into the drop ([spec/carriers/onion.md](carriers/onion.md)). The machine never needs a public IP.
 - Runs on a VPS, a home server, a Raspberry Pi or Tails with persistence.
-- Built in 0.6: a descriptor that lists several onion drops lets each hold a copy, so a seized server loses no messages ([spec/archive.md](archive.md#several-drops-one-inbox-06)).
+- A descriptor that lists several onion drops lets each hold a copy, so a seized server loses no messages ([spec/archive.md](archive.md#several-drops-one-inbox)).

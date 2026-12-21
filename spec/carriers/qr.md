@@ -1,6 +1,6 @@
 # QR carrier
 
-QR carrier for wire version 1. Sections Q1 to Q9 below are normative for wire version 1 and built in 0.5. Normative together with [spec/schema.md](../schema.md) and [spec/sealing.md](../sealing.md).
+QR carrier for wire version 1. Sections Q1 to Q9 below are normative for wire version 1 and built. Normative together with [spec/schema.md](../schema.md) and [spec/sealing.md](../sealing.md).
 
 ## Scope
 
@@ -140,7 +140,7 @@ Reader, invalid:
 
 ## Decisions
 
-The owner answers by number. Taken as defaults for 0.5 under the owner's standing instruction; each can be overturned by number. Decision 9 was taken the same way for 0.8, as a default under the owner's standing instruction, not confirmed by the owner.
+The owner answers by number. Taken as defaults under the owner's standing instruction; each can be overturned by number. Decision 9 was taken the same way, as a default under the owner's standing instruction, not confirmed by the owner.
 
 | # | Decision | Draft proposes | Alternatives | Why |
 |---|---|---|---|---|

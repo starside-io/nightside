@@ -1,6 +1,6 @@
 # Several drops, one inbox
 
-A small, local example of what 0.6 adds: one sealed message held by three independent drops, so it survives the loss of two of them ([spec/carriers/http.md, H36 to H43](../../spec/carriers/http.md#several-drops-h36)). It is an example of a very simple deployment, nothing more. The project does not run drops for anyone, and this is not a network.
+A small, local example of several drops: one sealed message held by three independent drops, so it survives the loss of two of them ([spec/carriers/http.md, H36 to H43](../../spec/carriers/http.md#several-drops-h36)). It is an example of a very simple deployment, nothing more. The project does not run drops for anyone, and this is not a network.
 
 What it shows, with the real pieces:
 

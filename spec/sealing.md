@@ -4,7 +4,7 @@ Sealing construction for wire version 1. Normative together with [spec/schema.md
 
 ## Scope
 
-How a version 1 message is sealed and opened: the content key, how it is wrapped for each recipient, how part keys are derived, how parts are padded and split into chunks, how chunks are sealed, and every check an opener makes. The objects themselves (descriptor, header, manifest, chunks, compact envelope) and their CBOR encoding are in [spec/schema.md](schema.md). Proof of work, invite tokens and owner request signatures are out of scope. The receipt phrase and its derivations, the reply key and the reply signature are specified for 0.4 in S17 to S19; a reply is sealed as any other message.
+How a version 1 message is sealed and opened: the content key, how it is wrapped for each recipient, how part keys are derived, how parts are padded and split into chunks, how chunks are sealed, and every check an opener makes. The objects themselves (descriptor, header, manifest, chunks, compact envelope) and their CBOR encoding are in [spec/schema.md](schema.md). Proof of work, invite tokens and owner request signatures are out of scope. The receipt phrase and its derivations, the reply key and the reply signature are specified in S17 to S19; a reply is sealed as any other message.
 
 Rule zero holds throughout: every construction below is a published one, used as published, and each is cited in [Sources](#sources). Nothing here is new cryptography.
 
@@ -239,7 +239,7 @@ The sealer needs randomness for the CEK (32 bytes) and for each HPKE encapsulati
 
 ## Receipt phrase, receipt token and receipt id (S17)
 
-Built in 0.4. A receipt lets a sender who kept nothing but a few words come back to the drop, see whether the owner has the message, and read the owner's reply. Three values are derived from the words, and they MUST NOT be confused:
+A receipt lets a sender who kept nothing but a few words come back to the drop, see whether the owner has the message, and read the owner's reply. Three values are derived from the words, and they MUST NOT be confused:
 
 | Value | Who holds it | What it is for | Where it travels |
 |---|---|---|---|
@@ -282,7 +282,7 @@ id    = c3d8aa44c3d69718666c672f15bdfcd72ebb69474a57105b12e3c05a3f9863aa
 
 ## Reply key (S18)
 
-Built in 0.4. The manifest's `reply` (key 4) is a one-time public key the owner seals a reply to. It is derived from the receipt phrase, so the sender can re-derive the private key from the words alone:
+The manifest's `reply` (key 4) is a one-time public key the owner seals a reply to. It is derived from the receipt phrase, so the sender can re-derive the private key from the words alone:
 
 ```
 seed    = HKDF-Expand(PRK_r, info = REPLY_INFO || be(suite, 2), L = 32)   ; reply private key
@@ -299,13 +299,13 @@ The reply itself is an ordinary sealed message (S1 to S8) to this one key, with:
 
 - One wrap, whose `kid` is the 5 bytes `reply` (hex `7265706c79`), and the header `suite` equal to the reply key's suite.
 - The header `profile` of the message it answers, and no `receipt`, `gate` or `sealed` field.
-- A manifest of type `reply/v1`, with no `reply` key: a reply cannot be answered in 0.4.
+- A manifest of type `reply/v1`, with no `reply` key: a reply cannot be answered.
 
 The sender opens it as S8 says, with the one recipient key (`kid` `reply`, private key `seed`).
 
 ## Reply signature (S19)
 
-Built in 0.4. Anyone can seal a message to the reply key, so the sender needs to know a reply comes from the owner. The owner signs it with both owner keys, exactly as it signs a descriptor (schema decision 9) and an owner request (spec/carriers/http.md, H7), under its own context string, so a reply signature can never be taken for either:
+Anyone can seal a message to the reply key, so the sender needs to know a reply comes from the owner. The owner signs it with both owner keys, exactly as it signs a descriptor (schema decision 9) and an owner request (spec/carriers/http.md, H7), under its own context string, so a reply signature can never be taken for either:
 
 ```cddl
 reply-to-sign = [
