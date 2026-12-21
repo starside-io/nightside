@@ -89,11 +89,13 @@ Name addresses and DNS. The record is looked up only with DNS over HTTPS
 rules: through Tor with --tor-proxy, sharing the run's circuit. There is
 no default server and no system resolver: the server learns which name
 you look up, so which one to trust is your choice, and a name address
-without --doh fails before anything is sent. Without DNSSEC, whoever
-controls the DNS answer controls which owner key the record names: a key
-address, or --fingerprint from a source you trust, is the stronger pin.
-The run says whether the server validated the answer with DNSSEC; an
-answer it found bogus (SERVFAIL) is never used.
+without --doh fails before anything is sent. Over https the query offers
+HTTP/2 (RFC 8484, section 5.2), and falls back to HTTP/1.1 when the
+server does not pick it. Without DNSSEC, whoever controls the DNS answer
+controls which owner key the record names: a key address, or
+--fingerprint from a source you trust, is the stronger pin. The run says
+whether the server validated the answer with DNSSEC; an answer it found
+bogus (SERVFAIL) is never used.
 
 Receipts. For the tip and contact profiles, the message carries a receipt
 unless --no-receipt is given: ten random words from the EFF large
@@ -188,7 +190,9 @@ Options:
   --doh URL          The DNS over HTTPS server that looks up a name
                      address: https://HOST/PATH, or http:// with an onion
                      host through --tor-proxy. Only used for a name
-                     address, which needs it
+                     address, which needs it. HTTP/2 is offered over
+                     https, and HTTP/1.1 is used when the server does
+                     not pick HTTP/2
   --min-drops N      The send succeeds only when at least N addresses
                      committed the envelope (default 1)
 

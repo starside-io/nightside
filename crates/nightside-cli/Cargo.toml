@@ -37,6 +37,12 @@ nightside-carriers = { workspace = true, features = ["client", "drop", "file", "
 nightside-armor = { workspace = true, default-features = false }
 getrandom.workspace = true
 ureq.workspace = true
+# HTTP/2 for DNS over HTTPS only (src/doh_h2.rs): h2 on tokio, TLS with
+# tokio-rustls and the same trust anchors as ureq.
+h2.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+webpki-roots.workspace = true
 zeroize.workspace = true
 
 # The end-to-end tests run the drop server in process, on a real socket.

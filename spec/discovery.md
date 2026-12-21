@@ -100,6 +100,7 @@ A DNS query for `tips._nightside.example.com` tells whoever answers it, and anyo
 - **Without Tor.** The client MAY use the system resolver, or DNS over HTTPS to a server the user configured. It SHOULD say, the first time, that the lookup is visible to the resolver.
 - **In a browser.** A page cannot make a TXT query, so the JavaScript library uses DNS over HTTPS with `fetch`, to a server the page's author configured. A DNS over HTTPS server sees every name it is asked (RFC 8484, section 8 asks implementations to expose the minimal data); that is a choice for whoever configures it.
 - With DNS over HTTPS a client sets the DNS message ID to 0 (RFC 8484, section 4.1), asks for TXT only, and sets the DNSSEC OK bit so a validating server can report a bogus answer.
+- **HTTP version.** Over `https`, a client offers HTTP/2 in the TLS handshake (ALPN `h2`, then `http/1.1`): RFC 8484, section 5.2, makes HTTP/2 the minimum recommended version, and some public DNS over HTTPS servers refuse HTTP/1.1. When the server picks `http/1.1`, or no protocol, the client sends the same request over HTTP/1.1. The request, the response checks and the route (through Tor or not) are the same in both versions (decision 8). A browser leaves the version to `fetch`.
 - **Caching.** A client MAY reuse an answer for no longer than its TTL, and MUST NOT keep it after the command or the page ends (the CLI keeps no history). An owner SHOULD publish the record with a TTL of at most 3,600 seconds, so a change reaches senders within the hour, as the descriptor's own caching does (H5, decision 28).
 
 ## What the record can and cannot be trusted for (D6)
@@ -143,6 +144,7 @@ The owner answers by number. Taken as defaults for 0.4 under the owner's standin
 | 5 | DNSSEC | Used when available, a bogus answer refused, not required | Require DNSSEC, as OPENPGPKEY and DANE do | Most zones are unsigned, so requiring it would remove the "no website" path for most owners; the trust limit is stated plainly instead (D6) |
 | 6 | Conflicting pins | A fingerprint from the user that differs from `k` stops the client, which shows both | Prefer the user's; prefer the record's | The client cannot know which source is lying |
 | 7 | Lookup privacy | Through Tor when Tor is in use, as DNS over HTTPS to a server the user configured; fail closed without one; no built-in server | The system resolver always; a default DNS over HTTPS provider | A lookup outside Tor would undo the onion path; choosing a provider for every user is a policy decision, not a protocol one |
+| 8 | DNS over HTTPS HTTP version | Offer HTTP/2 (ALPN `h2`), fall back to HTTP/1.1 when the server does not pick it | HTTP/1.1 only; HTTP/2 only | Servers such as `dns.quad9.net` refuse HTTP/1.1 (status 505 or a reset), and RFC 8484 recommends HTTP/2 as the minimum; servers that speak only HTTP/1.1 keep working. Nothing on the wire of Nightside changes: only the HTTP version of the lookup |
 
 ## Sources
 
@@ -158,10 +160,10 @@ The owner answers by number. Taken as defaults for 0.4 under the owner's standin
 | Underscored names, global names registered | RFC 8552 | 1.1, 1.4, 2 | [rfc8552](https://www.rfc-editor.org/rfc/rfc8552.html) |
 | Wildcards | RFC 4592 | 2.1.1, 2.2.1 | [rfc4592](https://www.rfc-editor.org/rfc/rfc4592.html) |
 | IDNA2008 lookup: A-labels in queries, Punycode conversion | RFC 5891 | 3.2, 5.5 | [rfc5891](https://www.rfc-editor.org/rfc/rfc5891.html) |
-| DNS over HTTPS: `GET` and `POST`, DNS ID 0, `application/dns-message`, privacy | RFC 8484 | 4.1, 6, 8 | [rfc8484](https://www.rfc-editor.org/rfc/rfc8484.html) |
+| DNS over HTTPS: `GET` and `POST`, DNS ID 0, `application/dns-message`, privacy; HTTP/2 the minimum recommended version | RFC 8484 | 4.1, 5.2, 6, 8 | [rfc8484](https://www.rfc-editor.org/rfc/rfc8484.html) |
 | Well-known URIs | RFC 8615 | 3 | [rfc8615](https://www.rfc-editor.org/rfc/rfc8615.html) |
 
-Fetched and checked on 10 December 2026: RFC 1035 sections 3.3 and 3.3.14, RFC 6376 sections 3.2 and 3.6.2, RFC 8461 sections 3.1 to 3.3, RFC 7929 sections 3 and 5, draft-koch-openpgp-webkey-service-22 section 3.1, RFC 6698 sections 3 and 4.1, RFC 8552, RFC 4592 sections 2.1.1, 2.2.1 and 3.3.1, RFC 5891 sections 3.2 and 5.5, RFC 8484 sections 4.1, 6 and 8. RFC 5234 and RFC 8615 were not re-fetched.
+Fetched and checked on 10 December 2026: RFC 1035 sections 3.3 and 3.3.14, RFC 6376 sections 3.2 and 3.6.2, RFC 8461 sections 3.1 to 3.3, RFC 7929 sections 3 and 5, draft-koch-openpgp-webkey-service-22 section 3.1, RFC 6698 sections 3 and 4.1, RFC 8552, RFC 4592 sections 2.1.1, 2.2.1 and 3.3.1, RFC 5891 sections 3.2 and 5.5, RFC 8484 sections 4.1, 6 and 8. RFC 8484 section 5.2 was fetched and checked on 21 December 2026. RFC 5234 and RFC 8615 were not re-fetched.
 
 ## Design intent
 

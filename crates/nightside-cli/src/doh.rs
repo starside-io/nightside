@@ -61,7 +61,7 @@ pub(crate) fn lookup(
         ],
         body: query,
     };
-    let reply = client.send(&request, ANSWER_MAX, io)?;
+    let reply = client.send_doh(&request, ANSWER_MAX, io)?;
     if reply.status != 200 {
         return Err(CliError::failure(format!(
             "the DNS over HTTPS server {shown} answered status {} to the lookup of {record_name}; nothing was sent",

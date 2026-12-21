@@ -7,6 +7,10 @@
 //! - `https` through ureq with rustls (the ring provider) and the bundled
 //!   webpki-roots trust anchors. TLS is transport only: a descriptor is
 //!   trusted for its owner signatures, never for TLS.
+//! - DNS over HTTPS ([`Client::send_doh`]) offers HTTP/2 first, over the
+//!   same TLS and the same route ([`crate::doh_h2`]); a server that picks
+//!   HTTP/1.1 gets the request through ureq. Every other request is
+//!   HTTP/1.1 through ureq.
 //! - With `--tor-proxy`, every request of the run goes through that SOCKS5
 //!   proxy ([`crate::socks`]), with one fresh username and password for
 //!   the run (spec/carriers/onion.md, O2, O3 and O5). Plain `http` is then
@@ -29,15 +33,17 @@
 
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use nightside_carriers::http::{ClientRequest, origin};
 use ureq::config::Config;
-use ureq::http::Uri;
+use ureq::http::{HeaderMap, Uri};
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{Connector, DefaultConnector, NextTimeout, RustlsConnector};
 
+use crate::doh_h2::{self, Dial, Limits, Outcome};
 use crate::error::CliError;
 use crate::socks::{Credentials, SocksConnector, SocksError};
 use crate::{Io, note};
@@ -124,12 +130,31 @@ pub(crate) enum Route {
     },
 }
 
+/// The trust anchors of a client's TLS.
+#[derive(Clone, Copy)]
+enum Roots {
+    /// The bundled webpki-roots, always outside the tests.
+    WebPki,
+    /// Only this certificate (DER), for the tests' own TLS servers.
+    #[cfg(test)]
+    Only(&'static [u8]),
+}
+
 /// The client for one command run: one operation of spec/carriers/onion.md.
 pub(crate) struct Client {
     agent: ureq::Agent,
     /// `None` when direct; else the proxy's address, for messages.
     proxy: Option<SocketAddr>,
+    /// The run's SOCKS pair when through a Tor proxy, for the DNS over
+    /// HTTPS connections made outside ureq.
+    credentials: Option<Credentials>,
     plain_loopback: bool,
+    timeout: Duration,
+    connect_timeout: Duration,
+    roots: Roots,
+    /// The origins of DNS over HTTPS servers that picked HTTP/1.1 in this
+    /// run, sent straight to ureq afterwards.
+    http1: Mutex<Vec<String>>,
     /// Set by the SOCKS connector when a proxy selected "no
     /// authentication"; `warned` says the warning was printed.
     no_auth: Arc<AtomicBool>,
@@ -258,6 +283,16 @@ impl Resolver for GuardResolver {
 impl Client {
     /// A client for one run.
     pub(crate) fn new(route: Route) -> Self {
+        Self::with_roots(route, Roots::WebPki)
+    }
+
+    /// A client for the tests that trusts only the certificate `der`.
+    #[cfg(test)]
+    pub(crate) fn trusting(route: Route, der: &'static [u8]) -> Self {
+        Self::with_roots(route, Roots::Only(der))
+    }
+
+    fn with_roots(route: Route, roots: Roots) -> Self {
         let (plain_loopback, tor) = match &route {
             Route::Direct { plain_loopback } => (*plain_loopback, false),
             Route::Tor { .. } => (false, true),
@@ -267,7 +302,19 @@ impl Client {
         } else {
             (TIMEOUT, CONNECT_TIMEOUT)
         };
-        let config = ureq::Agent::config_builder()
+        let builder = ureq::Agent::config_builder();
+        #[cfg(test)]
+        let builder = match roots {
+            Roots::WebPki => builder,
+            Roots::Only(der) => builder.tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .root_certs(ureq::tls::RootCerts::new_with_certs(&[
+                        ureq::tls::Certificate::from_der(der),
+                    ]))
+                    .build(),
+            ),
+        };
+        let config = builder
             .http_status_as_error(false)
             // Through Tor, plain http is for onion hosts, which
             // `transport_url` checks before every request.
@@ -287,16 +334,17 @@ impl Client {
             lookups: Arc::clone(&lookups),
         };
         let no_auth = Arc::new(AtomicBool::new(false));
-        let (agent, proxy) = match route {
+        let (agent, proxy, tor_credentials) = match route {
             Route::Direct { .. } => (
                 ureq::Agent::with_parts(config, DefaultConnector::new(), resolver),
+                None,
                 None,
             ),
             Route::Tor { proxy, credentials } => {
                 let connector = ()
                     .chain(SocksConnector {
                         proxy,
-                        credentials,
+                        credentials: credentials.clone(),
                         no_auth: Arc::clone(&no_auth),
                         connect_timeout,
                     })
@@ -304,13 +352,19 @@ impl Client {
                 (
                     ureq::Agent::with_parts(config, connector, resolver),
                     Some(proxy),
+                    Some(credentials),
                 )
             }
         };
         Self {
             agent,
             proxy,
+            credentials: tor_credentials,
             plain_loopback,
+            timeout,
+            connect_timeout,
+            roots,
+            http1: Mutex::new(Vec::new()),
             no_auth,
             warned: AtomicBool::new(false),
             lookups,
@@ -324,7 +378,7 @@ impl Client {
 
     /// The number of lookups handed to the system resolver so far.
     #[cfg(test)]
-    fn system_lookups(&self) -> usize {
+    pub(crate) fn system_lookups(&self) -> usize {
         self.lookups.load(Ordering::Relaxed)
     }
 
@@ -388,6 +442,91 @@ impl Client {
         let result = self.exchange(request, success_max);
         self.warn_no_auth(io)?;
         result.map_err(CliError::from)
+    }
+
+    /// Sends a DNS over HTTPS request (RFC 8484) as [`Client::send`] does,
+    /// over HTTP/2 when the server picks it in TLS (ALPN), else over
+    /// HTTP/1.1 through ureq. Plain `http` (an onion server through Tor,
+    /// or the test-only switch) is HTTP/1.1.
+    pub(crate) fn send_doh(
+        &self,
+        request: &ClientRequest,
+        success_max: u64,
+        io: &mut Io<'_>,
+    ) -> Result<Reply, CliError> {
+        let result = self.exchange_doh(request, success_max);
+        self.warn_no_auth(io)?;
+        result.map_err(CliError::from)
+    }
+
+    /// One DNS over HTTPS request and its response, without retry or
+    /// warning.
+    fn exchange_doh(&self, request: &ClientRequest, success_max: u64) -> Result<Reply, NetError> {
+        let url = self
+            .transport_url(&request.url)
+            .map_err(NetError::Refused)?;
+        let shown = origin(&request.url).unwrap_or("the drop").to_owned();
+        let http1 = self.http1.lock().is_ok_and(|known| known.contains(&shown));
+        if !url.starts_with("https://") || http1 {
+            return self.exchange(request, success_max);
+        }
+        let through = match self.proxy {
+            Some(proxy) => format!(" through the Tor proxy at {proxy}"),
+            None => String::new(),
+        };
+        let dial = match (self.proxy, &self.credentials) {
+            (Some(proxy), Some(credentials)) => Dial::Tor {
+                proxy,
+                credentials,
+                no_auth: &self.no_auth,
+            },
+            (None, _) => Dial::Direct {
+                lookups: &self.lookups,
+            },
+            // Never built: a proxy always comes with its pair. Refused
+            // rather than sent direct.
+            (Some(_), None) => {
+                return Err(NetError::Refused(CliError::failure(format!(
+                    "refusing to send to {shown}: no SOCKS username and password for the Tor proxy"
+                ))));
+            }
+        };
+        let roots = match self.roots {
+            Roots::WebPki => doh_h2::webpki_roots(),
+            #[cfg(test)]
+            Roots::Only(der) => {
+                let mut roots = tokio_rustls::rustls::RootCertStore::empty();
+                roots.add_parsable_certificates([der.into()]);
+                roots
+            }
+        };
+        let tls = doh_h2::tls_config(roots).map_err(|e| {
+            NetError::Refused(CliError::failure(format!(
+                "cannot set up TLS for {shown}: {e}"
+            )))
+        })?;
+        let limits = Limits {
+            connect: self.connect_timeout,
+            total: self.timeout,
+        };
+        match doh_h2::exchange(
+            &dial,
+            tls,
+            &limits,
+            &url,
+            request,
+            success_max,
+            &shown,
+            &through,
+        )? {
+            Outcome::Reply(reply) => Ok(reply),
+            Outcome::Http1 => {
+                if let Ok(mut known) = self.http1.lock() {
+                    known.push(shown);
+                }
+                self.exchange(request, success_max)
+            }
+        }
     }
 
     /// Sends the request `make` builds, and sends a new one when the
@@ -455,21 +594,8 @@ impl Client {
             )))
         })?;
         let status = response.status().as_u16();
-        let field = |name: &str| {
-            response
-                .headers()
-                .get(name)
-                .and_then(|v| v.to_str().ok())
-                .filter(|v| v.len() <= 64 && v.bytes().all(|b| (0x20..0x7f).contains(&b)))
-                .map(str::to_owned)
-        };
-        let date = field("date");
-        let retry_after = field("retry-after").and_then(|v| {
-            let v = v.trim();
-            (!v.is_empty() && v.len() <= 9 && v.bytes().all(|b| b.is_ascii_digit()))
-                .then(|| v.parse().ok())
-                .flatten()
-        });
+        let date = header_field(response.headers(), "date");
+        let retry_after = retry_after(response.headers());
         let success = (200..300).contains(&status);
         let cap = if success { success_max } else { ERROR_MAX };
         // ureq's limit refuses a read once `limit` bytes are in, even at
@@ -508,6 +634,25 @@ impl Client {
             body,
         })
     }
+}
+
+/// A response field: printable ASCII only, at most 64 characters.
+pub(crate) fn header_field(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| v.len() <= 64 && v.bytes().all(|b| (0x20..0x7f).contains(&b)))
+        .map(str::to_owned)
+}
+
+/// The `Retry-After` field in seconds, when it is a plain number.
+pub(crate) fn retry_after(headers: &HeaderMap) -> Option<u64> {
+    header_field(headers, "retry-after").and_then(|v| {
+        let v = v.trim();
+        (!v.is_empty() && v.len() <= 9 && v.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| v.parse().ok())
+            .flatten()
+    })
 }
 
 /// A ureq error as one clause; a SOCKS failure without ureq's prefix.

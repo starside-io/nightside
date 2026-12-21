@@ -276,6 +276,34 @@ pub(crate) fn handshake<S: Read + Write>(
     Ok(method)
 }
 
+/// Opens a tunnel to `host` and `port` through the proxy at `proxy`, for a
+/// connection made outside ureq (DNS over HTTPS over HTTP/2, `doh_h2`):
+/// the same handshake as [`SocksConnector`], with the host as a name, all
+/// within `budget`. The stream is returned with no read or write timeout.
+pub(crate) fn open(
+    proxy: SocketAddr,
+    host: &str,
+    port: u16,
+    credentials: &Credentials,
+    budget: Duration,
+) -> Result<(TcpStream, Method), SocksError> {
+    let start = Instant::now();
+    let stream =
+        TcpStream::connect_timeout(&proxy, budget).map_err(|e| SocksError::Connect(proxy, e))?;
+    let left = budget
+        .checked_sub(start.elapsed())
+        .filter(|d| !d.is_zero())
+        .ok_or(SocksError::Timeout)?;
+    stream.set_nodelay(true)?;
+    stream.set_read_timeout(Some(left))?;
+    stream.set_write_timeout(Some(left))?;
+    let mut io = &stream;
+    let method = handshake(&mut io, host, port, credentials)?;
+    stream.set_read_timeout(None)?;
+    stream.set_write_timeout(None)?;
+    Ok((stream, method))
+}
+
 /// A username or password field: 1 to 255 bytes (RFC 1929, section 2).
 fn field(text: &str) -> Result<&[u8], SocksError> {
     let bytes = text.as_bytes();

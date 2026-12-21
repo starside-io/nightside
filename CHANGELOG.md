@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The CLI's DNS over HTTPS lookups (`--doh`, for a name address and for `send --via dns`) now speak HTTP/2. Over `https` the TLS handshake offers HTTP/2 first and HTTP/1.1 second (ALPN `h2`, then `http/1.1`); when the server picks HTTP/2 the query goes over it, and when it picks HTTP/1.1 or nothing the query goes over HTTP/1.1 as before, so every server that worked still works. RFC 8484, section 5.2, makes HTTP/2 the minimum recommended version, and several public servers now refuse HTTP/1.1: `https://dns.quad9.net/dns-query` reset the connection or answered 505, and `https://dns11.quad9.net/dns-query`, `https://dns.digitale-gesellschaft.ch/dns-query`, `https://doh.applied-privacy.net/query` and `https://doh.dns4all.eu/dns-query` answered 505. The request, the size limits, the timeouts, the certificate checks (rustls with ring and the bundled webpki-roots) and the response checks are the same in both versions. With `--tor-proxy` the HTTP/2 connection goes through the same SOCKS tunnel, with the run's username and password, and the proxy resolves the host. Every other request of the CLI stays HTTP/1.1. spec/discovery.md documents the HTTP version (D5, decision 8); nothing on the wire of Nightside changes.
+- New dependencies of nightside-cli only, pinned exactly: `h2` 0.4.21 (the HTTP/2 client), `tokio` 1.55.0 with `rt`, `net` and `time` only (a current-thread runtime made for one lookup), `tokio-rustls` 0.26.6 with `ring` and `tls12` (TLS for the HTTP/2 connection over the rustls already used by ureq) and `webpki-roots` 1.0.12 (the trust anchors ureq already bundles, named directly to build the same TLS configuration).
+
 ## 1.0.0
 
 The code of 0.8.0-rc.2 with the version set to 1.0.0: no feature, no wire change, no behaviour change and no dependency change since that release candidate. This release ships the 0.7 work and the 0.8 work (the two sections below) together: there was no 0.7.0 or 0.8.0 release, only release candidates, 0.7.0-rc.1, 0.8.0-rc.1 (whose npm jobs failed) and 0.8.0-rc.2.

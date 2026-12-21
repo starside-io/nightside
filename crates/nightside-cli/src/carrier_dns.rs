@@ -307,7 +307,7 @@ fn doh(
         ],
         body: query,
     };
-    let Ok(reply) = client.send(&request, ANSWER_MAX, io) else {
+    let Ok(reply) = client.send_doh(&request, ANSWER_MAX, io) else {
         return Ok(None);
     };
     if reply.status != 200 {

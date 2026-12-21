@@ -50,6 +50,7 @@ mod cmd_seal;
 mod cmd_send;
 pub mod diag;
 mod doh;
+mod doh_h2;
 mod entropy;
 mod envfile;
 pub mod error;
