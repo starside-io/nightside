@@ -1030,7 +1030,7 @@ dependencies = [
 
 [[package]]
 name = "nightside-armor"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "libcrux-sha2",
  "nightside-core",
@@ -1038,7 +1038,7 @@ dependencies = [
 
 [[package]]
 name = "nightside-carriers"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "hpke-rs-crypto",
  "hpke-rs-libcrux",
@@ -1052,7 +1052,7 @@ dependencies = [
 
 [[package]]
 name = "nightside-cli"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "getrandom 0.4.3",
  "h2",
@@ -1070,7 +1070,7 @@ dependencies = [
 
 [[package]]
 name = "nightside-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "hpke-rs",
  "hpke-rs-crypto",
@@ -1086,14 +1086,14 @@ dependencies = [
 
 [[package]]
 name = "nightside-discovery"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "nightside-core",
 ]
 
 [[package]]
 name = "nightside-drop"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -1103,18 +1103,18 @@ dependencies = [
 
 [[package]]
 name = "nightside-ffi"
-version = "1.0.0"
+version = "1.1.0"
 
 [[package]]
 name = "nightside-protocol"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "nightside-core",
 ]
 
 [[package]]
 name = "nightside-wasm"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "libcrux-sha2",
  "nightside-armor",
